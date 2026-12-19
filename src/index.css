@@ -1,0 +1,296 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* =========================================================
+   NetPort design tokens. Full documentation: docs/DESIGN_SYSTEM.md
+
+   Palette: ink, white, and the yellow of a fibre patch cord.
+   - Ink (--primary) is the colour of actions. In the dark theme, yellow takes that job.
+   - Yellow (--signal) marks the one thing to look at. Never text on white.
+   - Everything else is neutral grey plus the four state colours.
+
+   Values are HSL channels (no hsl()) so Tailwind can apply opacity.
+   An ISP's own colour arrives as --tenant-* (src/lib/branding.ts) and replaces
+   ink in their console and portal, so never hard-code a brand colour.
+   ========================================================= */
+
+@layer base {
+  :root {
+    --background: 0 0% 98%;
+    --foreground: 220 13% 9%;          /* #14171A ink */
+    --surface: 0 0% 100%;
+    --surface-sunken: 220 6% 95%;
+
+    --card: 0 0% 100%;
+    --card-foreground: 220 13% 9%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 220 13% 9%;
+
+    --primary: var(--tenant-primary, 220 13% 11%);
+    --primary-foreground: var(--tenant-on-primary, 0 0% 100%);
+    --primary-hover: var(--tenant-hover, 220 9% 25%);
+    --primary-soft: var(--tenant-soft, 220 8% 93%);
+    --primary-glow: var(--primary);    /* legacy alias */
+    --primary-deep: 220 13% 9%;
+
+    --secondary: 220 7% 92%;
+    --secondary-foreground: 220 13% 9%;
+
+    --muted: 220 6% 95%;
+    --muted-foreground: 220 6% 37%;    /* 6.5:1 on white */
+
+    /* shadcn "accent" = quiet hover/selected tint for menus, rows, toggles */
+    --accent: 220 7% 92%;
+    --accent-foreground: 220 13% 9%;
+    --accent-soft: 220 7% 96%;
+
+    --signal: 50 100% 50%;             /* #FFD500 patch-cord yellow */
+    --signal-foreground: 220 13% 9%;
+    --signal-soft: 50 100% 90%;
+
+    --success: 150 70% 26%;
+    --success-foreground: 0 0% 100%;
+    --success-soft: 145 48% 92%;
+    --warning: 28 92% 35%;
+    --warning-foreground: 0 0% 100%;
+    --warning-soft: 42 100% 91%;
+    --danger: 356 72% 45%;
+    --danger-foreground: 0 0% 100%;
+    --danger-soft: 356 82% 96%;
+    --info: 216 78% 42%;
+    --info-foreground: 0 0% 100%;
+    --info-soft: 216 85% 95%;
+    --destructive: 356 72% 45%;
+    --destructive-foreground: 0 0% 100%;
+
+    --border: 220 7% 88%;
+    --border-strong: 220 6% 74%;
+    --input: 220 6% 78%;
+    --ring: var(--tenant-primary, 216 88% 48%);
+
+    /* Data viz (ordered; use in sequence) */
+    --chart-1: 216 78% 46%;
+    --chart-2: 45 96% 46%;
+    --chart-3: 168 72% 32%;
+    --chart-4: 12 72% 52%;
+    --chart-5: 270 38% 50%;
+    --chart-6: 220 8% 45%;
+
+    --radius: 0.5rem;
+
+    --shadow-xs: none;
+    --shadow-sm: 0 1px 2px hsl(220 13% 9% / 0.08);
+    --shadow-md: 0 6px 18px -4px hsl(220 13% 9% / 0.16);
+    --shadow-lg: 0 20px 44px -12px hsl(220 13% 9% / 0.28);
+    --shadow-brand: var(--shadow-sm);  /* legacy alias */
+    --shadow-glow: var(--shadow-sm);   /* legacy alias */
+
+    /* Legacy gradient aliases, intentionally flat. Do not add new uses. */
+    --gradient-brand: linear-gradient(hsl(var(--primary)), hsl(var(--primary)));
+    --gradient-hero: linear-gradient(hsl(var(--primary-deep)), hsl(var(--primary-deep)));
+    --gradient-card: linear-gradient(hsl(var(--primary)), hsl(var(--primary)));
+    --gradient-warning: linear-gradient(hsl(var(--warning)), hsl(var(--warning)));
+    --gradient-mesh: none;
+
+    --duration-fast: 120ms;
+    --duration-base: 180ms;
+    --duration-slow: 280ms;
+    --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+    --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+    --ease-spring: cubic-bezier(0.2, 0, 0, 1); /* legacy alias; no bounce */
+
+    --sidebar-background: 0 0% 100%;
+    --sidebar-foreground: 220 11% 20%;
+    --sidebar-muted: 220 6% 40%;
+    --sidebar-primary: var(--primary);
+    --sidebar-primary-foreground: var(--primary-foreground);
+    --sidebar-accent: 220 7% 94%;
+    --sidebar-accent-foreground: 220 13% 9%;
+    --sidebar-border: 220 7% 88%;
+    --sidebar-ring: var(--ring);
+  }
+
+  .dark {
+    --background: 220 9% 8%;
+    --foreground: 0 0% 94%;
+    --surface: 220 8% 11%;
+    --surface-sunken: 220 10% 6%;
+
+    --card: 220 8% 11%;
+    --card-foreground: 0 0% 94%;
+    --popover: 220 8% 13%;
+    --popover-foreground: 0 0% 94%;
+
+    --primary: var(--tenant-primary-dark, 50 100% 54%);
+    --primary-foreground: var(--tenant-on-primary-dark, 220 13% 9%);
+    --primary-hover: var(--tenant-hover-dark, 50 100% 66%);
+    --primary-soft: var(--tenant-soft-dark, 48 34% 17%);
+    --primary-deep: 220 12% 5%;
+
+    --secondary: 220 7% 18%;
+    --secondary-foreground: 0 0% 94%;
+    --muted: 220 7% 15%;
+    --muted-foreground: 220 5% 65%;
+    --accent: 220 7% 18%;
+    --accent-foreground: 0 0% 94%;
+    --accent-soft: 220 7% 14%;
+
+    --signal: 50 100% 54%;
+    --signal-foreground: 220 13% 9%;
+    --signal-soft: 48 40% 16%;
+
+    --success: 150 50% 54%;
+    --success-foreground: 220 13% 9%;
+    --success-soft: 150 36% 14%;
+    --warning: 38 92% 60%;
+    --warning-foreground: 220 13% 9%;
+    --warning-soft: 36 48% 15%;
+    --danger: 356 82% 68%;
+    --danger-foreground: 220 13% 9%;
+    --danger-soft: 356 42% 17%;
+    --info: 214 85% 70%;
+    --info-foreground: 220 13% 9%;
+    --info-soft: 214 40% 18%;
+    --destructive: 356 82% 68%;
+    --destructive-foreground: 220 13% 9%;
+
+    --border: 220 6% 21%;
+    --border-strong: 220 5% 32%;
+    --input: 220 5% 28%;
+    --ring: var(--tenant-primary-dark, 50 100% 54%);
+
+    --chart-1: 214 85% 66%;
+    --chart-2: 48 100% 54%;
+    --chart-3: 168 52% 50%;
+    --chart-4: 12 80% 64%;
+    --chart-5: 270 55% 70%;
+    --chart-6: 220 6% 62%;
+
+    --shadow-sm: 0 1px 2px hsl(0 0% 0% / 0.4);
+    --shadow-md: 0 8px 20px -6px hsl(0 0% 0% / 0.5);
+    --shadow-lg: 0 24px 48px -16px hsl(0 0% 0% / 0.6);
+
+    --sidebar-background: 220 9% 9%;
+    --sidebar-foreground: 0 0% 86%;
+    --sidebar-muted: 220 5% 60%;
+    --sidebar-accent: 220 7% 16%;
+    --sidebar-accent-foreground: 0 0% 94%;
+    --sidebar-border: 220 6% 18%;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  html {
+    -webkit-tap-highlight-color: transparent;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+    scroll-padding-top: 5rem;
+  }
+
+  body {
+    @apply bg-background text-foreground font-sans;
+    overscroll-behavior-y: none;
+  }
+
+  /* In-app headings use the UI face; marketing opts into .font-display. */
+  h1, h2, h3, h4, h5 {
+    letter-spacing: -0.012em;
+  }
+
+  /* Links are underlined: the action colour alone doesn't say "link" when it is ink. */
+  a.text-primary,
+  button.text-primary {
+    text-decoration: underline;
+    text-decoration-color: hsl(var(--primary) / 0.35);
+    text-underline-offset: 3px;
+  }
+  a.text-primary:hover,
+  button.text-primary:hover {
+    text-decoration-color: currentColor;
+  }
+
+  ::selection {
+    background: hsl(var(--signal) / 0.35);
+    color: hsl(var(--foreground));
+  }
+
+  :focus-visible {
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: 2px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@layer components {
+  /* Money, counts, timers, IDs. Always use for KES amounts. */
+  .num {
+    font-variant-numeric: tabular-nums lining-nums;
+    font-feature-settings: "tnum" on, "lnum" on;
+  }
+
+  /* M-Pesa receipt codes, account numbers, MAC/IP addresses. */
+  .code-id {
+    @apply font-mono text-[0.92em] tracking-normal;
+    font-variant-numeric: tabular-nums slashed-zero;
+  }
+
+  /* Small label above a stat. */
+  .eyebrow {
+    @apply text-[13px] font-medium text-muted-foreground;
+  }
+
+  .font-display {
+    font-stretch: 110%;
+  }
+
+  /* Skeleton shimmer for loading states (static under reduced motion). */
+  .skeleton-shimmer {
+    background: linear-gradient(90deg,
+      hsl(var(--muted)) 0%,
+      hsl(var(--surface-sunken)) 40%,
+      hsl(var(--muted)) 80%);
+    background-size: 200% 100%;
+    animation: shimmer 1.6s linear infinite;
+  }
+
+  /* Legacy helpers kept so existing screens don't break. Prefer solid surfaces. */
+  .glass {
+    @apply bg-card border border-border;
+  }
+  .gradient-text {
+    color: hsl(var(--primary));
+  }
+  .mesh-bg {
+    background-image: none;
+  }
+}
+
+@layer utilities {
+  .safe-bottom {
+    padding-bottom: max(env(safe-area-inset-bottom), 1rem);
+  }
+  .safe-top {
+    padding-top: max(env(safe-area-inset-top), 0.5rem);
+  }
+  /* Skip rendering work for off-screen marketing sections. */
+  .cv-auto {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 900px;
+  }
+  .text-balance { text-wrap: balance; }
+  .text-pretty { text-wrap: pretty; }
+}

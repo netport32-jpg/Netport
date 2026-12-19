@@ -1,0 +1,156 @@
+import { api } from "@/lib/api";
+import type { Page } from "@/lib/types";
+
+export type MapNodeKind = "olt" | "cabinet" | "splitter" | "closure" | "pole" | "tower" | "ap" | "other";
+export type MapRouteKind = "backbone" | "distribution" | "drop" | "wireless";
+export type MapRouteStatus = "planned" | "live" | "damaged";
+
+export interface MapNode {
+  id: string;
+  kind: MapNodeKind;
+  name: string;
+  latitude: number;
+  longitude: number;
+  siteId: string | null;
+  ports: number | null;
+  portsUsed: number | null;
+  notes: string;
+  updatedAt: string;
+}
+
+export interface MapRoute {
+  id: string;
+  name: string;
+  kind: MapRouteKind;
+  status: MapRouteStatus;
+  path: [number, number][];
+  lengthM: number;
+  cores: number | null;
+  fromNodeId: string | null;
+  toNodeId: string | null;
+  notes: string;
+  updatedAt: string;
+}
+
+export interface NetworkMap {
+  sites: { id: string; name: string; latitude: number | null; longitude: number | null; routers: number; down: number }[];
+  nodes: MapNode[];
+  routes: MapRoute[];
+  customers: { id: string; name: string; latitude: number; longitude: number; status: string }[];
+  totals: { fibreM: number; splitterPortsFree: number; damaged: number };
+}
+
+export type EquipmentKind = "router" | "onu" | "cpe" | "switch" | "radio" | "olt" | "cable" | "other";
+export type EquipmentStatus = "in_stock" | "with_technician" | "installed" | "faulty" | "retired";
+
+export interface EquipmentItem {
+  id: string;
+  kind: EquipmentKind;
+  model: string;
+  serial: string | null;
+  mac: string | null;
+  status: EquipmentStatus;
+  customerId: string | null;
+  siteId: string | null;
+  staffId: string | null;
+  costKes: number | null;
+  notes: string;
+  updatedAt: string;
+  customerName: string | null;
+  siteName: string | null;
+  staffName: string | null;
+}
+
+export type EquipmentInput = Partial<Omit<EquipmentItem, "id" | "updatedAt" | "customerName" | "siteName" | "staffName">>;
+
+export interface CustomerDevice {
+  id: string;
+  customerId: string;
+  customerName: string;
+  accountNumber: string;
+  vendor: string;
+  model: string;
+  serial: string;
+  adapter: string;
+  ssid: string;
+  status: "online" | "offline" | "unknown";
+  firmware?: string;
+  lastSeenAt?: string;
+  selfServiceSupported: boolean;
+}
+
+export interface AgentSales {
+  range: { from: string; to: string; days: number; bucket: "day" | "week" | "month"; timezone: string };
+  agents: {
+    id: string;
+    name: string;
+    phone: string;
+    model: string;
+    status: string;
+    given: number;
+    used: number;
+    usedValue: number;
+    unsold: number;
+    unsoldValue: number;
+    paidToYou: number;
+    lastSale: string | null;
+    packages: { planId: string | null; name: string; given: number; used: number; unsold: number }[];
+  }[];
+  totals: { given: number; used: number; usedValue: number; unsold: number; paidToYou: number };
+  series: { bucket: string; used: number }[];
+}
+
+export const MAP_NODE_LABELS: Record<MapNodeKind, string> = {
+  olt: "OLT",
+  cabinet: "Street cabinet",
+  splitter: "Splitter",
+  closure: "Joint closure",
+  pole: "Pole",
+  tower: "Mast / tower",
+  ap: "Wireless access point",
+  other: "Other",
+};
+export const MAP_ROUTE_LABELS: Record<MapRouteKind, string> = {
+  backbone: "Backbone fibre",
+  distribution: "Distribution fibre",
+  drop: "Drop cable (to a home)",
+  wireless: "Wireless link",
+};
+export const EQUIPMENT_LABELS: Record<EquipmentKind, string> = {
+  router: "Router",
+  onu: "ONU / ONT",
+  cpe: "Customer radio (CPE)",
+  switch: "Switch",
+  radio: "Base station radio",
+  olt: "OLT",
+  cable: "Cable / drum",
+  other: "Other",
+};
+export const EQUIPMENT_STATUS_LABELS: Record<EquipmentStatus, string> = {
+  in_stock: "In the store",
+  with_technician: "With a technician",
+  installed: "Installed",
+  faulty: "Faulty",
+  retired: "Retired",
+};
+
+export const infraApi = {
+  map: () => api.get<NetworkMap>("/network/map"),
+  createNode: (b: Omit<MapNode, "id" | "updatedAt" | "siteId" | "notes"> & { notes?: string }) => api.post<MapNode>("/network/map/nodes", b),
+  updateNode: (id: string, b: Partial<MapNode>) => api.patch<MapNode>(`/network/map/nodes/${id}`, b),
+  deleteNode: (id: string) => api.del(`/network/map/nodes/${id}`),
+  createRoute: (b: Pick<MapRoute, "name" | "kind" | "path"> & Partial<Pick<MapRoute, "status" | "cores" | "notes">>) => api.post<MapRoute>("/network/map/routes", b),
+  updateRoute: (id: string, b: Partial<Pick<MapRoute, "name" | "kind" | "status" | "cores" | "notes">>) => api.patch<MapRoute>(`/network/map/routes/${id}`, b),
+  deleteRoute: (id: string) => api.del(`/network/map/routes/${id}`),
+  equipment: (q: { page?: number; status?: EquipmentStatus; kind?: EquipmentKind; search?: string }) =>
+    api.get<Page<EquipmentItem> & { summary: Partial<Record<EquipmentStatus, { count: number; valueKes: number }>> }>("/network/equipment", { limit: 50, ...q }),
+  createItem: (b: EquipmentInput) => api.post<EquipmentItem>("/network/equipment", b),
+  updateItem: (id: string, b: EquipmentInput) => api.patch<EquipmentItem>(`/network/equipment/${id}`, b),
+  deleteItem: (id: string) => api.del(`/network/equipment/${id}`),
+  devices: (q: { page?: number; status?: CustomerDevice["status"]; search?: string }) =>
+    api.get<Page<CustomerDevice> & { summary: Partial<Record<CustomerDevice["status"], number>> }>("/network/routers", { limit: 50, ...q }),
+  reboot: (customerId: string) => api.post<{ commandId: string }>(`/customers/${customerId}/router/reboot`),
+  agents: (f: { from: string; to: string }) => api.get<AgentSales>("/analytics/agents", f),
+};
+
+export const formatMetres = (m: number) => (m >= 1000 ? `${(m / 1000).toFixed(m >= 10_000 ? 0 : 1)} km` : `${m} m`);

@@ -1,0 +1,344 @@
+import { lazy, Suspense } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { Toaster as Sonner } from "@/components/ui/sonner";
+import { Toaster } from "@/components/ui/toaster";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { ThemeProvider } from "@/components/theme/theme-provider";
+import { isApiError } from "@/lib/api";
+import { Loader2 } from "lucide-react";
+
+import Index from "./pages/Index.tsx";
+import NotFound from "./pages/NotFound.tsx";
+import PrivacyPage from "@/pages/legal/PrivacyPage";
+import TermsPage from "@/pages/legal/TermsPage";
+
+import { AuthLayout } from "@/components/auth/AuthLayout";
+import LoginPage from "@/pages/auth/LoginPage";
+import VerifyOtpPage from "@/pages/auth/VerifyOtpPage";
+import StaffLoginPage from "@/pages/auth/StaffLoginPage";
+import SignupPage from "@/pages/auth/SignupPage";
+import AcceptInvitePage from "@/pages/auth/AcceptInvitePage";
+import ForgotPasswordPage from "@/pages/auth/ForgotPasswordPage";
+import ResetPasswordPage from "@/pages/auth/ResetPasswordPage";
+import SetPasswordPage from "@/pages/auth/SetPasswordPage";
+import VerifyEmailPage from "@/pages/auth/VerifyEmailPage";
+
+import { RedirectIfSignedIn, RequireRole, SessionGate } from "@/components/auth/guards";
+import { ProtectedRoute } from "@/components/auth/ProtectedRoute";
+import { AdminRoute } from "@/components/auth/AdminRoute";
+import { PublicRoute } from "@/components/auth/PublicRoute";
+import { PlatformOwnerRoute } from "@/components/auth/PlatformOwnerRoute";
+import { PermissionRoute } from "@/components/auth/PermissionRoute";
+import { SEE_INCIDENTS } from "@/lib/incidents-api";
+import { SEE_COMPENSATION, SEE_JOBS } from "@/lib/operations-api";
+
+import ReferralLandingPage from "@/pages/public/ReferralLandingPage";
+import { useBranding } from "@/hooks/use-branding";
+import { isTenantSurface } from "@/lib/tenant-host";
+import { useTenantPwa } from "@/hooks/use-tenant-pwa";
+
+const CustomerLayout = lazy(() =>
+  import("@/components/customer/CustomerLayout").then((m) => ({ default: m.CustomerLayout })),
+);
+const DashboardPage = lazy(() => import("@/pages/app/DashboardPage"));
+const SubscriptionPage = lazy(() => import("@/pages/app/SubscriptionPage"));
+const PaymentsPage = lazy(() => import("@/pages/app/PaymentsPage"));
+const SupportPage = lazy(() => import("@/pages/app/SupportPage"));
+const ProfilePage = lazy(() => import("@/pages/app/ProfilePage"));
+const NotificationsPage = lazy(() => import("@/pages/app/NotificationsPage"));
+const ReferralsPage = lazy(() => import("@/pages/app/ReferralsPage"));
+const RouterPage = lazy(() => import("@/pages/app/RouterPage"));
+const UsagePage = lazy(() => import("@/pages/app/UsagePage"));
+const ChatPage = lazy(() => import("@/pages/app/ChatPage"));
+
+const AdminLayout = lazy(() => import("@/components/admin/AdminLayout").then((m) => ({ default: m.AdminLayout })));
+const AdminTodayPage = lazy(() => import("@/pages/admin/AdminTodayPage"));
+const AdminQueuePage = lazy(() => import("@/pages/admin/AdminQueuePage"));
+const AdminApprovalsPage = lazy(() => import("@/pages/admin/AdminApprovalsPage"));
+const AccountSecurityPage = lazy(() => import("@/pages/account/AccountSecurityPage"));
+const StepUpDialog = lazy(() => import("@/components/security/StepUpDialog").then((m) => ({ default: m.StepUpDialog })));
+const AdminCustomersPage = lazy(() => import("@/pages/admin/AdminCustomersPage"));
+const AdminCustomerDetailPage = lazy(() => import("@/pages/admin/AdminCustomerDetailPage"));
+const AdminPlansPage = lazy(() => import("@/pages/admin/AdminPlansPage"));
+const AdminPortalPage = lazy(() => import("@/pages/admin/AdminPortalPage"));
+const ResellerLoginPage = lazy(() => import("@/pages/reseller/ResellerLoginPage"));
+const ResellerLayout = lazy(() => import("@/pages/reseller/ResellerLayout").then((m) => ({ default: m.ResellerLayout })));
+const ResellerHomePage = lazy(() => import("@/pages/reseller/ResellerPages").then((m) => ({ default: m.ResellerHomePage })));
+const ResellerBuyPage = lazy(() => import("@/pages/reseller/ResellerPages").then((m) => ({ default: m.ResellerBuyPage })));
+const ResellerStockPage = lazy(() => import("@/pages/reseller/ResellerPages").then((m) => ({ default: m.ResellerStockPage })));
+const ResellerActivityPage = lazy(() => import("@/pages/reseller/ResellerPages").then((m) => ({ default: m.ResellerActivityPage })));
+const AdminWifiVouchersPage = lazy(() => import("@/pages/admin/AdminWifiVouchersPage"));
+const AdminImportPage = lazy(() => import("@/pages/admin/AdminImportPage"));
+const AdminResellersPage = lazy(() => import("@/pages/admin/AdminResellersPage"));
+const AdminPaymentsPage = lazy(() => import("@/pages/admin/AdminPaymentsPage"));
+const AdminSmartTicketsPage = lazy(() => import("@/pages/admin/AdminSmartTicketsPage"));
+const AdminBroadcastsPage = lazy(() => import("@/pages/admin/AdminBroadcastsPage"));
+const AdminAnalyticsPage = lazy(() => import("@/pages/admin/AdminAnalyticsPage"));
+const AdminTeamPage = lazy(() => import("@/pages/admin/AdminTeamPage"));
+const AdminAgentSalesPage = lazy(() => import("@/pages/admin/AdminAgentSalesPage"));
+const AdminDevicesPage = lazy(() => import("@/pages/admin/AdminDevicesPage"));
+const AdminNetworkMapPage = lazy(() => import("@/pages/admin/AdminNetworkMapPage"));
+const AdminEquipmentPage = lazy(() => import("@/pages/admin/AdminEquipmentPage"));
+const AdminSettingsPage = lazy(() => import("@/pages/admin/AdminSettingsPage"));
+const AdminVouchersPage = lazy(() => import("@/pages/admin/AdminVouchersPage"));
+const AdminStaffPage = lazy(() => import("@/pages/admin/AdminStaffPage"));
+const AdminRolesPage = lazy(() => import("@/pages/admin/AdminRolesPage"));
+const AdminAuditPage = lazy(() => import("@/pages/admin/AdminAuditPage"));
+const AdminCampaignsPage = lazy(() => import("@/pages/admin/AdminCampaignsPage"));
+const AdminTemplatesPage = lazy(() => import("@/pages/admin/AdminTemplatesPage"));
+const AdminFeedbackPage = lazy(() => import("@/pages/admin/AdminFeedbackPage"));
+const AdminReferralsPage = lazy(() => import("@/pages/admin/AdminReferralsPage"));
+const AdminRoutersPage = lazy(() => import("@/pages/admin/AdminRoutersPage"));
+const AdminIncidentsPage = lazy(() => import("@/pages/admin/AdminIncidentsPage"));
+const AdminJobsPage = lazy(() => import("@/pages/admin/AdminJobsPage"));
+const AdminCompensationPage = lazy(() => import("@/pages/admin/AdminCompensationPage"));
+const AdminCompliancePage = lazy(() => import("@/pages/admin/AdminCompliancePage"));
+const AdminRouterUpdatesPage = lazy(() => import("@/pages/admin/AdminRouterUpdatesPage"));
+const AdminInboxPage = lazy(() => import("@/pages/admin/AdminInboxPage"));
+const AdminAssistantPage = lazy(() => import("@/pages/admin/AdminAssistantPage"));
+const AdminDocsPage = lazy(() => import("@/pages/admin/AdminDocsPage"));
+const AdminBillingPage = lazy(() => import("@/pages/admin/AdminBillingPage"));
+const AdminSmsCreditsPage = lazy(() => import("@/pages/admin/AdminSmsCreditsPage"));
+
+const PlatformLayout = lazy(() => import("@/components/platform/PlatformLayout").then((m) => ({ default: m.PlatformLayout })));
+const PlatformOverviewPage = lazy(() => import("@/pages/platform/PlatformOverviewPage"));
+const PlatformTenantsPage = lazy(() => import("@/pages/platform/PlatformTenantsPage"));
+const PlatformTenantDetailPage = lazy(() => import("@/pages/platform/PlatformTenantDetailPage"));
+const PlatformBillingPage = lazy(() => import("@/pages/platform/PlatformBillingPage"));
+const PlatformReceivingPage = lazy(() => import("@/pages/platform/PlatformReceivingPage"));
+const PlatformAssistantPage = lazy(() => import("@/pages/platform/PlatformAssistantPage"));
+const PlatformMessagingPage = lazy(() => import("@/pages/platform/PlatformMessagingPage"));
+const PlatformPlansPage = lazy(() => import("@/pages/platform/PlatformPlansPage"));
+const PlatformAuditPage = lazy(() => import("@/pages/platform/PlatformAuditPage"));
+const PlatformSecurityPage = lazy(() => import("@/pages/platform/PlatformSecurityPage"));
+const PlatformDocsPage = lazy(() => import("@/pages/platform/PlatformDocsPage"));
+const InstallPage = lazy(() => import("@/pages/public/InstallPage"));
+const StatusPage = lazy(() => import("@/pages/public/StatusPage"));
+const PlatformHealthPage = lazy(() => import("@/pages/platform/PlatformHealthPage"));
+const PlatformStatusPage = lazy(() => import("@/pages/platform/PlatformStatusPage"));
+const WhatsNewPage = lazy(() => import("@/components/shared/WhatsNew"));
+
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      staleTime: 30_000,
+      refetchOnWindowFocus: false,
+      retry: (count, err) => count < 1 && !(isApiError(err) && err.status >= 400 && err.status < 500),
+    },
+  },
+});
+
+function RouteFallback() {
+  return (
+    <div className="grid min-h-screen place-items-center" role="status" aria-label="Loading">
+      <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+    </div>
+  );
+}
+
+/** Keeps the active tenant's branding (colors, app name) in sync with the DOM. */
+function BrandingBoot({ children }: { children: React.ReactNode }) {
+  const { tenant, branding } = useBranding();
+  useTenantPwa({
+    slug: tenant?.slug,
+    appName: branding?.appName,
+    themeColor: branding?.primaryColor,
+  });
+  return <>{children}</>;
+}
+
+const App = () => (
+  <ThemeProvider>
+    <QueryClientProvider client={queryClient}>
+      <TooltipProvider>
+        <Toaster />
+        <Sonner />
+        <BrowserRouter>
+          {/* Sensitive actions answer STEP_UP_REQUIRED; this prompt confirms and retries them. */}
+          <Suspense fallback={null}>
+            <StepUpDialog />
+          </Suspense>
+          <SessionGate>
+            <BrandingBoot>
+              <Routes>
+              <Route path="/" element={<Index />} />
+              <Route path="/join/:code" element={<ReferralLandingPage />} />
+              <Route path="/status" element={<Suspense fallback={<RouteFallback />}><StatusPage /></Suspense>} />
+              <Route path="/status/netport" element={<Suspense fallback={<RouteFallback />}><StatusPage /></Suspense>} />
+              <Route path="/legal/privacy" element={<PrivacyPage />} />
+              <Route path="/legal/terms" element={<TermsPage />} />
+              <Route path="/signup" element={<Navigate to="/auth/signup" replace />} />
+              <Route path="/login" element={<Navigate to={isTenantSurface() ? "/auth/login" : "/auth/staff"} replace />} />
+              <Route path="/install" element={<Suspense fallback={<RouteFallback />}><InstallPage /></Suspense>} />
+
+              {/* Auth screens bounce signed-in users to their own home. */}
+              <Route
+                path="/auth"
+                element={
+                  <PublicRoute>
+                    <AuthLayout />
+                  </PublicRoute>
+                }
+              >
+                <Route index element={<Navigate to="login" replace />} />
+                <Route path="login" element={<LoginPage />} />
+                <Route path="verify" element={<VerifyOtpPage />} />
+                <Route path="staff" element={<StaffLoginPage variant="staff" />} />
+                <Route path="platform" element={<StaffLoginPage variant="platform" />} />
+                <Route path="signup" element={<SignupPage />} />
+                <Route path="forgot-password" element={<ForgotPasswordPage />} />
+              </Route>
+
+              {/* Token links from emails work whether or not someone is signed in on this browser. */}
+              <Route path="/auth" element={<AuthLayout />}>
+                <Route path="accept-invite" element={<AcceptInvitePage />} />
+                <Route path="reset-password" element={<ResetPasswordPage />} />
+                <Route path="set-password" element={<SetPasswordPage />} />
+                <Route path="verify-email" element={<VerifyEmailPage />} />
+              </Route>
+
+              {/* Reseller app (Wi-Fi voucher sellers) — lazy-loaded */}
+              <Route path="/reseller/login" element={<RedirectIfSignedIn><Suspense fallback={<RouteFallback />}><ResellerLoginPage /></Suspense></RedirectIfSignedIn>} />
+              <Route
+                path="/reseller"
+                element={
+                  <RequireRole role="reseller">
+                    <Suspense fallback={<RouteFallback />}>
+                      <ResellerLayout />
+                    </Suspense>
+                  </RequireRole>
+                }
+              >
+                <Route index element={<ResellerHomePage />} />
+                <Route path="buy" element={<ResellerBuyPage />} />
+                <Route path="stock" element={<ResellerStockPage />} />
+                <Route path="activity" element={<ResellerActivityPage />} />
+              </Route>
+
+              {/* Subscriber portal — lazy-loaded */}
+              <Route
+                path="/app"
+                element={
+                  <ProtectedRoute>
+                    <Suspense fallback={<RouteFallback />}>
+                      <CustomerLayout />
+                    </Suspense>
+                  </ProtectedRoute>
+                }
+              >
+                <Route index element={<DashboardPage />} />
+                <Route path="subscription" element={<SubscriptionPage />} />
+                <Route path="payments" element={<PaymentsPage />} />
+                <Route path="support" element={<SupportPage />} />
+                <Route path="profile" element={<ProfilePage />} />
+                <Route path="notifications" element={<NotificationsPage />} />
+                <Route path="referrals" element={<ReferralsPage />} />
+                <Route path="router" element={<RouterPage />} />
+                <Route path="usage" element={<UsagePage />} />
+                <Route path="chat" element={<ChatPage />} />
+                <Route path="help" element={<Navigate to="/app/support" replace />} />
+              </Route>
+
+              {/* ISP staff console — lazy-loaded */}
+              <Route
+                path="/admin"
+                element={
+                  <AdminRoute>
+                    <Suspense fallback={<RouteFallback />}>
+                      <AdminLayout />
+                    </Suspense>
+                  </AdminRoute>
+                }
+              >
+                <Route index element={<AdminTodayPage />} />
+                <Route path="queue" element={<PermissionRoute permission="customers.view"><AdminQueuePage /></PermissionRoute>} />
+                <Route path="money" element={<PermissionRoute permission="payments.view"><AdminTodayPage focus="money" /></PermissionRoute>} />
+                <Route path="network" element={<PermissionRoute permission="network.view"><AdminTodayPage focus="network" /></PermissionRoute>} />
+                <Route path="approvals" element={<PermissionRoute permission="customers.extend"><AdminApprovalsPage /></PermissionRoute>} />
+                <Route path="security" element={<AccountSecurityPage />} />
+                <Route path="customers" element={<PermissionRoute permission="customers.view"><AdminCustomersPage /></PermissionRoute>} />
+                <Route path="customers/import" element={<PermissionRoute permission="customers.import"><AdminImportPage /></PermissionRoute>} />
+                <Route path="customers/:id" element={<PermissionRoute permission="customers.view"><AdminCustomerDetailPage /></PermissionRoute>} />
+                <Route path="plans" element={<PermissionRoute permission="plans.view"><AdminPlansPage /></PermissionRoute>} />
+                <Route path="portal" element={<PermissionRoute permission="settings.manage"><AdminPortalPage /></PermissionRoute>} />
+                <Route path="wifi-vouchers" element={<PermissionRoute permission="access_codes.view"><AdminWifiVouchersPage /></PermissionRoute>} />
+                <Route path="resellers" element={<PermissionRoute permission="resellers.view"><AdminResellersPage /></PermissionRoute>} />
+                <Route path="resellers/sales" element={<PermissionRoute permission="resellers.view"><AdminAgentSalesPage /></PermissionRoute>} />
+                <Route path="devices" element={<PermissionRoute permission="network.view"><AdminDevicesPage /></PermissionRoute>} />
+                <Route path="network-map" element={<PermissionRoute permission="network.view"><AdminNetworkMapPage /></PermissionRoute>} />
+                <Route path="equipment" element={<PermissionRoute permission="network.view"><AdminEquipmentPage /></PermissionRoute>} />
+                <Route path="payments" element={<PermissionRoute permission="payments.view"><AdminPaymentsPage /></PermissionRoute>} />
+                <Route path="billing" element={<PermissionRoute permission="settings.manage"><AdminBillingPage /></PermissionRoute>} />
+                <Route path="billing/sms" element={<PermissionRoute permission="settings.manage"><AdminSmsCreditsPage /></PermissionRoute>} />
+                <Route path="inbox" element={<PermissionRoute permission="inbox.view"><AdminInboxPage /></PermissionRoute>} />
+                <Route path="inbox/:id" element={<PermissionRoute permission="inbox.view"><AdminInboxPage /></PermissionRoute>} />
+                <Route path="assistant" element={<PermissionRoute permission="assistant.manage"><AdminAssistantPage /></PermissionRoute>} />
+                <Route path="tickets" element={<PermissionRoute permission="tickets.view"><AdminSmartTicketsPage /></PermissionRoute>} />
+                <Route path="campaigns" element={<PermissionRoute permission="campaigns.view"><AdminCampaignsPage /></PermissionRoute>} />
+                <Route path="templates" element={<PermissionRoute permission="broadcasts.send"><AdminTemplatesPage /></PermissionRoute>} />
+                <Route path="feedback" element={<PermissionRoute permission="feedback.view"><AdminFeedbackPage /></PermissionRoute>} />
+                <Route path="referrals" element={<PermissionRoute permission="referrals.view"><AdminReferralsPage /></PermissionRoute>} />
+                <Route path="routers" element={<PermissionRoute permission="network.view"><AdminRoutersPage /></PermissionRoute>} />
+                <Route path="incidents" element={<PermissionRoute permission={SEE_INCIDENTS} any><AdminIncidentsPage /></PermissionRoute>} />
+                <Route path="incidents/:id" element={<PermissionRoute permission={SEE_INCIDENTS} any><AdminIncidentsPage /></PermissionRoute>} />
+                <Route path="jobs" element={<PermissionRoute permission={SEE_JOBS} any><AdminJobsPage /></PermissionRoute>} />
+                <Route path="jobs/:id" element={<PermissionRoute permission={SEE_JOBS} any><AdminJobsPage /></PermissionRoute>} />
+                <Route path="compensation" element={<PermissionRoute permission={SEE_COMPENSATION} any><AdminCompensationPage /></PermissionRoute>} />
+                <Route path="compensation/:id" element={<PermissionRoute permission={SEE_COMPENSATION} any><AdminCompensationPage /></PermissionRoute>} />
+                <Route path="compliance" element={<PermissionRoute permission="compliance.export"><AdminCompliancePage /></PermissionRoute>} />
+                <Route path="router-updates" element={<PermissionRoute permission="network.view"><AdminRouterUpdatesPage /></PermissionRoute>} />
+                <Route path="router-updates/:id" element={<PermissionRoute permission="network.view"><AdminRouterUpdatesPage /></PermissionRoute>} />
+                <Route path="vouchers" element={<PermissionRoute permission="vouchers.view"><AdminVouchersPage /></PermissionRoute>} />
+                <Route path="broadcasts" element={<PermissionRoute permission="broadcasts.send"><AdminBroadcastsPage /></PermissionRoute>} />
+                <Route path="analytics" element={<PermissionRoute permission="analytics.view"><AdminAnalyticsPage /></PermissionRoute>} />
+                <Route path="analytics/team" element={<PermissionRoute permission="analytics.view"><AdminTeamPage /></PermissionRoute>} />
+                <Route path="staff" element={<PermissionRoute permission="staff.view"><AdminStaffPage /></PermissionRoute>} />
+                <Route path="roles" element={<PermissionRoute permission="roles.manage"><AdminRolesPage /></PermissionRoute>} />
+                <Route path="audit" element={<PermissionRoute permission="audit.view"><AdminAuditPage /></PermissionRoute>} />
+                <Route path="settings" element={<PermissionRoute permission="settings.manage"><AdminSettingsPage /></PermissionRoute>} />
+                <Route path="whats-new" element={<WhatsNewPage />} />
+                <Route path="docs" element={<AdminDocsPage />} />
+                <Route path="docs/:slug" element={<AdminDocsPage />} />
+              </Route>
+
+              {/* NetPort platform-owner console — lazy-loaded */}
+              <Route
+                path="/platform"
+                element={
+                  <PlatformOwnerRoute>
+                    <Suspense fallback={<RouteFallback />}>
+                      <PlatformLayout />
+                    </Suspense>
+                  </PlatformOwnerRoute>
+                }
+              >
+                <Route index element={<PlatformOverviewPage />} />
+                <Route path="tenants" element={<PlatformTenantsPage />} />
+                <Route path="tenants/:id" element={<PlatformTenantDetailPage />} />
+                <Route path="billing" element={<PlatformBillingPage />} />
+                <Route path="receiving" element={<PlatformReceivingPage />} />
+                <Route path="messaging" element={<PlatformMessagingPage />} />
+                <Route path="assistant" element={<PlatformAssistantPage />} />
+                <Route path="plans" element={<PlatformPlansPage />} />
+                <Route path="audit" element={<PlatformAuditPage />} />
+                <Route path="security" element={<PlatformSecurityPage />} />
+                <Route path="account" element={<AccountSecurityPage />} />
+                <Route path="health" element={<PlatformHealthPage />} />
+                <Route path="status" element={<PlatformStatusPage />} />
+                <Route path="whats-new" element={<WhatsNewPage />} />
+                <Route path="docs" element={<PlatformDocsPage />} />
+                <Route path="docs/:slug" element={<PlatformDocsPage />} />
+              </Route>
+
+              <Route path="*" element={<NotFound />} />
+              </Routes>
+            </BrandingBoot>
+          </SessionGate>
+        </BrowserRouter>
+      </TooltipProvider>
+    </QueryClientProvider>
+  </ThemeProvider>
+);
+
+export default App;

@@ -1,0 +1,94 @@
+# Security model
+
+## Tenancy
+
+- Shared Postgres; every tenant row carries `tenant_id`.
+- Runtime DB role is **NOSUPERUSER NOBYPASSRLS**; RLS policies enforce isolation.
+- Request path sets `app.tenant_id` (and optional bypass only for system jobs / migrate).
+- **JWT `tid` is the tenant** for authenticated calls. `X-Tenant-Slug` / `X-Tenant-Host` are public branding / OTP only (custom domain → active `custom_domains` row).
+
+## Auth
+
+| Principal | Method |
+| --- | --- |
+| Subscriber | SMS OTP (hashed, TTL, attempt + send limits). Console SMS adapter **dev only**. |
+| Staff | Email + Argon2id, invites, password reset, email verify; **5 failures → 15 min lock** |
+| Platform owner | Email + Argon2id; created only via `bootstrap:owner` CLI; same lockout |
+
+Access JWT short-lived; refresh httpOnly, rotated, reuse → family revoke.
+
+Optional **Cloudflare Turnstile** on staff/platform password login (`CAPTCHA_PROVIDER=turnstile`). Security events (`security.*`) are listed at `/platform/security` — see [SECURITY_OPS.md](./SECURITY_OPS.md).
+
+### Staff sign-in and two-step (S6)
+
+- **Email-first.** `POST /auth/staff/login` takes email + password; the workspace comes from the host, an explicit slug, or the email (up to 20 workspaces; a chooser when there are several). Every step after the password is a single-use `auth_challenges` row (token stored hashed, 5 attempts, short TTL): no session exists until the last step.
+- **Factors.** TOTP (RFC 6238, SHA-1/6 digits/30 s, ±1 step, a step is never accepted twice; secret encrypted per tenant) and WebAuthn passkeys (`@simplewebauthn/server`, RP ID = the tenant base domain or the ISP's custom host, origin checked against the CORS allow-list). 10 recovery codes, SHA-256 hashed, single use; signing in with one sends an email.
+- **Who must.** Platform owners always. Staff who are the owner or hold `payments.approve`, `payments.refund`, `settings.manage`, `staff.manage` or `roles.manage` (or everyone, if the ISP sets `auth.staffMfa = 'all'`): 7-day grace from the first sign-in that needed it, then enrolment is part of sign-in. The last factor of a required user can't be removed. Adding the first factor needs the password; later ones need step-up.
+- **Step-up.** `@RequireStepUp()` routes answer `403 STEP_UP_REQUIRED` unless the session's last second factor is under 5 minutes old; the console prompts and retries. Five wrong step-up attempts revoke the session family.
+- **Sessions.** Each sign-in records methods, MFA and step-up times. Users list and end their own sessions; `staff.manage` can sign a teammate out everywhere or reset their two-step (not their own, not the owner's: the owner's goes through NetPort support). New-device sign-ins send an email. Suspending staff revokes their sessions.
+- **Subscriber temporary passwords** (sent by SMS, never shown to staff) set `must_change_password`; until changed, the API only serves `/auth/*` (`403 PASSWORD_CHANGE_REQUIRED`).
+- **Service passwords** are shown only with `credentials.reveal` + a reason + step-up, and each view is audited (`credentials.reveal`, reason in metadata, never the secret).
+
+### Outbound calls and SMS gateways (S7)
+
+- **SSRF guard** (`src/common/outbound.ts`). ISP-configured connectors may only call `https://` hosts with no credentials in the URL. Private, loopback, link-local, CGNAT, multicast, reserved, documentation and IPv6 ULA ranges are refused, including IPv4-mapped IPv6. The check runs again on the address actually connected to (a DNS lookup hook), so DNS rebinding can't reach the internal network. No redirects, no proxy, 10 s timeout, 64 KB reply cap. `OUTBOUND_ALLOW_PRIVATE` relaxes this for tests only and is refused in production.
+- **Connector specs** are validated (zod, 8 KB). The host can't contain placeholders, hop-by-hop/host headers are refused, values can't add line breaks to headers, and success is read by path and exact value (no user regex, so no ReDoS).
+- **Gateway keys** are encrypted with the tenant as AAD, write-only (never returned; a reply that echoes a key is masked before it is shown or logged), and changing them needs step-up. Adding or deleting a gateway needs step-up; changing how one connects un-verifies and switches it off.
+- **Webhook addresses** (replies, delivery reports) carry a 32-byte random token per gateway, stored hashed (looked up by hash) and encrypted for display; unknown tokens get 404. NetPort's shared sender uses `SMS_INBOUND_TOKEN`, compared in constant time. Throttled per IP; only GET/POST.
+- **No double send**: each SMS has one key; a unique index on sent rows stops a retried job or a second worker from sending again.
+- **Consent**: promotions are filtered in the query (opt-in only); every change is an append-only `marketing_consent_events` row with source and actor. Staff changes need `customers.edit` and a note, and are audited.
+- **Incidents**: subscribers and Wi-Fi visitors only ever see the public message (never titles, routers or causes). Seeing outages needs `network.view`, `network.incidents` or `tickets.view`; acting needs `network.incidents`; settings need `settings.manage`.
+
+### Compensation, field jobs and router updates (S8)
+
+- **Maker-checker**: compensation above the ISP's limit needs `compensation.approve` and is refused for whoever planned or asked for it (`MAKER_CHECKER`). Planners (`compensation.manage`) can't approve; approvers can see but not plan. The list of customers and the total are frozen when it's sent for approval, so what's approved is what's applied. Changing the rules needs `settings.manage`.
+- **Idempotent apply**: one grant per customer per run and per outage (unique indexes); each grant is applied in its own transaction under a row lock with a status guard, so a retried or duplicated job can't give twice.
+- **Job photos** are private: magic-byte checked (JPEG/PNG/WebP only, 5 MB), stored under `private/<tenant>/…` (signed S3 reads when S3 is on), served only through `/jobs/:id/photos/:n` to staff who can see the job, with `nosniff`. Never on the public uploads route.
+- **Sign-off codes**: 6 digits, stored as a SHA-256 of job id + code, compared in constant time, 30-minute life, 5 tries then locked, one per minute, sent as a sign-in-class SMS. Technicians with only `jobs.work` see only their own jobs.
+- **Router updates**: starting or resuming a rollout needs `network.updates` and a second factor in the last five minutes. NetPort never changes the major version (v6 → v7) and installs only the version that was planned (if MikroTik's channel moves on, that router fails rather than install something unreviewed). The setup script's API user group gains `reboot` (needed to install); it still has no `policy` (user management) or `sensitive` (secrets). Release info comes from MikroTik's public feed (`ROUTEROS_RELEASES_URL`) and is stored platform-wide; it carries no tenant data.
+
+### Support assistant, WhatsApp and inbox (S9)
+
+- **The model never decides access.** Tools run on the server for the customer verified in that chat; the model passes no customer ID. Until then, account tools return an error. A WhatsApp number on the account verifies it; otherwise a one-time code goes to the phone on file (max 3 codes per chat).
+- Login details go only by SMS to the phone on the account, never into the chat or to the model. Payment prompts: 3 per chat, limits counted inside a single reply too.
+- When a person takes a chat over, a reply still being written by the assistant is dropped. Failures, refusals, empty answers and crashed workers all end in the Inbox, never in silence.
+- WhatsApp webhooks need a valid `X-Hub-Signature-256` (app secret, over the raw body); messages are deduplicated by Meta's message ID. WhatsApp tokens and ISP Anthropic keys are encrypted at rest and never returned by the API.
+- `/public/twa/<slug>.json` and `assetlinks.json` are public by design and hold no secrets. Android signing keys live only in GitHub secrets.
+
+### Support access, status pages and hub cache (S10)
+
+- NetPort support can't open an ISP's console without a **grant** from its owner (1–24 hours, step-up). In an outage a platform owner can open one for 2 hours without waiting; the ISP's owner is emailed at once and can end it.
+- A support session is a short-lived access token with no refresh token. The grant is checked on **every request**, so ending it works immediately. Platform owners confirm their second factor to enter.
+- What support may do is an allow-list (`support-access.rules.ts`): read pages, and with *repair* a few line fixes. Never settings, staff, roles, money, saved passwords, exports or bulk messages. New write routes are closed to support by default.
+- Entering, leaving, each area viewed and every action are in the ISP's own audit log under the support person's name.
+- Public status pages show only confirmed, customer-facing outages: no internal titles, router names or causes. An ISP's page is off until it turns it on.
+- **Router agent token**: can read the logins of that router's own paid-up customers (needed for survival mode). Treat a stolen router as a leak of those passwords: remove it in NetPort, which ends the token.
+- **Hub cache**: holds recent logins, encrypted with a key derived from `HUB_CONTROL_TOKEN`. Change the token and delete the `hub-cache` volume if a hub may be compromised.
+
+## Permissions
+
+Staff routes use **AND** of `@RequirePermissions(...)`. Privilege escalation (granting codes you lack) and owner-protected staff rows are rejected server-side.
+
+## Money
+
+- Subscriber M-Pesa settles **100% to ISP Paybill/Till** — NetPort never pools collections.
+- Bank: **ISP receiving details + staff approve / statement match** only — never collect subscriber bank credentials or card PAN.
+- SaaS fees are separate KES invoices to the ISP.
+- Refunds / reversals are **maker-checker**.
+- Daraja credentials, BYO AT keys, and router passwords encrypted AES-256-GCM (`DATA_ENCRYPTION_KEY`).
+- **AAD:** `encryptSecret(plain, tenantId)` calls `setAAD(tenantId)`. When tenant is unavailable, AAD is the documented global string `netport:global` (`GLOBAL_ENCRYPTION_AAD`).
+- **Migration:** `decryptSecret(payload, tenantId)` tries tenant AAD → global AAD → no AAD (legacy pre-AAD ciphertext), then the previous key if `DATA_ENCRYPTION_KEY_PREVIOUS` is set. Re-saving a secret upgrades it to tenant-bound AAD.
+- One OAuth token per shortcode, Redis lock (new token invalidates old).
+
+## HTTP hardening
+
+Helmet, CORS allowlist (+ optional tenant subdomain), Zod validation, Redis throttling, audit interceptor, pagination caps, request ids.
+
+## Callbacks
+
+Webhook paths: `/webhooks/lnm/...` (no forbidden Daraja path tokens).
+`MPESA_CALLBACK_IP_ALLOWLIST` empty = accept + log warning (pilot). Non-empty = **fail closed** (non-allowlisted IPs ignored; still HTTP 200 Accepted so Daraja does not retry). Always reconcile via STK query / pull / statement CSV.
+
+## OTP privacy
+
+`POST /auth/otp/request` returns the same body for known and unknown accounts (`destinationHint` always `null`). Delivery failures are logged only — never `OTP_DELIVERY_FAILED` (existence oracle). Login / verify copy must not claim the code was sent.

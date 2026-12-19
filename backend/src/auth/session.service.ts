@@ -1,0 +1,431 @@
+import { Injectable } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
+import { and, desc, eq, gt, isNull, ne, sql } from 'drizzle-orm';
+import { env } from '../config/env';
+import { DatabaseService } from '../database/database.service';
+import {
+  customers,
+  platformUsers,
+  resellers,
+  sessions,
+  staffRoleAssignments,
+  staffRolePermissions,
+  staffRoles,
+  staffUsers,
+  tenants,
+  type PrincipalType,
+} from '../database/schema';
+import { hashToken, randomToken } from '../common/crypto';
+import { unauthorized } from '../common/errors';
+import { currentStore } from '../common/context';
+import { signAccessToken } from './tokens';
+import { MfaService } from './mfa/mfa.service';
+
+export interface SessionUser {
+  id: string;
+  ispId: string | null;
+  fullName: string;
+  email: string;
+  phone: string;
+  /** Subscribers only; empty string for staff and platform owners. */
+  accountNumber: string;
+  status: 'active' | 'suspended' | 'pending' | 'expired';
+  createdAt: string;
+}
+
+export interface SessionTenant {
+  id: string;
+  slug: string;
+  name: string;
+  status: string;
+}
+
+/** Response body of every login / refresh / invite-accept endpoint. Refresh token travels only in the httpOnly cookie. */
+export interface SessionPayload {
+  accessToken: string;
+  expiresAt: string;
+  role: PrincipalType;
+  user: SessionUser;
+  tenant: SessionTenant | null;
+  permissions: string[];
+  staffRoles: { id: string; name: string; slug: string }[];
+  /** Staff and platform owners: two-step sign-in state, for the setup banner and step-up prompts. */
+  security?: SessionSecurity;
+  /** Subscribers given a temporary password must choose their own before anything else. */
+  mustChangePassword?: boolean;
+  /** NetPort support inside an ISP console (src/support-access). */
+  support?: { grantId: string; level: 'view' | 'fix'; expiresAt: string };
+}
+
+export interface SessionSecurity {
+  mfaEnrolled: boolean;
+  mfaRequired: boolean;
+  /** Set when MFA is required but not set up: the date sign-in stops working without it. */
+  mfaSetupBy: string | null;
+  /** Personal landing page override (staff). */
+  homeRoute: string | null;
+}
+
+/** What a sign-in proved, carried across refresh-token rotation. */
+export interface SessionProof {
+  mfaAt?: Date | null;
+  stepUpAt?: Date | null;
+  methods?: string[];
+}
+
+export interface ActiveSession {
+  id: string;
+  userAgent: string | null;
+  ip: string | null;
+  signedInAt: string;
+  lastUsedAt: string | null;
+  current: boolean;
+  methods: string[];
+}
+
+/** Five wrong step-up codes on one session ends it: a stolen session can't guess its way in. */
+const STEP_UP_MAX_FAILURES = 5;
+
+export interface IssuedSession {
+  payload: SessionPayload;
+  refreshToken: string;
+  refreshExpiresAt: Date;
+  sessionId: string;
+}
+
+/** If an already-rotated token is presented within this window we assume a benign multi-tab race. */
+const ROTATION_GRACE_MS = 20_000;
+
+@Injectable()
+export class SessionService {
+  constructor(
+    private readonly db: DatabaseService,
+    private readonly mfa: MfaService,
+  ) {}
+
+  async issue(
+    type: PrincipalType,
+    principalId: string,
+    tenantId: string | null,
+    familyId: string = randomUUID(),
+    proof: SessionProof = {},
+  ): Promise<IssuedSession> {
+    const refreshToken = randomToken(32);
+    const refreshExpiresAt = new Date(Date.now() + env.REFRESH_TOKEN_TTL_DAYS * 86_400_000);
+    const store = currentStore();
+    const [row] = await this.db.asSystem((tx) =>
+      tx
+        .insert(sessions)
+        .values({
+          principalType: type,
+          principalId,
+          tenantId,
+          familyId,
+          tokenHash: hashToken(refreshToken),
+          expiresAt: refreshExpiresAt,
+          userAgent: store?.userAgent?.slice(0, 255) ?? null,
+          ip: store?.ip ?? null,
+          mfaAt: proof.mfaAt ?? null,
+          stepUpAt: proof.stepUpAt ?? null,
+          authMethods: proof.methods ?? [],
+        })
+        .returning({ id: sessions.id }),
+    );
+    const payload = await this.buildPayload(type, principalId, tenantId, row.id);
+    return { payload, refreshToken, refreshExpiresAt, sessionId: row.id };
+  }
+
+  /** Rotates a refresh token. Reuse of a rotated token revokes the whole family. */
+  async refresh(refreshToken: string | undefined): Promise<IssuedSession> {
+    if (!refreshToken) throw unauthorized('No session', 'NO_REFRESH_TOKEN');
+    const tokenHash = hashToken(refreshToken);
+    const [s] = await this.db.asSystem((tx) => tx.select().from(sessions).where(eq(sessions.tokenHash, tokenHash)).limit(1));
+    if (!s) throw unauthorized('Session not found', 'INVALID_REFRESH_TOKEN');
+    if (s.revokedAt) {
+      const recentRotation =
+        s.revokedReason === 'rotated' && Date.now() - s.revokedAt.getTime() < ROTATION_GRACE_MS;
+      if (!recentRotation) await this.revokeFamily(s.familyId, 'reuse_detected');
+      throw unauthorized('Session expired', recentRotation ? 'REFRESH_RACE' : 'SESSION_REVOKED');
+    }
+    if (s.expiresAt < new Date()) throw unauthorized('Session expired', 'SESSION_EXPIRED');
+    if (s.supportGrantId) throw unauthorized('Support sessions cannot be renewed', 'SESSION_EXPIRED');
+
+    // Claim the rotation atomically so two concurrent refreshes can't both mint a successor.
+    const claimed = await this.db.asSystem((tx) =>
+      tx
+        .update(sessions)
+        .set({ revokedAt: new Date(), revokedReason: 'rotated', lastUsedAt: new Date() })
+        .where(and(eq(sessions.id, s.id), isNull(sessions.revokedAt)))
+        .returning({ id: sessions.id }),
+    );
+    if (claimed.length === 0) throw unauthorized('Session expired', 'REFRESH_RACE');
+    return this.issue(s.principalType, s.principalId, s.tenantId, s.familyId, { mfaAt: s.mfaAt, stepUpAt: s.stepUpAt, methods: s.authMethods });
+  }
+
+  /** Signed-in devices: one row per sign-in (the live link of each rotation family). */
+  async listActive(type: PrincipalType, principalId: string, currentSessionId?: string): Promise<ActiveSession[]> {
+    const rows = await this.db.asSystem((tx) =>
+      tx
+        .select({
+          id: sessions.id,
+          familyId: sessions.familyId,
+          userAgent: sessions.userAgent,
+          ip: sessions.ip,
+          lastUsedAt: sessions.lastUsedAt,
+          createdAt: sessions.createdAt,
+          methods: sessions.authMethods,
+          signedInAt: sql<Date>`(select min(f.created_at) from sessions f where f.family_id = ${sessions.familyId})`,
+        })
+        .from(sessions)
+        .where(and(eq(sessions.principalType, type), eq(sessions.principalId, principalId), isNull(sessions.revokedAt), gt(sessions.expiresAt, new Date())))
+        .orderBy(desc(sessions.createdAt))
+        .limit(50),
+    );
+    return rows.map((r) => ({
+      id: r.familyId,
+      userAgent: r.userAgent,
+      ip: r.ip,
+      signedInAt: new Date(r.signedInAt).toISOString(),
+      // The live link was minted at the last refresh: that is when the device was last active.
+      lastUsedAt: r.createdAt.toISOString(),
+      current: r.id === currentSessionId,
+      methods: r.methods,
+    }));
+  }
+
+  /** Ends one sign-in of this principal (by family id, as listActive returns it). */
+  async revokeOwnFamily(type: PrincipalType, principalId: string, familyId: string, reason: string): Promise<boolean> {
+    const rows = await this.db.asSystem((tx) =>
+      tx
+        .update(sessions)
+        .set({ revokedAt: new Date(), revokedReason: reason })
+        .where(and(eq(sessions.familyId, familyId), eq(sessions.principalType, type), eq(sessions.principalId, principalId), isNull(sessions.revokedAt)))
+        .returning({ id: sessions.id }),
+    );
+    return rows.length > 0;
+  }
+
+  /** "Sign out everywhere else". */
+  async revokeOthers(type: PrincipalType, principalId: string, currentSessionId: string, reason = 'signed_out_elsewhere'): Promise<number> {
+    const [cur] = await this.db.asSystem((tx) => tx.select({ familyId: sessions.familyId }).from(sessions).where(eq(sessions.id, currentSessionId)).limit(1));
+    const rows = await this.db.asSystem((tx) =>
+      tx
+        .update(sessions)
+        .set({ revokedAt: new Date(), revokedReason: reason })
+        .where(
+          and(
+            eq(sessions.principalType, type),
+            eq(sessions.principalId, principalId),
+            isNull(sessions.revokedAt),
+            cur ? ne(sessions.familyId, cur.familyId) : undefined,
+          ),
+        )
+        .returning({ familyId: sessions.familyId }),
+    );
+    return new Set(rows.map((r) => r.familyId)).size;
+  }
+
+  async markStepUp(sessionId: string): Promise<void> {
+    await this.db.asSystem((tx) =>
+      tx.update(sessions).set({ stepUpAt: new Date(), stepUpFailures: 0, mfaAt: sql`coalesce(${sessions.mfaAt}, now())` }).where(eq(sessions.id, sessionId)),
+    );
+  }
+
+  /** Counts a wrong step-up code; returns true when the session was ended for it. */
+  async recordStepUpFailure(sessionId: string): Promise<boolean> {
+    const [row] = await this.db.asSystem((tx) =>
+      tx
+        .update(sessions)
+        .set({ stepUpFailures: sql`${sessions.stepUpFailures} + 1` })
+        .where(eq(sessions.id, sessionId))
+        .returning({ failures: sessions.stepUpFailures, familyId: sessions.familyId }),
+    );
+    if (row && row.failures >= STEP_UP_MAX_FAILURES) {
+      await this.revokeFamily(row.familyId, 'step_up_failures');
+      return true;
+    }
+    return false;
+  }
+
+  /** True when this principal has signed in before, but never from this browser. */
+  async isNewDevice(type: PrincipalType, principalId: string, userAgent: string | null | undefined, exceptSessionId: string): Promise<boolean> {
+    const [row] = await this.db.asSystem((tx) =>
+      tx
+        .select({
+          total: sql<number>`count(*)::int`,
+          same: sql<number>`count(*) filter (where ${sessions.userAgent} is not distinct from ${userAgent?.slice(0, 255) ?? null})::int`,
+        })
+        .from(sessions)
+        .where(
+          and(
+            eq(sessions.principalType, type),
+            eq(sessions.principalId, principalId),
+            ne(sessions.id, exceptSessionId),
+            gt(sessions.createdAt, sql`now() - interval '180 days'`),
+          ),
+        ),
+    );
+    return !!row && row.total > 0 && row.same === 0;
+  }
+
+  async revokeByToken(refreshToken: string | undefined): Promise<void> {
+    if (!refreshToken) return;
+    const [s] = await this.db.asSystem((tx) =>
+      tx.select({ familyId: sessions.familyId }).from(sessions).where(eq(sessions.tokenHash, hashToken(refreshToken))).limit(1),
+    );
+    if (s) await this.revokeFamily(s.familyId, 'logout');
+  }
+
+  async revokeSession(sessionId: string, reason = 'logout'): Promise<void> {
+    const [s] = await this.db.asSystem((tx) =>
+      tx.select({ familyId: sessions.familyId }).from(sessions).where(eq(sessions.id, sessionId)).limit(1),
+    );
+    if (s) await this.revokeFamily(s.familyId, reason);
+  }
+
+  async revokeFamily(familyId: string, reason: string): Promise<void> {
+    await this.db.asSystem((tx) =>
+      tx
+        .update(sessions)
+        .set({ revokedAt: new Date(), revokedReason: reason })
+        .where(and(eq(sessions.familyId, familyId), isNull(sessions.revokedAt))),
+    );
+  }
+
+  async revokeAllFor(type: PrincipalType, principalId: string, reason: string): Promise<void> {
+    await this.db.asSystem((tx) =>
+      tx
+        .update(sessions)
+        .set({ revokedAt: new Date(), revokedReason: reason })
+        .where(and(eq(sessions.principalType, type), eq(sessions.principalId, principalId), isNull(sessions.revokedAt))),
+    );
+  }
+
+  /** Session payload without minting a new token (GET /auth/me). */
+  async describe(type: PrincipalType, principalId: string, tenantId: string | null): Promise<Omit<SessionPayload, 'accessToken' | 'expiresAt'>> {
+    const p = await this.buildPayload(type, principalId, tenantId, null);
+    const { accessToken: _a, expiresAt: _e, ...rest } = p;
+    return rest;
+  }
+
+  private async buildPayload(type: PrincipalType, id: string, tenantId: string | null, sessionId: string | null): Promise<SessionPayload> {
+    const access = sessionId ? signAccessToken({ sub: id, typ: type, tid: tenantId ?? undefined, sid: sessionId }) : null;
+    const base = { accessToken: access?.token ?? '', expiresAt: access?.expiresAt.toISOString() ?? '' };
+
+    if (type === 'platform_owner') {
+      const [u] = await this.db.asSystem((tx) => tx.select().from(platformUsers).where(eq(platformUsers.id, id)).limit(1));
+      if (!u) throw unauthorized();
+      return {
+        ...base,
+        role: 'platform_owner',
+        user: { id: u.id, ispId: null, fullName: u.fullName, email: u.email, phone: '', accountNumber: '', status: 'active', createdAt: u.createdAt.toISOString() },
+        tenant: null,
+        permissions: [],
+        staffRoles: [],
+        security: await this.security({ type: 'platform_owner', id: u.id, tenantId: null }, u.mfaGraceUntil, null),
+      };
+    }
+
+    const payload = await this.db.withTenant(tenantId!, async (tx): Promise<SessionPayload> => {
+      const [t] = await tx
+        .select({ id: tenants.id, slug: tenants.slug, name: tenants.name, status: tenants.status })
+        .from(tenants)
+        .where(eq(tenants.id, tenantId!))
+        .limit(1);
+      if (!t) throw unauthorized();
+
+      if (type === 'staff') {
+        const [u] = await tx.select().from(staffUsers).where(eq(staffUsers.id, id)).limit(1);
+        if (!u) throw unauthorized();
+        const roles = await tx
+          .select({ id: staffRoles.id, name: staffRoles.name, slug: staffRoles.slug })
+          .from(staffRoleAssignments)
+          .innerJoin(staffRoles, eq(staffRoles.id, staffRoleAssignments.roleId))
+          .where(eq(staffRoleAssignments.staffId, id));
+        const perms = await tx
+          .selectDistinct({ code: staffRolePermissions.permissionCode })
+          .from(staffRoleAssignments)
+          .innerJoin(staffRolePermissions, eq(staffRolePermissions.roleId, staffRoleAssignments.roleId))
+          .where(eq(staffRoleAssignments.staffId, id));
+        return {
+          ...base,
+          role: 'staff',
+          user: {
+            id: u.id,
+            ispId: t.id,
+            fullName: u.fullName,
+            email: u.email,
+            phone: u.phone ?? '',
+            accountNumber: '',
+            status: u.status === 'active' ? 'active' : 'suspended',
+            createdAt: u.createdAt.toISOString(),
+          },
+          tenant: t,
+          permissions: perms.map((p) => p.code).sort(),
+          staffRoles: roles,
+          // Filled in after this transaction (the MFA lookups use their own).
+          security: { mfaEnrolled: false, mfaRequired: false, mfaSetupBy: u.mfaGraceUntil?.toISOString() ?? null, homeRoute: u.homeRoute },
+        };
+      }
+
+      if (type === 'reseller') {
+        const [r] = await tx.select().from(resellers).where(eq(resellers.id, id)).limit(1);
+        if (!r) throw unauthorized();
+        return {
+          ...base,
+          role: 'reseller',
+          user: {
+            id: r.id,
+            ispId: t.id,
+            fullName: r.name,
+            email: r.email ?? '',
+            phone: r.phone,
+            // The paybill account their wallet top-ups go to.
+            accountNumber: r.accountRef,
+            status: r.status === 'active' ? 'active' : 'suspended',
+            createdAt: r.createdAt.toISOString(),
+          },
+          tenant: t,
+          permissions: [],
+          staffRoles: [],
+        };
+      }
+
+      const [c] = await tx.select().from(customers).where(eq(customers.id, id)).limit(1);
+      if (!c) throw unauthorized();
+      return {
+        ...base,
+        role: 'subscriber',
+        user: {
+          id: c.id,
+          ispId: t.id,
+          fullName: c.fullName,
+          email: c.email ?? '',
+          phone: c.phone,
+          accountNumber: c.accountNumber,
+          status: c.status,
+          createdAt: c.createdAt.toISOString(),
+        },
+        tenant: t,
+        permissions: [],
+        staffRoles: [],
+        mustChangePassword: c.mustChangePassword,
+      };
+    });
+    if (payload.role === 'staff' && payload.security) {
+      const grace = payload.security.mfaSetupBy ? new Date(payload.security.mfaSetupBy) : null;
+      payload.security = await this.security({ type: 'staff', id, tenantId: tenantId! }, grace, payload.security.homeRoute);
+    }
+    return payload;
+  }
+
+  private async security(who: { type: 'staff' | 'platform_owner'; id: string; tenantId: string | null }, graceUntil: Date | null, homeRoute: string | null): Promise<SessionSecurity> {
+    const [mfaEnrolled, mfaRequired] = await Promise.all([this.mfa.isEnrolled(who), this.mfa.isRequired(who)]);
+    return {
+      mfaEnrolled,
+      mfaRequired,
+      mfaSetupBy: mfaRequired && !mfaEnrolled && graceUntil ? graceUntil.toISOString() : null,
+      homeRoute,
+    };
+  }
+}

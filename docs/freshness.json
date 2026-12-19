@@ -1,0 +1,13 @@
+{
+  "rules": [
+    { "area": "Routers and hubs", "code": ["backend/src/network/**", "backend/src/radius/**", "hub/service/src/**", "hub/freeradius/**"], "docs": ["docs/ROUTERS.md", "hub/README.md", "src/lib/isp-docs.ts"] },
+    { "area": "Wi-Fi portal and vouchers", "code": ["backend/src/hotspot/**", "src/portal/**"], "docs": ["docs/ROUTERS.md", "src/lib/isp-docs.ts"] },
+    { "area": "NetPort billing and plan limits", "code": ["backend/src/platform/saas-*.ts", "backend/src/platform/platform-lifecycle.service.ts", "backend/src/entitlements/**", "src/config/pricing.ts"], "docs": ["docs/SAAS_BILLING.md", "docs/PRICING_UNIT_ECONOMICS.md"] },
+    { "area": "Payments", "code": ["backend/src/payments/mpesa/**", "backend/src/payments/**"], "docs": ["docs/MPESA.md", "docs/SECURITY.md", "src/lib/isp-docs.ts"] },
+    { "area": "Sign-in and access", "code": ["backend/src/auth/**", "backend/src/support-access/**"], "docs": ["docs/SECURITY.md", "docs/SECURITY_OPS.md", "src/lib/isp-docs.ts"] },
+    { "area": "Messaging", "code": ["backend/src/messaging/**"], "docs": ["docs/COMMS.md", "src/lib/isp-docs.ts"] },
+    { "area": "Assistant and WhatsApp", "code": ["backend/src/assistant/**", "backend/src/whatsapp/**"], "docs": ["docs/DEPLOYMENT.md", "docs/SECURITY.md", "docs/STATUS.md", "src/lib/isp-docs.ts"] },
+    { "area": "Environment variables", "code": ["backend/src/config/env.ts"], "docs": ["backend/.env.example", "docs/DEPLOYMENT.md"] },
+    { "area": "Database schema", "code": ["backend/drizzle/*.sql"], "docs": ["docs/SCHEMA.md"] }
+  ]
+}

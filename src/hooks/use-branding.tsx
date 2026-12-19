@@ -1,0 +1,79 @@
+import { useEffect } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { api, currentTenantSlug, getPublicTenant, rememberTenantSlug } from "@/lib/api";
+import { applyBranding, clearBranding } from "@/lib/branding";
+import { detectHostContext, isTenantSurface } from "@/lib/tenant-host";
+import { useAuth } from "@/stores/auth";
+import type { PublicTenant, TenantAuthSettings, TenantFeatures } from "@/lib/types";
+
+const DEFAULT_AUTH: TenantAuthSettings = {
+  passwordLogin: true,
+  otpLogin: false,
+  identifiers: { phone: true, email: true, accountNumber: true },
+  allowSmsPasswordReset: true,
+};
+
+/**
+ * Loads the active tenant's branding and applies it (CSS vars, document title).
+ * Signed-in staff/subscribers read their own tenant; anonymous visitors resolve via
+ * subdomain / custom domain (X-Tenant-Host) / localhost ?tenant. Platform owners and
+ * the NetPort marketing apex have no tenant, so nothing is applied.
+ */
+export function useBranding() {
+  const session = useAuth((s) => s.session);
+  const signedInTenant = session && session.role !== "platform_owner" ? session.tenant?.slug : null;
+  const hostCtx = detectHostContext();
+  const onTenantSurface = isTenantSurface(hostCtx);
+  const slug = signedInTenant ?? (session?.role === "platform_owner" ? null : currentTenantSlug());
+  const needsPublicFetch =
+    !signedInTenant && session?.role !== "platform_owner" && (!!slug || hostCtx.kind === "custom_domain");
+
+  const { data, isLoading, isError, error } = useQuery<PublicTenant>({
+    queryKey: [
+      "tenant",
+      "branding",
+      signedInTenant ? "session" : "public",
+      slug ?? (hostCtx.kind === "custom_domain" ? hostCtx.hostname : null),
+    ],
+    queryFn: async () => {
+      if (signedInTenant) return api.get<PublicTenant>("/tenant/branding");
+      const profile = await getPublicTenant();
+      if (profile.tenant?.slug) rememberTenantSlug(profile.tenant.slug);
+      return profile;
+    },
+    enabled: !!signedInTenant || needsPublicFetch,
+    staleTime: 5 * 60 * 1000,
+    retry: false,
+  });
+
+  const noTenant = !signedInTenant && !needsPublicFetch;
+  useEffect(() => {
+    if (noTenant) return clearBranding();
+    if (!data) return;
+    applyBranding({
+      primaryColor: data.branding.primaryColor,
+      appName: data.branding.appName,
+      logoUrl: data.branding.logoUrl,
+    });
+  }, [data, noTenant]);
+
+  return {
+    isLoading: onTenantSurface && isLoading,
+    isError,
+    error,
+    tenantKnown: !!slug || !!data?.tenant?.slug,
+    onTenantSurface,
+    hostContext: hostCtx,
+    tenant: data?.tenant ?? null,
+    branding: data?.branding,
+    features: data?.features,
+    auth: data?.auth
+      ? {
+          ...DEFAULT_AUTH,
+          ...data.auth,
+          identifiers: { ...DEFAULT_AUTH.identifiers, ...data.auth.identifiers },
+        }
+      : DEFAULT_AUTH,
+    flag: (key: keyof TenantFeatures) => data?.features?.[key] ?? false,
+  };
+}

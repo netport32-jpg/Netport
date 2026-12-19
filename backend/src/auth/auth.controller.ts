@@ -1,0 +1,282 @@
+import { Body, Controller, Get, HttpCode, Param, Post, Req, Res } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
+import type { Request, Response } from 'express';
+import { REFRESH_COOKIE, cookieOptions, respondWithSession } from './session.cookie';
+import { z } from 'zod';
+import { CurrentPrincipal, Principals, Public } from '../common/decorators';
+import type { Principal } from '../common/principal';
+import { zBody, zEmail, zPassword, zSlug } from '../common/zod.pipe';
+import { badRequest, forbidden } from '../common/errors';
+import { TenantResolver } from '../tenancy/tenant-resolver.service';
+import { AuthService } from './auth.service';
+import { CaptchaService } from './captcha.service';
+import { SessionService, type IssuedSession, type SessionPayload } from './session.service';
+import { SignInService } from './sign-in.service';
+import { respondWithOutcome } from './sign-in.response';
+
+export { REFRESH_COOKIE, cookieOptions, respondWithSession } from './session.cookie';
+
+const otpRequestSchema = z.object({ identifier: z.string().trim().min(4).max(120) }).strict();
+const otpVerifySchema = z
+  .object({ identifier: z.string().trim().min(4).max(120), code: z.string().regex(/^\d{6}$/, 'Enter the 6-digit code') })
+  .strict();
+const subscriberLoginSchema = z
+  .object({ identifier: z.string().trim().min(4).max(120), password: z.string().min(1).max(128) })
+  .strict();
+const subscriberForgotSchema = z.object({ identifier: z.string().trim().min(4).max(120) }).strict();
+const setPasswordSchema = z.object({ token: z.string().min(20).max(200), password: zPassword }).strict();
+const captchaToken = z.string().trim().min(1).max(2048).optional();
+const staffLoginSchema = z
+  .object({
+    email: zEmail,
+    password: z.string().min(1).max(128),
+    tenantSlug: zSlug.optional(),
+    captchaToken,
+  })
+  .strict();
+const platformLoginSchema = z
+  .object({ email: zEmail, password: z.string().min(1).max(128), captchaToken })
+  .strict();
+const acceptInviteSchema = z
+  .object({ token: z.string().min(20).max(200), password: zPassword, fullName: z.string().trim().min(2).max(80).optional() })
+  .strict();
+const forgotSchema = z
+  .object({ email: zEmail, principal: z.enum(['staff', 'platform_owner']), tenantSlug: zSlug.optional() })
+  .strict();
+const resetSchema = z.object({ token: z.string().min(20).max(200), password: zPassword }).strict();
+const changeSchema = z.object({ currentPassword: z.string().min(1).max(128), newPassword: zPassword }).strict();
+const tokenSchema = z.object({ token: z.string().min(20).max(200) }).strict();
+const resendSchema = z.object({ email: zEmail, tenantSlug: zSlug.optional() }).strict();
+
+@Controller('auth')
+export class AuthController {
+  constructor(
+    private readonly auth: AuthService,
+    private readonly captcha: CaptchaService,
+    private readonly sessions: SessionService,
+    private readonly tenants: TenantResolver,
+    private readonly signIn: SignInService,
+  ) {}
+
+  private respond(res: Response, issued: IssuedSession): SessionPayload {
+    return respondWithSession(res, issued);
+  }
+
+  private async tenantFrom(req: Request, slug?: string) {
+    if (slug) {
+      const t = await this.tenants.bySlug(slug);
+      if (!t || t.status === 'cancelled') throw badRequest('TENANT_NOT_FOUND', 'No ISP workspace with that ID');
+      return t;
+    }
+    return this.tenants.require(req);
+  }
+
+  // ---------------- Subscribers ----------------
+
+  @Public()
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Post('subscriber/login')
+  @HttpCode(200)
+  async subscriberLogin(
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+    @Body(zBody(subscriberLoginSchema)) body: z.infer<typeof subscriberLoginSchema>,
+  ) {
+    const tenant = await this.tenants.require(req);
+    return this.respond(res, await this.auth.subscriberLogin(tenant, body.identifier, body.password));
+  }
+
+  @Public()
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @Post('subscriber/forgot-password')
+  @HttpCode(200)
+  async subscriberForgot(
+    @Req() req: Request,
+    @Body(zBody(subscriberForgotSchema)) body: z.infer<typeof subscriberForgotSchema>,
+  ) {
+    const tenant = await this.tenants.require(req);
+    return this.auth.subscriberForgotPassword(tenant, body.identifier);
+  }
+
+  @Public()
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Post('subscriber/reset-password')
+  @HttpCode(200)
+  async subscriberReset(@Body(zBody(resetSchema)) body: z.infer<typeof resetSchema>) {
+    await this.auth.resetPassword(body.token, body.password);
+    return { success: true };
+  }
+
+  @Public()
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Post('subscriber/set-password')
+  @HttpCode(200)
+  async subscriberSetPassword(
+    @Res({ passthrough: true }) res: Response,
+    @Body(zBody(setPasswordSchema)) body: z.infer<typeof setPasswordSchema>,
+  ) {
+    return this.respond(res, await this.auth.setSubscriberPassword(body.token, body.password));
+  }
+
+  @Public()
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @Post('otp/request')
+  @HttpCode(200)
+  async requestOtp(@Req() req: Request, @Body(zBody(otpRequestSchema)) body: z.infer<typeof otpRequestSchema>) {
+    const tenant = await this.tenants.require(req);
+    return this.auth.requestOtp(tenant, body.identifier);
+  }
+
+  @Public()
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Post('otp/verify')
+  @HttpCode(200)
+  async verifyOtp(
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+    @Body(zBody(otpVerifySchema)) body: z.infer<typeof otpVerifySchema>,
+  ) {
+    const tenant = await this.tenants.require(req);
+    return this.respond(res, await this.auth.verifyOtp(tenant, body.identifier, body.code));
+  }
+
+  // ---------------- Staff & platform owners ----------------
+
+  /** Public: whether clients should show a captcha widget (Turnstile site key when enabled). */
+  @Public()
+  @Throttle({ default: { limit: 60, ttl: 60_000 } })
+  @Get('captcha')
+  captchaConfig() {
+    return { enabled: this.captcha.isEnabled(), siteKey: this.captcha.siteKey(), provider: this.captcha.isEnabled() ? 'turnstile' : 'none' };
+  }
+
+  @Public()
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Post('staff/login')
+  @HttpCode(200)
+  async staffLogin(
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+    @Body(zBody(staffLoginSchema)) body: z.infer<typeof staffLoginSchema>,
+  ) {
+    await this.captcha.verify(body.captchaToken, req.ip);
+    // Email-first (§7.3): with no workspace from the slug or the host, every workspace of this email is tried.
+    const tenant = body.tenantSlug ? await this.tenantFrom(req, body.tenantSlug) : await this.tenants.optional(req);
+    return respondWithOutcome(res, await this.signIn.staff(tenant, body.email, body.password));
+  }
+
+  @Public()
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @Post('platform/login')
+  @HttpCode(200)
+  async platformLogin(
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+    @Body(zBody(platformLoginSchema)) body: z.infer<typeof platformLoginSchema>,
+  ) {
+    await this.captcha.verify(body.captchaToken, req.ip);
+    return respondWithOutcome(res, await this.signIn.platform(body.email, body.password));
+  }
+
+  // ---------------- Session lifecycle ----------------
+
+  @Public()
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  @Post('refresh')
+  @HttpCode(200)
+  async refresh(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    const token = (req.cookies as Record<string, string> | undefined)?.[REFRESH_COOKIE];
+    try {
+      return this.respond(res, await this.sessions.refresh(token));
+    } catch (err) {
+      res.clearCookie(REFRESH_COOKIE, cookieOptions());
+      throw err;
+    }
+  }
+
+  @Public()
+  @Post('logout')
+  @HttpCode(200)
+  async logout(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    await this.sessions.revokeByToken((req.cookies as Record<string, string> | undefined)?.[REFRESH_COOKIE]);
+    res.clearCookie(REFRESH_COOKIE, cookieOptions());
+    return { success: true };
+  }
+
+  @Principals('platform_owner', 'staff', 'subscriber')
+  @Get('me')
+  me(@CurrentPrincipal() p: Principal) {
+    if (p.type === 'staff' && p.support) {
+      return { role: 'staff', user: { id: p.id, ispId: p.tenantId, fullName: p.name, email: p.email }, permissions: [...p.permissions].sort(), support: { ...p.support, expiresAt: p.support.expiresAt.toISOString() } };
+    }
+    return this.sessions.describe(p.type, p.id, p.type === 'platform_owner' ? null : p.tenantId);
+  }
+
+  // ---------------- Invites ----------------
+
+  @Public()
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  @Get('invites/:token')
+  describeInvite(@Param('token') token: string) {
+    return this.auth.describeInvite(token);
+  }
+
+  @Public()
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Post('invites/accept')
+  @HttpCode(200)
+  async acceptInvite(@Res({ passthrough: true }) res: Response, @Body(zBody(acceptInviteSchema)) body: z.infer<typeof acceptInviteSchema>) {
+    return respondWithOutcome(res, await this.auth.acceptInvite(body.token, body.password, body.fullName));
+  }
+
+  // ---------------- Passwords & email ----------------
+
+  @Public()
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @Post('password/forgot')
+  @HttpCode(200)
+  async forgot(@Req() req: Request, @Body(zBody(forgotSchema)) body: z.infer<typeof forgotSchema>) {
+    const tenant =
+      body.principal === 'staff' ? await this.tenantFrom(req, body.tenantSlug).catch(() => undefined) : undefined;
+    await this.auth.forgotPassword({ email: body.email, principal: body.principal, tenant });
+    return { success: true, message: 'If an account exists for that email, a reset link has been sent.' };
+  }
+
+  @Public()
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Post('password/reset')
+  @HttpCode(200)
+  async reset(@Body(zBody(resetSchema)) body: z.infer<typeof resetSchema>) {
+    await this.auth.resetPassword(body.token, body.password);
+    return { success: true };
+  }
+
+  @Principals('platform_owner', 'staff', 'subscriber')
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @Post('password/change')
+  @HttpCode(200)
+  async change(@CurrentPrincipal() p: Principal, @Body(zBody(changeSchema)) body: z.infer<typeof changeSchema>) {
+    if (p.type === 'reseller') throw forbidden();
+    const tenantId = p.type === 'platform_owner' ? null : p.tenantId;
+    await this.auth.changePassword(p.type, p.id, tenantId, body.currentPassword, body.newPassword);
+    return { success: true };
+  }
+
+  @Public()
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Post('email/verify')
+  @HttpCode(200)
+  verifyEmail(@Body(zBody(tokenSchema)) body: z.infer<typeof tokenSchema>) {
+    return this.auth.verifyEmail(body.token);
+  }
+
+  @Public()
+  @Throttle({ default: { limit: 3, ttl: 60_000 } })
+  @Post('email/resend')
+  @HttpCode(200)
+  async resend(@Req() req: Request, @Body(zBody(resendSchema)) body: z.infer<typeof resendSchema>) {
+    const tenant = await this.tenantFrom(req, body.tenantSlug).catch(() => undefined);
+    if (tenant) await this.auth.resendVerification(tenant, body.email);
+    return { success: true };
+  }
+}

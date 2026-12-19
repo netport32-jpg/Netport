@@ -1,0 +1,129 @@
+/**
+ * Release notes shown in the product ("What's new"). Newest first. Write for ISP staff: what they
+ * can do now, where to find it. `impact` puts a banner in the console until someone reads it: use
+ * it only when money or routers behave differently.
+ */
+export interface ReleaseNote {
+  id: string;
+  /** When it went live, with time: anything newer than someone's last look is marked new. */
+  date: string;
+  title: string;
+  audience: 'isp' | 'platform';
+  impact?: 'money' | 'routers';
+  items: { text: string; link?: string }[];
+}
+
+export const RELEASES: ReleaseNote[] = [
+  {
+    id: '2026-12-billing-menu',
+    date: '2026-12-18T21:00:00+03:00',
+    title: 'Billing menu: start your plan, top up SMS by amount',
+    audience: 'isp',
+    impact: 'money',
+    items: [
+      { text: 'New Billing section in the menu: Plan & payments, and SMS credits.', link: '/admin/billing' },
+      { text: 'Pick a plan and pay for it on the spot by M-Pesa prompt, card or bank. The first month is paid in advance and taken off your next bills.', link: '/admin/billing' },
+      { text: 'Top up SMS by typing an amount in shillings.', link: '/admin/billing/sms' },
+      { text: 'Receipt codes are only asked for when a payment does not show by itself, or when you paid by Paybill, Till or bank.' },
+      { text: 'Inbox, Send a message and Message templates are together under Messages. Marketing keeps campaigns, promo codes and referrals.' },
+      { text: 'Removing a router now asks you to confirm by typing its name, and to move its customers to another router first.', link: '/admin/network' },
+    ],
+  },
+  {
+    id: '2026-12-reports-team',
+    date: '2026-12-18T18:00:00+03:00',
+    title: 'Reports for any dates, team performance and a tidier menu',
+    audience: 'isp',
+    items: [
+      { text: 'The menu is grouped into sections: Customers, Money, Support, Network, Hotspot, Marketing, Reports, Team and Settings.' },
+      { text: 'Business report: money, customers, support and outages for today, this week, this month or your own dates, compared with the period before. Filter by site or package, download CSV, or ask AI for a summary.', link: '/admin/analytics' },
+      { text: 'Team performance: tickets resolved, installs and repairs, and customer ratings for each staff member, with a standout for the period.', link: '/admin/analytics/team' },
+      { text: 'Every staff member now has a review code customers can use in the app to rate them. Finished field visits ask the customer for a rating too.', link: '/admin/staff' },
+      { text: 'Agent sales: vouchers given, used, unsold and paid in, per agent and package.', link: '/admin/resellers/sales' },
+    ],
+  },
+  {
+    id: '2026-12-network-ai',
+    date: '2026-12-18T18:00:00+03:00',
+    title: 'Fibre map, equipment, and teach your assistant from your website',
+    audience: 'isp',
+    items: [
+      { text: 'Network & fibre map: draw cable runs, splitters, poles and towers, and see sites and customers on one map.', link: '/admin/network-map' },
+      { text: 'Customer devices and an equipment stock book, so you know where every router and ONU is.', link: '/admin/equipment' },
+      { text: 'Give the assistant your website pages, price list documents or typed answers, and it answers from them. You can also use your own ChatGPT, Gemini, Grok, DeepSeek, Mistral or OpenRouter key.', link: '/admin/assistant' },
+      { text: 'Pay your NetPort bill by card, M-Pesa or bank on Paystack, straight from Billing → Plan & payments.', link: '/admin/billing' },
+    ],
+  },
+  {
+    id: '2026-12-prices',
+    date: '2026-12-18T08:00:00+03:00',
+    title: 'New plan prices and an install button for your website',
+    audience: 'isp',
+    impact: 'money',
+    items: [
+      { text: 'Plans are now priced per active home customer plus a small percentage of hotspot sales, with a monthly minimum. Billing shows this month so far. A rate we agreed with you stays the same.', link: '/admin/billing' },
+      { text: 'Put an install-app button or banner on your own website: pick what it is built with and copy the code.', link: '/admin/settings?tab=app' },
+    ],
+  },
+  {
+    id: '2026-12-platform-prices',
+    date: '2026-12-18T08:00:00+03:00',
+    title: 'Plans charge per home customer plus a share of hotspot sales',
+    audience: 'platform',
+    impact: 'money',
+    items: [{ text: 'Starter, Growth and Pro have new prices, minimums and volume rates. Check them before the next month-end invoices.', link: '/platform/plans' }],
+  },
+  {
+    id: '2026-12-survival',
+    date: '2026-12-17T18:00:00+03:00',
+    title: 'Customers stay online when NetPort can’t be reached',
+    audience: 'isp',
+    impact: 'routers',
+    items: [
+      { text: 'Routers can connect to two NetPort hubs. If one goes down, logins carry on through the other.', link: '/admin/routers' },
+      { text: 'If no hub answers for 3 minutes, the router lets in paid-up customers from a list it saved earlier. It goes back to normal by itself.' },
+      { text: 'To switch this on for a router you already have, open it under Routers, get a new setup command and run it once.', link: '/admin/docs/routers-when-offline' },
+    ],
+  },
+  {
+    id: '2026-12-control',
+    date: '2026-12-17T18:00:00+03:00',
+    title: 'Support access, status page and plan limits',
+    audience: 'isp',
+    items: [
+      { text: 'NetPort support can only open your console when the owner allows it, for a time you choose. Everything they look at is in your audit log.', link: '/admin/security' },
+      { text: 'A public status page for your customers: your sites, open outages and history. It is off until you turn it on in Settings.', link: '/admin/settings?tab=app' },
+      { text: 'Billing now shows how close you are to your plan’s limits. Payments and reconnects are never blocked.', link: '/admin/billing' },
+      { text: 'Using your own Anthropic key for the assistant? Your monthly and per-chat caps now apply to it too.', link: '/admin/assistant' },
+    ],
+  },
+  {
+    id: '2026-12-assistant',
+    date: '2026-12-16T18:00:00+03:00',
+    title: 'Support assistant, WhatsApp and data usage',
+    audience: 'isp',
+    items: [
+      { text: 'An assistant that answers customers in the app and on WhatsApp, and hands over to your team.', link: '/admin/assistant' },
+      { text: 'Customers can see their data usage and download a statement.' },
+      { text: 'Your own Android app, built with your name and logo.', link: '/admin/settings?tab=app' },
+    ],
+  },
+  {
+    id: '2026-12-platform-ops',
+    date: '2026-12-17T18:00:00+03:00',
+    title: 'Month-end invoices, ISP health and support access',
+    audience: 'platform',
+    impact: 'money',
+    items: [
+      { text: 'Month-end invoices are created automatically and wait for your approval. You can switch to sending them straight away.', link: '/platform/billing' },
+      { text: 'Each ISP has a health score, with an email when one turns red.', link: '/platform/health' },
+      { text: 'Plans have real limits and features, with exceptions per ISP.', link: '/platform/plans' },
+      { text: 'Post notices to the NetPort status page.', link: '/platform/status' },
+    ],
+  },
+];
+
+export const releasesFor = (audience: ReleaseNote['audience']) =>
+  RELEASES.filter((r) => r.audience === audience).sort((a, b) => Date.parse(b.date) - Date.parse(a.date));
+
+export const isNew = (n: ReleaseNote, seenAt: Date) => Date.parse(n.date) > seenAt.getTime();

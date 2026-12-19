@@ -1,0 +1,396 @@
+/* Captive portal styles. System fonts only: the walled garden blocks font CDNs. */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+html,
+body {
+  margin: 0;
+  min-height: 100%;
+}
+body {
+  -webkit-text-size-adjust: 100%;
+}
+.np-root {
+  --np-primary: #0f766e;
+  --np-on-primary: #fff;
+  --np-bg: #fff;
+  --np-surface: #f4f4f5;
+  --np-text: #111;
+  --np-muted: #555;
+  --np-font: system-ui, sans-serif;
+  --np-radius: 14px;
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background: var(--np-bg);
+  color: var(--np-text);
+  font: 16px/1.45 var(--np-font);
+}
+.np-has-bg {
+  background: linear-gradient(color-mix(in srgb, var(--np-bg) 82%, transparent), var(--np-bg) 60%), var(--np-bg-image) center/cover no-repeat fixed, var(--np-bg);
+}
+.np-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px;
+  max-width: 560px;
+  width: 100%;
+  margin: 0 auto;
+}
+.np-logo {
+  max-height: 40px;
+  max-width: 60%;
+  object-fit: contain;
+}
+.np-brand {
+  font-weight: 700;
+  font-size: 1.1rem;
+}
+.np-main {
+  flex: 1;
+  width: 100%;
+  max-width: 560px;
+  margin: 0 auto;
+  padding: 4px 18px 24px;
+}
+.np-stack > * + * {
+  margin-top: 14px;
+}
+.np-center {
+  text-align: center;
+}
+.np-hero h1 {
+  font-size: clamp(1.5rem, 6vw, 2rem);
+  line-height: 1.15;
+  margin: 8px 0 6px;
+}
+.np-hero p,
+.np-muted {
+  color: var(--np-muted);
+}
+.np-hero p {
+  margin: 0;
+}
+h2 {
+  font-size: 1.25rem;
+  margin: 0;
+}
+.np-card {
+  background: var(--np-surface);
+  border-radius: min(var(--np-radius), 18px);
+  padding: 16px;
+}
+.np-card p {
+  margin: 0;
+}
+.np-card p + .np-link {
+  margin-top: 6px;
+}
+.np-promo {
+  border-left: 4px solid var(--np-primary);
+  font-weight: 600;
+}
+.np-pkgs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+.np-pkgs--grid {
+  grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+}
+.np-pkg {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 16px 14px 14px;
+  border: 2px solid transparent;
+  border-radius: min(var(--np-radius), 18px);
+  background: var(--np-surface);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.np-pkg:hover,
+.np-pkg:focus-visible {
+  border-color: var(--np-primary);
+}
+.np-pkg--hot {
+  border-color: var(--np-primary);
+}
+.np-pkgs--list .np-pkg {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  grid-template-areas: "name price" "validity btn" "facts btn";
+  column-gap: 12px;
+}
+.np-pkgs--list .np-pkg__name {
+  grid-area: name;
+}
+.np-pkgs--list .np-pkg__price {
+  grid-area: price;
+  text-align: right;
+}
+.np-pkgs--list .np-pkg__validity {
+  grid-area: validity;
+}
+.np-pkgs--list .np-pkg__facts {
+  grid-area: facts;
+}
+.np-pkgs--list .np-btn {
+  grid-area: btn;
+  align-self: end;
+  margin-top: 0;
+}
+.np-pkg__name {
+  font-weight: 600;
+}
+.np-pkg__price {
+  font-size: 1.35rem;
+  font-weight: 800;
+}
+.np-pkg__validity,
+.np-pkg__facts {
+  color: var(--np-muted);
+  font-size: 0.875rem;
+}
+.np-pkg .np-btn {
+  margin-top: 10px;
+}
+.np-tag {
+  position: absolute;
+  top: -9px;
+  right: 10px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--np-primary);
+  color: var(--np-on-primary);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+.np-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 10px 18px;
+  border: 0;
+  border-radius: var(--np-radius);
+  background: var(--np-primary);
+  color: var(--np-on-primary);
+  font: inherit;
+  font-weight: 700;
+  text-decoration: none;
+  cursor: pointer;
+}
+.np-btn:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+.np-btn--lg {
+  width: 100%;
+  min-height: 52px;
+  font-size: 1.05rem;
+}
+.np-btn--sm {
+  min-height: 34px;
+  padding: 6px 14px;
+  font-size: 0.875rem;
+}
+.np-btn--ghost {
+  background: transparent;
+  color: var(--np-text);
+  box-shadow: inset 0 0 0 1.5px var(--np-muted);
+}
+.np-row {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+.np-link,
+.np-back,
+.np-lang {
+  background: none;
+  border: 0;
+  padding: 6px 0;
+  color: var(--np-text);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.np-back {
+  font-size: 0.9rem;
+  color: var(--np-muted);
+  text-decoration: none;
+}
+.np-lang {
+  font-size: 0.875rem;
+}
+.np-label {
+  display: block;
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+.np-input {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  min-height: 48px;
+  padding: 10px 14px;
+  border: 1.5px solid var(--np-muted);
+  border-radius: min(var(--np-radius), 14px);
+  background: var(--np-bg);
+  color: var(--np-text);
+  font: inherit;
+  font-size: 1.1rem;
+}
+.np-input:focus-visible,
+.np-btn:focus-visible,
+.np-link:focus-visible,
+.np-lang:focus-visible,
+.np-back:focus-visible {
+  outline: 3px solid var(--np-primary);
+  outline-offset: 2px;
+}
+.np-code {
+  letter-spacing: 0.4em;
+  text-align: center;
+}
+.np-error {
+  color: #b42318;
+  font-weight: 600;
+}
+.np-card.np-error {
+  background: #fef3f2;
+}
+.np-notice {
+  border-left: 4px solid #b54708;
+  background: #fffaeb;
+  color: #7a2e0e;
+}
+.np-notice p + p {
+  margin-top: 4px;
+}
+.np-check {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+.np-check input {
+  margin-top: 2px;
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+.np-hint,
+.np-small {
+  font-size: 0.85rem;
+}
+.np-hint {
+  color: var(--np-muted);
+  margin: 6px 0 0;
+}
+.np-devices {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.np-devices li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 0;
+  border-top: 1px solid color-mix(in srgb, var(--np-muted) 30%, transparent);
+}
+.np-welcome .np-btn {
+  margin-top: 12px;
+  width: 100%;
+}
+.np-spinner {
+  width: 40px;
+  height: 40px;
+  margin: 6px auto;
+  border-radius: 50%;
+  border: 4px solid color-mix(in srgb, var(--np-primary) 25%, transparent);
+  border-top-color: var(--np-primary);
+  animation: np-spin 0.9s linear infinite;
+}
+@keyframes np-spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .np-spinner {
+    animation-duration: 3s;
+  }
+}
+.np-footer {
+  text-align: center;
+  font-size: 0.75rem;
+  color: var(--np-muted);
+  padding: 12px;
+}
+.np-t-bold .np-hero h1 {
+  font-size: clamp(1.8rem, 8vw, 2.5rem);
+  font-weight: 900;
+  letter-spacing: -0.02em;
+}
+.np-t-venue .np-hero {
+  text-align: center;
+  padding: 18px 0 4px;
+}
+/* Estate: a friendly, roomy list with the price prominent. */
+.np-t-estate .np-hero h1 {
+  font-size: clamp(1.5rem, 6.5vw, 2rem);
+}
+.np-t-estate .np-pkg {
+  border-left: 4px solid var(--np-primary);
+}
+/* Campus: compact grid, the voucher entry reads as a first-class action. */
+.np-t-campus .np-hero {
+  padding-bottom: 0;
+}
+.np-t-campus .np-pkgs--grid {
+  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+}
+/* Event: centred, loud headline, festive band at the top. */
+.np-root.np-t-event {
+  background-image: linear-gradient(180deg, color-mix(in srgb, var(--np-primary) 18%, transparent) 0, transparent 220px);
+}
+.np-t-event .np-hero {
+  text-align: center;
+}
+.np-t-event .np-hero h1 {
+  font-size: clamp(1.7rem, 8vw, 2.4rem);
+  font-weight: 800;
+}
+/* Dark: hairline borders instead of shadows (cards on near-black). */
+.np-t-dark .np-card,
+.np-t-dark .np-pkg {
+  box-shadow: none;
+  border: 1px solid color-mix(in srgb, var(--np-text) 14%, transparent);
+}
+/* Swahili first: bigger type and touch targets for first-time users. */
+.np-t-swahili_first {
+  font-size: 1.0625rem;
+}
+.np-t-swahili_first .np-btn {
+  min-height: 52px;
+}

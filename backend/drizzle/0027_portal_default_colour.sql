@@ -1,0 +1,1 @@
+ALTER TABLE "tenant_branding" ALTER COLUMN "primary_color" SET DEFAULT '#1747C9';

@@ -1,0 +1,73 @@
+# Operator runbook
+
+## Local bring-up
+
+```powershell
+docker compose up -d postgres redis
+cd backend
+npm ci
+npm run db:migrate
+$env:NETPORT_OWNER_PASSWORD='ChangeMe123!'
+npm run bootstrap:owner -- --email owner@netport.local --name "Platform Owner"
+npm run start:dev
+```
+
+In another terminal (repo root):
+
+```powershell
+npm run dev
+```
+
+## Logins (local smoke)
+
+App: `http://localhost:8080` · API health: `http://localhost:3000/health`.
+
+| Who | URL | Credentials |
+| --- | --- | --- |
+| Platform owner | `/auth/platform` | `owner@netport.local` / `ChangeMe123!` (from `NETPORT_OWNER_PASSWORD` + `bootstrap:owner`) |
+| ISP staff | `/auth/staff` | Workspace slug `smoke-isp-1123` · `owner@smoke-isp-1123.local` / `ChangeMe123!` (after signup/invite for other tenants) |
+| Subscriber | `/auth/login?tenant=smoke-isp-1123` | Phone `0711223344` / `ChangeMe123!` (local dev database only). A new subscriber chooses a password from the link staff send; code login is off unless the ISP turns it on, and with `SMS_PROVIDER=console` messages are printed in the API terminal as **DevSMS**. Real subscribers open their ISP's own address and never type a slug. |
+
+**Staff in each department** (local only): `cd backend; npm run seed:test-staff -- --tenant smoke-isp-1123` creates or resets these, all with password `ChangeMe123!` (or `TEST_STAFF_PASSWORD`), workspace `smoke-isp-1123`, at `/auth/staff`. It refuses to run with `NODE_ENV=production`.
+
+| Department | Email | Role |
+| --- | --- | --- |
+| Management | `manager@smoke-isp-1123.local` | Super Admin |
+| Customer care | `support@smoke-isp-1123.local` | Customer Service |
+| Finance | `accounts@smoke-isp-1123.local` | Accounting |
+| Sales & marketing | `marketing@smoke-isp-1123.local` | Marketing |
+| Network operations | `noc@smoke-isp-1123.local` | Technical Support |
+| Field installations | `field@smoke-isp-1123.local` | Field Technician (custom role) |
+
+## Fresh database
+
+```powershell
+# WARNING: destroys local data
+docker compose down -v
+docker compose up -d postgres redis
+cd backend; npm run db:migrate
+# then bootstrap:owner again — never seed.sql in boot path
+```
+
+## M-Pesa sandbox
+
+`MPESA_DRIVER=mock` locally. Initiate STK, then `POST /payments/:id/dev-simulate` `{ "outcome": "success" }` (staff/subscriber as allowed). Production forbids mock.
+
+## Stuck STK
+
+Worker schedules STK query retries. Import Org statement CSV under admin payments if callback was lost. Till suspense: staff approve from payments queue.
+
+## Deploy
+
+1. Merge → Render builds web + worker; web runs `db:migrate:prod` preDeploy
+2. Vercel builds frontend
+3. Smoke: `/health`, platform login, one STK sandbox on a trial tenant
+
+## Incidents
+
+| Symptom | Check |
+| --- | --- |
+| Staff land on subscriber portal | Session `role` must be `staff`; guards use `homePathFor` |
+| RLS leaks | Confirm `DATABASE_URL` role has `rolbypassrls = false` |
+| Callbacks 503 | Web service not Free / sleeping; path must stay `/webhooks/lnm/...` |
+| Router commands fail | `VPN_RELAY_URL` reachable; hub tunnel up |

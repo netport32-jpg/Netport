@@ -1,0 +1,99 @@
+# Local infrastructure and a production-like stack.
+#
+#   Infra only (typical dev loop; run API and Vite on the host):
+#     docker compose up -d postgres redis
+#   Full stack in containers:
+#     docker compose --profile full up -d --build
+#
+# Postgres: owner role `netport` (migrations) + runtime role `netport_app` (NOBYPASSRLS),
+# created by backend/docker/initdb on first start. Redis is published on 6380 to avoid
+# clashing with other local Redis instances.
+
+services:
+  postgres:
+    image: postgres:15-alpine
+    container_name: netport-postgres
+    environment:
+      POSTGRES_USER: netport
+      POSTGRES_PASSWORD: netport_password
+      POSTGRES_DB: netport_dev
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./backend/docker/initdb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U netport"]
+      interval: 5s
+      retries: 10
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    container_name: netport-redis
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    ports:
+      - "6380:6379"
+    volumes:
+      - redis_data:/data
+    restart: unless-stopped
+
+  migrate:
+    profiles: ["full"]
+    build: ./backend
+    command: ["node", "dist/database/migrate.js"]
+    env_file: ./backend/.env
+    environment:
+      DATABASE_URL: postgres://netport_app:netport_app_password@postgres:5432/netport_dev
+      MIGRATION_DATABASE_URL: postgres://netport:netport_password@postgres:5432/netport_dev
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    profiles: ["full"]
+    build: ./backend
+    env_file: ./backend/.env
+    environment:
+      DATABASE_URL: postgres://netport_app:netport_app_password@postgres:5432/netport_dev
+      MIGRATION_DATABASE_URL: postgres://netport:netport_password@postgres:5432/netport_dev
+      REDIS_URL: redis://redis:6379/0
+      RUN_WORKERS_IN_WEB: "false"
+    ports:
+      - "3000:3000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_started
+    restart: unless-stopped
+
+  worker:
+    profiles: ["full"]
+    build: ./backend
+    command: ["node", "dist/worker"]
+    env_file: ./backend/.env
+    environment:
+      DATABASE_URL: postgres://netport_app:netport_app_password@postgres:5432/netport_dev
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_started
+    restart: unless-stopped
+
+  frontend:
+    profiles: ["full"]
+    build:
+      context: .
+      args:
+        VITE_API_URL: http://localhost:3000
+    ports:
+      - "8081:80"
+    depends_on:
+      - api
+
+volumes:
+  postgres_data:
+  redis_data:

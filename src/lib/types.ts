@@ -1,0 +1,449 @@
+/**
+ * Wire types for the NetPort API (backend DTOs). Money is integer KES; dates are ISO-8601 strings.
+ * Every tenant resource carries `ispId` (the tenant id).
+ */
+
+export type UUID = string;
+export type ISODate = string;
+
+/** Who is signed in. Staff permissions come from `Session.permissions`, not from the role. */
+export type Role = "subscriber" | "staff" | "platform_owner" | "reseller";
+
+export type AccountStatus = "active" | "suspended" | "pending" | "expired";
+export type SubscriptionStatus = "active" | "expired" | "suspended" | "pending";
+
+/** Subscribers pay ISPs by M-Pesa or bank transfer; `manual` is staff-recorded cash/other. */
+export type PaymentProvider = "mpesa" | "paystack" | "bank" | "manual" | "voucher" | "credit";
+export type PaymentMethod = "stk" | "c2b" | "claim" | "statement" | "manual" | "voucher" | "credit";
+
+export type PaymentStatus =
+  | "pending"
+  | "processing"
+  | "pending_approval"
+  | "success"
+  | "failed"
+  | "cancelled"
+  | "expired"
+  | "reversed";
+
+export type TicketStatus = "open" | "in_progress" | "resolved" | "closed";
+export type TicketPriority = "low" | "normal" | "high" | "urgent";
+
+/** List envelope returned by every collection endpoint. */
+export interface Page<T> {
+  data: T[];
+  meta: { page: number; limit: number; total: number; hasMore: boolean };
+}
+
+export interface SessionUser {
+  id: UUID;
+  /** Tenant id; null for platform owners. */
+  ispId: UUID | null;
+  fullName: string;
+  email: string;
+  phone: string;
+  /** Subscribers only; "" for staff and platform owners. */
+  accountNumber: string;
+  status: AccountStatus;
+  createdAt: ISODate;
+}
+
+export interface SessionTenant {
+  id: UUID;
+  slug: string;
+  name: string;
+  status: "trial" | "active" | "past_due" | "suspended" | "purge_scheduled" | "cancelled";
+}
+
+/** Body of every login / refresh / invite-accept response. The refresh token is an httpOnly cookie. */
+export interface Session {
+  accessToken: string;
+  expiresAt: ISODate;
+  role: Role;
+  user: SessionUser;
+  tenant: SessionTenant | null;
+  permissions: string[];
+  staffRoles: { id: UUID; name: string; slug: string }[];
+  /** Staff and platform owners: two-step status and preferred landing page (MASTER_PLAN §7.3). */
+  security?: SessionSecurity;
+  /** Subscribers given a temporary password must choose their own before anything else. */
+  mustChangePassword?: boolean;
+  /** Shown once, right after the first two-step method is added during sign-in. */
+  recoveryCodes?: string[];
+  /** NetPort support inside an ISP console: in this tab only, never refreshed. */
+  support?: { grantId: UUID; level: "view" | "fix"; expiresAt: ISODate };
+}
+
+export type MfaMethod = "totp" | "passkey" | "recovery";
+
+/** A sign-in that needs another step: no session exists until it is finished (MASTER_PLAN §7.3). */
+export type SignInStep =
+  | { step: "mfa"; challenge: string; methods: MfaMethod[]; passkey: { challengeId: UUID; options: unknown } | null }
+  | { step: "enroll"; challenge: string }
+  | { step: "workspace"; challenge: string; workspaces: { slug: string; name: string }[] };
+export type SignInResult = Session | SignInStep;
+export const isSignInStep = (r: SignInResult): r is SignInStep => "step" in r;
+
+export interface SessionSecurity {
+  mfaEnrolled: boolean;
+  mfaRequired: boolean;
+  /** Set while a required user is inside their grace period. */
+  mfaSetupBy: ISODate | null;
+  homeRoute: string | null;
+}
+
+export interface Branding {
+  appName: string;
+  primaryColor: string;
+  logoUrl: string;
+  logoKey?: string;
+  supportPhone: string;
+  supportEmail: string;
+  whatsappNumber: string;
+  supportBanner: string;
+  /** Sanitized plain-text landing (no HTML/JS). */
+  landingHeadline?: string;
+  landingCtaLabel?: string;
+  landingCtaUrl?: string;
+}
+
+export interface TenantFeatures {
+  routerSelfService: boolean;
+  referrals: boolean;
+  campaigns: boolean;
+}
+
+export interface TenantAuthIdentifiers {
+  phone: boolean;
+  email: boolean;
+  accountNumber: boolean;
+}
+
+/** Subscriber portal auth modes from tenant_settings.auth. */
+export interface TenantAuthSettings {
+  passwordLogin: boolean;
+  otpLogin: boolean;
+  identifiers: TenantAuthIdentifiers;
+  allowSmsPasswordReset: boolean;
+  /** Who on staff must use two-step sign-in: those with sensitive permissions (default) or everyone. */
+  staffMfa?: "privileged" | "all";
+}
+
+/** GET /public/tenant (by subdomain / X-Tenant-Slug) and GET /tenant/branding. */
+export interface PublicTenant {
+  tenant: { id: UUID; slug: string; name: string; status: SessionTenant["status"] };
+  branding: Branding;
+  features: TenantFeatures;
+  auth?: TenantAuthSettings;
+}
+
+export interface Customer {
+  id: UUID;
+  ispId: UUID;
+  fullName: string;
+  email: string;
+  phone: string;
+  accountNumber: string;
+  avatarUrl?: string;
+  status: AccountStatus;
+  address?: string | null;
+  area?: string | null;
+  notes?: string | null;
+  /** Labels used by package targeting (lower-case). */
+  tags?: string[];
+  /** The ISP's own fields (staff views only). */
+  customFields?: Record<string, string | number | boolean>;
+  /** ID in the system they came from, and its name (staff views only). */
+  externalRef?: string | null;
+  sourceSystem?: string | null;
+  lastLoginAt?: ISODate | null;
+  /** Agreed to promotional messages (§7.4). Off unless the customer opted in. */
+  marketingConsent?: boolean;
+  marketingConsentAt?: ISODate | null;
+  marketingConsentSource?: string | null;
+  createdAt: ISODate;
+}
+
+export type ValidityUnit = "minutes" | "hours" | "days" | "months";
+export interface Validity {
+  unit: ValidityUnit;
+  value: number;
+}
+export type PackageKind = "pppoe" | "hotspot" | "static";
+export type PackageChannel = "portal" | "app" | "reseller";
+export type PackageVisibility = "public" | "hidden" | "segment" | "allowlist" | "grandfathered";
+export interface PackageBurst {
+  downMbps: number;
+  upMbps: number;
+  thresholdPct: number;
+  seconds: number;
+}
+export interface VisibilityRules {
+  tags?: string[];
+  siteIds?: UUID[];
+  nasIds?: UUID[];
+  serviceTypes?: ("pppoe" | "hotspot")[];
+  statuses?: ("pending" | "active" | "expired" | "suspended")[];
+  minTenureDays?: number;
+  boughtPlanIds?: UUID[];
+}
+
+export interface Plan {
+  id: UUID;
+  ispId: UUID;
+  name: string;
+  speedMbps: number;
+  price: number;
+  billingCycleDays: number;
+  description: string;
+  features: string[];
+  isActive: boolean;
+  isPopular?: boolean;
+  sortOrder: number;
+  serviceProfile?: string | null;
+  // Package model (§5.2). Optional so older payloads and fixtures still type-check.
+  kind?: PackageKind;
+  uploadMbps?: number;
+  burst?: PackageBurst | null;
+  validity?: Validity;
+  validityMode?: "continuous" | "pausable";
+  dataCapMb?: number | null;
+  fupMbps?: number | null;
+  timeWindow?: { start: string; end: string } | null;
+  deviceLimit?: number;
+  antiTethering?: boolean;
+  badge?: string | null;
+  // Staff-only targeting (§21); never sent to subscribers.
+  visibleOn?: PackageChannel[];
+  siteIds?: UUID[] | null;
+  visibility?: PackageVisibility;
+  visibilityRules?: VisibilityRules | null;
+  /** Subscriber catalogue: the customer's own package (renew only). */
+  isCurrent?: boolean;
+}
+
+export interface Subscription {
+  id: UUID;
+  ispId: UUID;
+  customerId: UUID;
+  plan: Plan;
+  status: SubscriptionStatus;
+  /** Null until the first invoice is paid. */
+  startedAt: ISODate | null;
+  expiresAt: ISODate | null;
+  autoRenew: boolean;
+  lastRenewedAt?: ISODate;
+  /** Still owed on open invoices after applying credit. */
+  outstandingBalance: number;
+  creditBalance: number;
+  /** Paid plan change that starts when the current period ends. */
+  scheduledChange: { plan: Plan; effectiveAt: ISODate } | null;
+}
+
+/** How choosing a plan would change the subscription (server-priced). */
+export type PlanChangeMode = "start_now" | "renewal" | "upgrade_now" | "scheduled" | "restart_now";
+export interface PlanChangeQuote {
+  planId: UUID;
+  mode: PlanChangeMode;
+  /** Full price of the new package for the period being bought. */
+  subtotal?: number;
+  /** Unused value of the current package taken off (prorated upgrades, restart now). */
+  credit?: number;
+  /** Amount to pay before vouchers and account credit. */
+  amount: number;
+  period?: Validity | null;
+  periodDays: number;
+  effectiveAt: ISODate;
+  expiresAt: ISODate;
+}
+
+export interface Invoice {
+  id: UUID;
+  number: string;
+  customerId: UUID;
+  planId: UUID | null;
+  kind: string;
+  subtotal: number;
+  discount: number;
+  amount: number;
+  status: "open" | "paid" | "void";
+  periodDays: number;
+  description: string | null;
+  dueAt: ISODate;
+  paidAt: ISODate | null;
+  createdAt: ISODate;
+}
+
+export interface Payment {
+  id: UUID;
+  ispId: UUID;
+  customerId: UUID | null;
+  invoiceId: UUID | null;
+  /** Amount requested (STK) or declared (claim/manual). */
+  amount: number;
+  /** Amount actually received; may differ (partial/over-payment becomes credit). */
+  amountReceived: number | null;
+  currency: "KES";
+  provider: PaymentProvider;
+  method: PaymentMethod;
+  status: PaymentStatus;
+  /** M-Pesa receipt or bank reference. */
+  providerRef: string | null;
+  phone: string | null;
+  accountReference: string | null;
+  payerName: string | null;
+  description: string | null;
+  failureReason: string | null;
+  createdAt: ISODate;
+  completedAt: ISODate | null;
+  expiresAt: ISODate | null;
+  customerMessage?: string;
+  /** Staff list only. */
+  customerName?: string | null;
+}
+
+/** GET /me/payment-instructions — how this ISP collects money. */
+export interface PaymentInstructions {
+  accountNumber: string;
+  amountDue: number;
+  creditBalance: number;
+  mpesa: {
+    /** paystack: prompts only, there is no number to pay to manually. */
+    type: "paybill" | "till" | "paystack";
+    displayName: string;
+    paybill: string | null;
+    tillNumber: string | null;
+    accountReference: string | null;
+    collectionMode: "instructions_only" | "c2b_confirmation" | "stk_live";
+    stkEnabled: boolean;
+    autoConfirm: boolean;
+  } | null;
+  banks: {
+    id: UUID;
+    bankName: string;
+    accountName: string;
+    accountNumber: string;
+    branch: string | null;
+    swiftCode: string | null;
+    bankPaybill: string | null;
+    instructions: string | null;
+  }[];
+}
+
+export interface NotificationItem {
+  id: UUID;
+  ispId: UUID;
+  userId: UUID;
+  type: "expiry" | "payment" | "outage" | "promo" | "system";
+  title: string;
+  body: string;
+  readAt?: ISODate | null;
+  createdAt: ISODate;
+  href?: string | null;
+}
+
+export interface Ticket {
+  id: UUID;
+  ispId: UUID;
+  customerId: UUID;
+  customerName: string;
+  customerAccount: string;
+  categoryId: UUID | null;
+  categorySlug: string | null;
+  categoryName: string | null;
+  templateId: UUID | null;
+  templateData: Record<string, unknown>;
+  subject: string;
+  description: string;
+  status: TicketStatus;
+  priority: TicketPriority;
+  area?: string | null;
+  assignedTo?: UUID | null;
+  assignedToName?: string | null;
+  slaDueAt?: ISODate | null;
+  slaBreached?: boolean;
+  resolvedAt?: ISODate | null;
+  escalatedAt?: ISODate | null;
+  createdAt: ISODate;
+  updatedAt: ISODate;
+}
+
+export type RouterCommandStatus = "queued" | "running" | "queued_at_device" | "applied" | "failed" | "skipped";
+
+export interface RouterCommand {
+  id: UUID;
+  customerId: UUID | null;
+  targetType: string;
+  targetId: UUID | null;
+  action: string;
+  status: RouterCommandStatus;
+  attempts: number;
+  error: string | null;
+  requestedBy: string;
+  requestedById: UUID | null;
+  appliedAt: ISODate | null;
+  createdAt: ISODate;
+  updatedAt: ISODate;
+}
+
+export interface CustomerRouterDto {
+  id: UUID;
+  ispId: UUID;
+  customerId: UUID;
+  vendor: string;
+  model: string | null;
+  serial: string | null;
+  adapter: "mikrotik_rest" | "tr069_genieacs" | "none";
+  managementIp: string;
+  ssid: string | null;
+  status: "online" | "offline" | "unknown";
+  firmware?: string;
+  lastSeenAt?: ISODate;
+  lastPasswordChangeAt?: ISODate;
+  selfServiceSupported: boolean;
+  createdAt: ISODate;
+}
+
+/** GET /me/router */
+export interface CustomerRouterView {
+  router: CustomerRouterDto | null;
+  limits: { wifiChangesPerHour: number };
+  recentCommands: RouterCommand[];
+}
+
+/** Error body for every non-2xx response. */
+export interface ApiErrorBody {
+  statusCode: number;
+  error: string;
+  message: string;
+  details?: unknown;
+  requestId?: string;
+}
+
+export interface Campaign {
+  id: string;
+  title: string;
+  body: string;
+  description: string;
+  imageUrl?: string;
+  accentColor?: string;
+  ctaHref?: string;
+  ctaLabel?: string;
+  isActive: boolean;
+  createdAt: string;
+}
+
+/** GET /analytics/admin */
+export interface AdminKPIs {
+  totalCustomers: number;
+  activeSubscriptions: number;
+  revenue30: number;
+  failed30: number;
+  expiringSoon: number;
+  openTickets: number;
+  revenueSeries: Array<{ month: string; revenue: number; customers?: number }>;
+  planDistribution: Array<{ name: string; value: number }>;
+  renewalRate: number;
+  churnRate: number;
+  arpu?: number;
+}

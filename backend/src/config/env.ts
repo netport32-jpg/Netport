@@ -1,0 +1,288 @@
+import 'dotenv/config';
+import { z } from 'zod';
+
+const bool = (def: boolean) =>
+  z
+    .enum(['true', 'false', '1', '0', 'yes', 'no'])
+    .optional()
+    .transform((v) => (v === undefined ? def : ['true', '1', 'yes'].includes(v)));
+
+const csv = z
+  .string()
+  .optional()
+  .transform((v) =>
+    (v ?? '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean),
+  );
+
+const schema = z
+  .object({
+    NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+    PORT: z.coerce.number().int().default(3000),
+    LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
+    TRUST_PROXY: z.coerce.number().int().min(0).default(1),
+
+    DATABASE_URL: z.string().min(1),
+    MIGRATION_DATABASE_URL: z.string().optional(),
+    DATABASE_SSL: bool(false),
+    DATABASE_POOL_MAX: z.coerce.number().int().default(10),
+
+    REDIS_URL: z.string().optional(),
+    RUN_WORKERS_IN_WEB: bool(false),
+
+    PUBLIC_APP_URL: z.string().url(),
+    API_PUBLIC_URL: z.string().url(),
+    TENANT_BASE_DOMAIN: z.string().default('localhost'),
+    /** CNAME target for ISP custom domains (Vercel default). Documented in admin Domains UI. */
+    CUSTOM_DOMAIN_CNAME_TARGET: z.string().default('cname.vercel-dns.com'),
+    /**
+     * Optional: automate Vercel Domains API attach (+ TLS) after CNAME verify.
+     * When unset, admin UI shows manual Vercel steps + “TLS automation not configured”.
+     */
+    VERCEL_TOKEN: z.string().optional(),
+    VERCEL_PROJECT_ID: z.string().optional(),
+    /** Team scope for Vercel API (team_…). Required when the project belongs to a team. */
+    VERCEL_TEAM_ID: z.string().optional(),
+    CORS_ORIGINS: csv,
+    CORS_ALLOW_TENANT_SUBDOMAINS: bool(true),
+    /** Allow SPA origins on verified custom_domains hostnames (https only in production). */
+    CORS_ALLOW_CUSTOM_DOMAINS: bool(true),
+
+    JWT_ACCESS_SECRET: z.string().min(32),
+    JWT_ACCESS_TTL_SECONDS: z.coerce.number().int().min(60).max(3600).default(900),
+    REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().min(1).max(90).default(30),
+    COOKIE_DOMAIN: z.string().optional(),
+    COOKIE_SECURE: bool(true),
+    COOKIE_SAMESITE: z.enum(['lax', 'strict', 'none']).default('lax'),
+
+    TOKEN_HASH_SECRET: z.string().min(32),
+    DATA_ENCRYPTION_KEY: z.string().min(1),
+    DATA_ENCRYPTION_KEY_PREVIOUS: z.string().optional(),
+
+    OTP_TTL_SECONDS: z.coerce.number().int().default(300),
+    OTP_MAX_ATTEMPTS: z.coerce.number().int().default(5),
+    OTP_RESEND_COOLDOWN_SECONDS: z.coerce.number().int().default(45),
+    OTP_MAX_SENDS_PER_HOUR: z.coerce.number().int().default(5),
+
+    SMS_PROVIDER: z.enum(['africastalking', 'console']).default('console'),
+    AT_USERNAME: z.string().optional(),
+    AT_API_KEY: z.string().optional(),
+    AT_SENDER_ID: z.string().optional(),
+    /**
+     * Let ISP SMS connectors reach http:// and private addresses. Local testing only:
+     * refused in production (SSRF guard, MASTER_PLAN §18).
+     */
+    OUTBOUND_ALLOW_PRIVATE: bool(false),
+    /** Secret in the platform Africa's Talking inbound URL (/webhooks/sms/platform/<token>). Unset = route disabled. */
+    SMS_INBOUND_TOKEN: z.string().min(32, 'SMS_INBOUND_TOKEN must be at least 32 characters').optional(),
+    AT_SANDBOX: bool(false),
+
+    EMAIL_PROVIDER: z.enum(['smtp', 'console']).default('console'),
+    SMTP_HOST: z.string().optional(),
+    SMTP_PORT: z.coerce.number().int().default(587),
+    SMTP_SECURE: bool(false),
+    SMTP_USER: z.string().optional(),
+    SMTP_PASS: z.string().optional(),
+    EMAIL_FROM: z.string().default('NetPort <no-reply@netport.local>'),
+
+    MPESA_ENV: z.enum(['sandbox', 'production']).default('sandbox'),
+    MPESA_DRIVER: z.enum(['daraja', 'mock']).default('daraja'),
+    /** Paystack rail (ISP-owned Paystack accounts). */
+    PAYSTACK_DRIVER: z.enum(['http', 'mock']).default('http'),
+    PAYSTACK_API_URL: z.string().url().default('https://api.paystack.co'),
+    /** Paystack needs an email per charge; customers without one get <account>@<this domain>. */
+    PAYSTACK_PLACEHOLDER_EMAIL_DOMAIN: z
+      .string()
+      .regex(/^[a-z0-9.-]+\.[a-z]{2,}$/i)
+      .optional(),
+    MPESA_PLATFORM_CONSUMER_KEY: z.string().optional(),
+    MPESA_PLATFORM_CONSUMER_SECRET: z.string().optional(),
+    MPESA_CALLBACK_IP_ALLOWLIST: csv,
+    MPESA_HTTP_TIMEOUT_MS: z.coerce.number().int().default(20000),
+
+    ROUTER_HTTP_TIMEOUT_MS: z.coerce.number().int().default(10000),
+    ROUTER_TLS_REJECT_UNAUTHORIZED: bool(true),
+    /** MikroTik's public release feed (NEWESTa7.<channel>, <version>/CHANGELOG). Overridden only in tests. */
+    ROUTEROS_RELEASES_URL: z.url().default('https://upgrade.mikrotik.com/routeros'),
+    /** How long a router may take to come back on the new version before the rollout halts. */
+    ROUTER_UPDATE_TIMEOUT_MIN: z.coerce.number().int().min(5).max(120).default(15),
+    /**
+     * Authenticated router-gateway on the VPN hub VPS (Render cannot host WireGuard/TUN).
+     * When set, MikroTik REST calls go through this relay instead of dialing CPE/NAS directly.
+     */
+    VPN_RELAY_URL: z
+      .string()
+      .optional()
+      .transform((v) => {
+        const s = (v ?? '').trim();
+        return s.length ? s : undefined;
+      })
+      .pipe(z.string().url().optional()),
+    VPN_RELAY_TOKEN: z.string().optional(),
+    /** Tunnel address space shared by all hubs; each router gets one /32 from it. */
+    ROUTER_TUNNEL_CIDR: z.string().default('10.64.0.0/16'),
+    /**
+     * WireGuard hubs routers dial, as JSON: [{"name","host","port","publicKey","tunnelIp","controlUrl"?}].
+     * `controlUrl` = HTTPS address of that hub's control service; without it only VPN_RELAY_URL is used.
+     * Empty = router onboarding is disabled (the wizard says so instead of failing later).
+     */
+    ROUTER_HUBS: z
+      .string()
+      .optional()
+      .transform((v, ctx) => {
+        if (!v?.trim()) return [];
+        try {
+          return JSON.parse(v) as unknown;
+        } catch {
+          ctx.addIssue({ code: 'custom', message: 'ROUTER_HUBS must be JSON' });
+          return z.NEVER;
+        }
+      })
+      .pipe(
+        z.array(
+          z
+            .object({
+              name: z.string().min(1).max(32),
+              host: z.string().min(3).max(253),
+              port: z.coerce.number().int().min(1).max(65535).default(51820),
+              publicKey: z.string().regex(/^[A-Za-z0-9+/]{42,43}=?$/, 'WireGuard public key (base64)'),
+              tunnelIp: z.string().regex(/^\d{1,3}(\.\d{1,3}){3}$/),
+              controlUrl: z.url().optional(),
+            })
+            .strict(),
+        ),
+      ),
+    /** Bearer token the hubs (FreeRADIUS rlm_rest) use to call /radius/*. Unset = RADIUS API disabled. */
+    HUB_API_TOKEN: z.string().min(32, 'HUB_API_TOKEN must be at least 32 characters').optional(),
+    ROUTER_ONBOARDING_TTL_MINUTES: z.coerce.number().int().min(5).max(24 * 60).default(30),
+    /** A router counts as online if a heartbeat arrived within this window. */
+    ROUTER_HEARTBEAT_STALE_SECONDS: z.coerce.number().int().min(60).default(180),
+    ROUTER_HEARTBEAT_RETENTION_DAYS: z.coerce.number().int().min(1).default(30),
+    /** Origin of the hosted captive portal / pay page (defaults to PUBLIC_APP_URL). */
+    PORTAL_PUBLIC_URL: z.string().url().optional(),
+    GENIEACS_URL: z.string().optional(),
+    GENIEACS_USERNAME: z.string().optional(),
+    GENIEACS_PASSWORD: z.string().optional(),
+
+    SIGNUP_ENABLED: bool(true),
+    TRIAL_DAYS: z.coerce.number().int().default(30),
+    /** Active subscribers a free trial may have (the public promise on the pricing page). */
+    TRIAL_SUBSCRIBER_CAP: z.coerce.number().int().min(1).default(50),
+
+    /**
+     * Captcha for staff/platform password login.
+     * `none` = skip (pilot default). `turnstile` requires CAPTCHA_SECRET (Cloudflare).
+     */
+    CAPTCHA_PROVIDER: z.enum(['none', 'turnstile']).default('none'),
+    CAPTCHA_SECRET: z.string().optional(),
+    CAPTCHA_SITE_KEY: z.string().optional(),
+
+    /**
+     * Outbound ops/security alerts + SMS-credit low notices (platform SMTP).
+     * Comma-separated. Empty = log-only / fall back to tenant owner email where applicable.
+     */
+    ALERT_EMAIL_TO: csv,
+    /** Optional E.164 phone for critical SMS pages (uses platform SMS provider). */
+    ALERT_SMS_TO: z.string().optional(),
+    ALERT_SECURITY_BURST_THRESHOLD: z.coerce.number().int().min(1).default(20),
+    ALERT_SECURITY_BURST_WINDOW_SECONDS: z.coerce.number().int().min(10).default(300),
+    ALERT_STK_FAILURE_THRESHOLD: z.coerce.number().int().min(1).default(10),
+    ALERT_STK_FAILURE_WINDOW_SECONDS: z.coerce.number().int().min(10).default(600),
+    ALERT_COOLDOWN_SECONDS: z.coerce.number().int().min(60).default(900),
+
+    /**
+     * Support assistant (MASTER_PLAN §9.3, §19.2). Managed AI uses the platform's Anthropic
+     * credentials (ANTHROPIC_API_KEY, read by the SDK); ISPs on "bring your own key" use theirs.
+     * `mock` answers from a scripted provider and is refused in production.
+     */
+    ASSISTANT_DRIVER: z.enum(['anthropic', 'mock']).default('anthropic'),
+    ASSISTANT_STANDARD_MODEL: z.string().default('claude-haiku-5-5'),
+    ASSISTANT_ADVANCED_MODEL: z.string().default('claude-opus-5-5'),
+    /** Credits are KES cents: provider cost (USD) × this rate × markup. */
+    ASSISTANT_KES_PER_USD: z.coerce.number().positive().default(130),
+    ASSISTANT_MARKUP: z.coerce.number().min(1).max(5).default(1.25),
+    ASSISTANT_HTTP_TIMEOUT_MS: z.coerce.number().int().min(5000).default(60000),
+
+    /** Raw RADIUS sessions kept this long, then rolled into monthly totals (§20). */
+    USAGE_SESSION_RETENTION_MONTHS: z.coerce.number().int().min(3).max(60).default(12),
+
+    /** Meta Tech Provider app for WhatsApp Embedded Signup + Cloud API (§19.1). */
+    META_APP_ID: z.string().regex(/^\d+$/).optional(),
+    META_APP_SECRET: z.string().min(16).optional(),
+    /** Facebook Login for Business configuration ID of the Embedded Signup flow. */
+    META_ES_CONFIG_ID: z.string().regex(/^\d+$/).optional(),
+    META_WEBHOOK_VERIFY_TOKEN: z.string().min(16).optional(),
+    META_GRAPH_URL: z.url().default('https://graph.facebook.com'),
+    META_GRAPH_VERSION: z.string().regex(/^v\d+\.\d+$/).default('v26.0'),
+
+    /** Local logo/uploads directory (dev). Ignored when S3_BUCKET is set. */
+    UPLOAD_DIR: z.string().optional(),
+    /** Optional S3-compatible object storage for logos / DB dumps. */
+    S3_BUCKET: z.string().optional(),
+    S3_REGION: z.string().optional(),
+    S3_ENDPOINT: z.string().optional(),
+    S3_ACCESS_KEY_ID: z.string().optional(),
+    S3_SECRET_ACCESS_KEY: z.string().optional(),
+    /** CDN / public base for S3 objects (e.g. https://cdn.example.com). */
+    S3_PUBLIC_BASE_URL: z.string().url().optional(),
+  })
+  .superRefine((env, ctx) => {
+    const issue = (path: string, message: string) =>
+      ctx.addIssue({ code: 'custom', path: [path], message });
+    const key = Buffer.from(env.DATA_ENCRYPTION_KEY, 'base64');
+    if (key.length !== 32) issue('DATA_ENCRYPTION_KEY', 'must be 32 bytes, base64-encoded');
+    if (env.NODE_ENV !== 'test' && !env.REDIS_URL) issue('REDIS_URL', 'required outside tests');
+    if (env.NODE_ENV === 'production') {
+      if (env.SMS_PROVIDER === 'console') issue('SMS_PROVIDER', 'console SMS is not allowed in production');
+      if (env.OUTBOUND_ALLOW_PRIVATE) issue('OUTBOUND_ALLOW_PRIVATE', 'must be false in production');
+      if (env.EMAIL_PROVIDER === 'console') issue('EMAIL_PROVIDER', 'console email is not allowed in production');
+      if (env.MPESA_DRIVER === 'mock') issue('MPESA_DRIVER', 'mock M-Pesa is not allowed in production');
+      if (env.PAYSTACK_DRIVER === 'mock') issue('PAYSTACK_DRIVER', 'mock Paystack is not allowed in production');
+      if (env.ASSISTANT_DRIVER === 'mock') issue('ASSISTANT_DRIVER', 'the mock assistant is not allowed in production');
+      for (const k of ['JWT_ACCESS_SECRET', 'TOKEN_HASH_SECRET'] as const) {
+        if (env[k].startsWith('change-me')) issue(k, 'still the example value: generate a new one');
+      }
+      if (env.JWT_ACCESS_SECRET === env.TOKEN_HASH_SECRET) issue('TOKEN_HASH_SECRET', 'must differ from JWT_ACCESS_SECRET');
+      if (!env.COOKIE_SECURE) issue('COOKIE_SECURE', 'must be true in production');
+      if (env.CORS_ORIGINS.length === 0) issue('CORS_ORIGINS', 'required in production');
+    }
+    if (env.SMS_PROVIDER === 'africastalking' && (!env.AT_USERNAME || !env.AT_API_KEY)) {
+      issue('AT_API_KEY', 'AT_USERNAME and AT_API_KEY are required for africastalking');
+    }
+    if (env.EMAIL_PROVIDER === 'smtp' && !env.SMTP_HOST) issue('SMTP_HOST', 'required for smtp');
+    if (env.META_APP_ID && (!env.META_APP_SECRET || !env.META_ES_CONFIG_ID || !env.META_WEBHOOK_VERIFY_TOKEN)) {
+      issue('META_APP_SECRET', 'META_APP_SECRET, META_ES_CONFIG_ID and META_WEBHOOK_VERIFY_TOKEN are required with META_APP_ID');
+    }
+    if (env.COOKIE_SAMESITE === 'none' && !env.COOKIE_SECURE) {
+      issue('COOKIE_SAMESITE', 'SameSite=None requires COOKIE_SECURE=true');
+    }
+    if (env.CAPTCHA_PROVIDER === 'turnstile' && !env.CAPTCHA_SECRET) {
+      issue('CAPTCHA_SECRET', 'required when CAPTCHA_PROVIDER=turnstile');
+    }
+  });
+
+/** Exported for `npm run preflight`, which reports every problem instead of exiting on the first load. */
+export const envSchema = schema;
+
+export type Env = z.infer<typeof schema>;
+
+function load(): Env {
+  const parsed = schema.safeParse(process.env);
+  if (!parsed.success) {
+    const lines = parsed.error.issues.map((i) => `  - ${i.path.join('.')}: ${i.message}`);
+     
+    console.error(`Invalid environment configuration:\n${lines.join('\n')}`);
+    process.exit(1);
+  }
+  return parsed.data;
+}
+
+export const env: Env = load();
+
+export const isProd = env.NODE_ENV === 'production';
+export const isTest = env.NODE_ENV === 'test';
+
+export const DARAJA_BASE_URL =
+  env.MPESA_ENV === 'production' ? 'https://api.safaricom.co.ke' : 'https://sandbox.safaricom.co.ke';

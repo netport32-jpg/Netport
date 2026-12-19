@@ -1,0 +1,149 @@
+import { Injectable, Logger, OnApplicationShutdown } from '@nestjs/common';
+import { CorrelatorService } from '../incidents/correlator.service';
+import { CORRELATE_EVERY_MS } from '../incidents/incident-rules';
+import { MfaService } from '../auth/mfa/mfa.service';
+import { Queue, Worker, type Job } from 'bullmq';
+import { closeRedis, createRedis } from '../infra/redis';
+import { runWithStore } from '../common/context';
+import { QUEUE_PREFIX, QUEUES, type QueueName } from './queue.service';
+import { PaymentsProcessor } from '../payments/payments.processor';
+import { AccessProcessor } from '../network/access.processor';
+import { RouterOnboardingService } from '../network/router-onboarding.service';
+import { DiscoveryService } from '../network/takeover/discovery.service';
+import { ReconcilerService } from '../network/reconciler.service';
+import { PortalService } from '../hotspot/portal.service';
+import { AccessVouchersService } from '../resale/access-vouchers.service';
+import { BillingCycleProcessor } from '../billing/billing-cycle.processor';
+import { MessagingService } from '../messaging/messaging.service';
+import { CompensationService } from '../compensation/compensation.service';
+import { RouterOsReleasesService } from '../network/updates/releases.service';
+import { RouterUpdatesService } from '../network/updates/router-updates.service';
+import { UsageService } from '../usage/usage.service';
+import { AssistantService } from '../assistant/assistant.service';
+import { SaasOpsService } from '../platform/saas-ops.service';
+import { WhatsNewService } from '../whats-new/whats-new.service';
+
+type Handler = (job: Job) => Promise<unknown>;
+
+/** Repeatable jobs (cron-like). Job ids are fixed so restarts don't duplicate schedules. */
+const SCHEDULES: { queue: QueueName; name: string; everyMs: number }[] = [
+  { queue: QUEUES.payments, name: 'sweep', everyMs: 5 * 60_000 },
+  { queue: QUEUES.access, name: 'drain', everyMs: 2 * 60_000 },
+  { queue: QUEUES.access, name: 'prune-heartbeats', everyMs: 24 * 60 * 60_000 },
+  { queue: QUEUES.access, name: 'purge-discoveries', everyMs: 6 * 60 * 60_000 },
+  { queue: QUEUES.access, name: 'reconcile', everyMs: 30 * 60_000 },
+  { queue: QUEUES.access, name: 'purge-portal-sessions', everyMs: 6 * 60 * 60_000 },
+  { queue: QUEUES.access, name: 'purge-auth-challenges', everyMs: 6 * 60 * 60_000 },
+  { queue: QUEUES.access, name: 'sweep-vouchers', everyMs: 60 * 60_000 },
+  { queue: QUEUES.access, name: 'correlate-incidents', everyMs: CORRELATE_EVERY_MS },
+  { queue: QUEUES.access, name: 'router-updates', everyMs: 60_000 },
+  { queue: QUEUES.access, name: 'routeros-releases', everyMs: 6 * 60 * 60_000 },
+  { queue: QUEUES.access, name: 'usage-rollup', everyMs: 24 * 60 * 60_000 },
+  { queue: QUEUES.access, name: 'sync-hubs', everyMs: 5 * 60_000 },
+  { queue: QUEUES.assistant, name: 'rescue-stuck', everyMs: 5 * 60_000 },
+  { queue: QUEUES.assistant, name: 'close-idle', everyMs: 60 * 60_000 },
+  { queue: QUEUES.assistant, name: 'purge-transcripts', everyMs: 24 * 60 * 60_000 },
+  { queue: QUEUES.billing, name: 'tick', everyMs: 15 * 60_000 },
+  { queue: QUEUES.billing, name: 'saas-ops', everyMs: 60 * 60_000 },
+  { queue: QUEUES.billing, name: 'whats-new-digest', everyMs: 60 * 60_000 },
+];
+
+@Injectable()
+export class WorkerHost implements OnApplicationShutdown {
+  private readonly logger = new Logger(WorkerHost.name);
+  private readonly workers: Worker[] = [];
+  private readonly queues: Queue[] = [];
+
+  constructor(
+    private readonly payments: PaymentsProcessor,
+    private readonly access: AccessProcessor,
+    private readonly billing: BillingCycleProcessor,
+    private readonly messaging: MessagingService,
+    private readonly onboarding: RouterOnboardingService,
+    private readonly discovery: DiscoveryService,
+    private readonly reconciler: ReconcilerService,
+    private readonly portal: PortalService,
+    private readonly vouchers: AccessVouchersService,
+    private readonly mfa: MfaService,
+    private readonly correlator: CorrelatorService,
+    private readonly compensation: CompensationService,
+    private readonly routerUpdates: RouterUpdatesService,
+    private readonly releases: RouterOsReleasesService,
+    private readonly usage: UsageService,
+    private readonly assistant: AssistantService,
+    private readonly saasOps: SaasOpsService,
+    private readonly whatsNew: WhatsNewService,
+  ) {}
+
+  private handlers(): Record<QueueName, Handler> {
+    return {
+      [QUEUES.payments]: (job) => this.payments.handle(job.name, job.data as Record<string, unknown>),
+      [QUEUES.access]: (job) => {
+        const d = job.data as { tenantId: string; commandId: string; check?: number };
+        if (job.name === 'drain') return this.access.drain();
+        if (job.name === 'prune-heartbeats') return this.onboarding.pruneHeartbeats();
+        if (job.name === 'purge-discoveries') return this.discovery.purgeRaw();
+        if (job.name === 'reconcile') return this.reconciler.reconcileAll();
+        if (job.name === 'purge-portal-sessions') return this.portal.purgeExpired();
+        if (job.name === 'purge-auth-challenges') return this.mfa.purgeExpiredChallenges();
+        if (job.name === 'sweep-vouchers') return this.vouchers.sweep();
+        if (job.name === 'correlate-incidents') return this.correlator.tick();
+        if (job.name === 'router-updates') return this.routerUpdates.tick();
+        if (job.name === 'routeros-releases') return this.releases.poll().then((fresh) => this.routerUpdates.alertSecurity(fresh));
+        if (job.name === 'sync-hubs') return this.onboarding.syncHubs();
+        if (job.name === 'usage-rollup') return this.usage.rollupAndPurge();
+        if (job.name === 'reconcile-nas') return this.reconciler.reconcile(d.tenantId, (job.data as { nasId: string }).nasId);
+        if (job.name === 'acs-check') return this.access.checkAcs(d.tenantId, d.commandId, d.check ?? 1);
+        return this.access.execute(d.tenantId, d.commandId);
+      },
+      [QUEUES.notifications]: (job) => {
+        if (job.name === 'sms') return this.messaging.processSmsJob(job.data as Parameters<MessagingService['processSmsJob']>[0]);
+        if (job.name === 'email') return this.messaging.processEmailJob(job.data as Parameters<MessagingService['processEmailJob']>[0]);
+        return Promise.resolve(null);
+      },
+      [QUEUES.assistant]: (job) => {
+        if (job.name === 'rescue-stuck') return this.assistant.rescueStuck();
+        if (job.name === 'close-idle') return this.assistant.closeIdle();
+        if (job.name === 'purge-transcripts') return this.assistant.purgeExpired();
+        const d = job.data as { tenantId: string; conversationId: string; attempt?: number };
+        return this.assistant.processConversation(d.tenantId, d.conversationId, d.attempt ?? 0);
+      },
+      [QUEUES.billing]: (job) => {
+        if (job.name === 'compensation-apply') {
+          const d = job.data as { tenantId: string; runId: string };
+          return this.compensation.processApply(d.tenantId, d.runId);
+        }
+        if (job.name === 'saas-ops') return this.saasOps.runHourly();
+        if (job.name === 'whats-new-digest') return this.whatsNew.sendDigests();
+        return this.billing.handle(job.name, job.data as Record<string, unknown>);
+      },
+    };
+  }
+
+  async start(): Promise<void> {
+    const concurrency: Record<QueueName, number> = { payments: 10, access: 4, notifications: 10, 'billing-cycle': 2, assistant: 8 };
+    for (const [queue, handler] of Object.entries(this.handlers()) as [QueueName, Handler][]) {
+      const worker = new Worker(
+        queue,
+        // No ambient tenant: processors scope DB access explicitly (withTenant / asSystem).
+        (job) => runWithStore({ requestId: `job:${queue}:${job.id}` }, () => handler(job)),
+        { connection: createRedis(), prefix: QUEUE_PREFIX, concurrency: concurrency[queue] },
+      );
+      worker.on('failed', (job, err) => this.logger.warn({ queue, job: job?.name, id: job?.id, attempts: job?.attemptsMade, err: err.message }, 'Job failed'));
+      worker.on('error', (err) => this.logger.error({ queue, err: err.message }, 'Worker error'));
+      this.workers.push(worker);
+    }
+    for (const s of SCHEDULES) {
+      const q = new Queue(s.queue, { connection: createRedis(), prefix: QUEUE_PREFIX });
+      await q.upsertJobScheduler(`${s.queue}:${s.name}`, { every: s.everyMs }, { name: s.name, data: {}, opts: { removeOnComplete: 100, removeOnFail: 100 } });
+      this.queues.push(q);
+    }
+    this.logger.log({ queues: Object.keys(this.handlers()) }, 'Workers started');
+  }
+
+  async onApplicationShutdown(): Promise<void> {
+    await Promise.all(this.workers.map((w) => w.close()));
+    await Promise.all(this.queues.map((q) => q.close()));
+    await closeRedis();
+  }
+}

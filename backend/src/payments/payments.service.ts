@@ -1,0 +1,603 @@
+import type { PackageChannel } from '../database/schema';
+import { HttpStatus, Injectable, Logger } from '@nestjs/common';
+import { PackageCatalogService } from '../plans/package-catalog.service';
+import { PaymentRoutingService, stkAccountOf } from './payment-routing.service';
+import { and, desc, eq, gte, ilike, inArray, isNull, lte, or, sql, type SQL } from 'drizzle-orm';
+import { DatabaseService, type Tx } from '../database/database.service';
+import { customers, invoices, payments, tenants, voucherRedemptions, type PaymentStatus } from '../database/schema';
+import { AppError, badRequest, conflict, forbidden, notFound } from '../common/errors';
+import type { Principal, StaffPrincipal, SubscriberPrincipal } from '../common/principal';
+import { offsetOf, paged } from '../common/pagination';
+import { csvRow } from '../common/csv';
+import { BillingService } from '../billing/billing.service';
+import { TenantSettingsService, asDarajaAccount, callbackUrlsFor, type DarajaAccountRow } from '../tenancy/tenant-settings.service';
+import { decryptSecret } from '../common/crypto';
+import { env } from '../config/env';
+import { PaystackClient, PaystackError } from './paystack/paystack.client';
+import { PaystackSettlement, paystackReference } from './paystack/paystack-settlement.service';
+import type { CollectionAccountRow } from './payment-routing.service';
+import { QUEUES, QueueService } from '../queues/queue.service';
+import { DarajaClient, DarajaError } from './mpesa/daraja.client';
+import { CredentialsUnavailableError, DarajaCredentialResolver } from './mpesa/credentials';
+import { PaymentLedger, type ConfirmOutcome } from './payment-ledger.service';
+import { toPaymentDto, type PaymentDto } from './payment.dto';
+import { AlertsService } from '../alerts/alerts.service';
+
+/**
+ * Daraja drops callbacks it cannot deliver, so every push is reconciled with STK Query at
+ * 45s, 2m, 5m and 15m, then expired at 16m. A late callback or C2B confirmation still credits.
+ */
+export const STK_QUERY_DELAYS_MS = [45_000, 120_000, 300_000, 900_000];
+export const STK_EXPIRY_MS = 16 * 60_000;
+
+export interface InitiateInput {
+  idempotencyKey: string;
+  planId?: string;
+  invoiceId?: string;
+  /** Top-up amount when paying without an invoice (becomes credit). */
+  amount?: number;
+  phone?: string;
+  voucherCode?: string;
+  /** Staff only: initiate an STK prompt on a customer's behalf. */
+  customerId?: string;
+  /** Router the purchase is made through (hotspot portal); picks that router's collection account. */
+  nasId?: string;
+}
+
+export interface ClaimInput {
+  provider: 'mpesa' | 'bank';
+  reference: string;
+  amount: number;
+  paidAt?: string;
+  invoiceId?: string;
+  note?: string;
+}
+
+export interface ListPaymentsQuery {
+  page: number;
+  limit: number;
+  status?: PaymentStatus;
+  method?: string;
+  customerId?: string;
+  search?: string;
+  from?: string;
+  to?: string;
+}
+
+const ACTIVE_TENANT_STATUSES = ['trial', 'active', 'past_due'];
+
+@Injectable()
+export class PaymentsService {
+  private readonly logger = new Logger(PaymentsService.name);
+
+  constructor(
+    private readonly db: DatabaseService,
+    private readonly billing: BillingService,
+    private readonly ledger: PaymentLedger,
+    private readonly settings: TenantSettingsService,
+    private readonly daraja: DarajaClient,
+    private readonly creds: DarajaCredentialResolver,
+    private readonly queue: QueueService,
+    private readonly alerts: AlertsService,
+    private readonly routing: PaymentRoutingService,
+    private readonly paystack: PaystackClient,
+    private readonly catalog: PackageCatalogService,
+    private readonly paystackSettlement: PaystackSettlement,
+  ) {}
+
+  async assertTenantCanCollect(tx: Tx, tenantId: string) {
+    const [t] = await tx.select({ status: tenants.status }).from(tenants).where(eq(tenants.id, tenantId));
+    if (!t || !ACTIVE_TENANT_STATUSES.includes(t.status)) {
+      throw forbidden('This ISP account is suspended. Payments are temporarily unavailable.', 'TENANT_SUSPENDED');
+    }
+  }
+
+  // ------------------------------------------------------------------ STK
+
+  /** `channel`: where a subscriber is buying (app by default; the captive portal passes 'portal'). */
+  async initiate(principal: SubscriberPrincipal | StaffPrincipal, input: InitiateInput, opts: { channel?: PackageChannel } = {}): Promise<PaymentDto> {
+    const tenantId = principal.tenantId;
+    let customerId: string;
+    if (principal.type === 'subscriber') {
+      if (input.customerId && input.customerId !== principal.id) throw forbidden();
+      customerId = principal.id;
+    } else {
+      if (!input.customerId) throw badRequest('CUSTOMER_REQUIRED', 'customerId is required');
+      if (!principal.permissions.has('customers.edit')) throw forbidden('Missing permission customers.edit', 'MISSING_PERMISSION');
+      customerId = input.customerId;
+    }
+    const idempotencyKey = `${principal.type}:${principal.id}:${input.idempotencyKey}`;
+
+    const prepared = await this.db.tx(async (tx) => {
+      const [existing] = await tx
+        .select()
+        .from(payments)
+        .where(and(eq(payments.tenantId, tenantId), eq(payments.idempotencyKey, idempotencyKey)));
+      if (existing) return { kind: 'existing' as const, payment: existing };
+
+      await this.assertTenantCanCollect(tx, tenantId);
+      const [customer] = await tx
+        .select()
+        .from(customers)
+        .where(and(eq(customers.id, customerId), eq(customers.tenantId, tenantId), isNull(customers.deletedAt)));
+      if (!customer) throw notFound('Customer', 'CUSTOMER_NOT_FOUND');
+
+      let invoice: typeof invoices.$inferSelect | null = null;
+      if (input.invoiceId) {
+        [invoice] = await tx
+          .select()
+          .from(invoices)
+          .where(and(eq(invoices.id, input.invoiceId), eq(invoices.customerId, customerId), eq(invoices.status, 'open')));
+        if (!invoice) throw notFound('Open invoice', 'INVOICE_NOT_FOUND');
+      } else if (input.planId) {
+        // Subscribers buy only what their catalogue offers; staff may assign any package.
+        if (principal.type === 'subscriber') await this.catalog.assertPurchasable(tx, { channel: opts.channel ?? 'app', customerId, nasId: input.nasId ?? null }, input.planId);
+        invoice = await this.billing.ensureInvoiceForPlan(tx, { tenantId, customerId, planId: input.planId, voucherCode: input.voucherCode });
+      } else if (!input.amount) {
+        throw badRequest('AMOUNT_REQUIRED', 'Provide planId, invoiceId or amount');
+      }
+
+      let amount: number;
+      if (invoice) {
+        const credit = await this.billing.balance(tx, customerId);
+        amount = Math.max(0, invoice.amount - Math.max(0, credit));
+        if (amount === 0) {
+          // Fully covered by credit or a 100% voucher: settle without M-Pesa.
+          const [p] = await tx
+            .insert(payments)
+            .values({
+              tenantId,
+              customerId,
+              invoiceId: invoice.id,
+              provider: invoice.amount === 0 ? 'voucher' : 'credit',
+              method: invoice.amount === 0 ? 'voucher' : 'credit',
+              status: 'success',
+              amount: invoice.amount,
+              amountReceived: 0,
+              idempotencyKey,
+              description: invoice.description,
+              paidAt: new Date(),
+              submittedByType: principal.type,
+              submittedById: principal.id,
+            })
+            .returning();
+          await this.billing.settle(tx, tenantId, customerId);
+          if (invoice.voucherRedemptionId && invoice.amount === 0) {
+            await tx
+              .update(voucherRedemptions)
+              .set({ paymentId: p.id, status: 'applied' })
+              .where(eq(voucherRedemptions.id, invoice.voucherRedemptionId));
+          }
+          return { kind: 'settled' as const, payment: p };
+        }
+      } else {
+        amount = input.amount!;
+      }
+
+      const route = await this.routing.resolve(tx, tenantId, { customerId, nasId: input.nasId });
+      const account = stkAccountOf(route);
+
+      const inserted = await tx
+        .insert(payments)
+        .values({
+          tenantId,
+          customerId,
+          invoiceId: invoice?.id ?? null,
+          collectionAccountId: account.id,
+          nasId: route.nasId,
+          routeSource: route.source,
+          provider: account.type === 'paystack' ? 'paystack' : 'mpesa',
+          method: 'stk',
+          status: 'pending',
+          amount,
+          phone: input.phone ?? customer.phone,
+          accountReference: customer.accountNumber,
+          idempotencyKey,
+          description: invoice?.description ?? 'Account top-up',
+          expiresAt: new Date(Date.now() + STK_EXPIRY_MS),
+          submittedByType: principal.type,
+          submittedById: principal.id,
+        })
+        .onConflictDoNothing()
+        .returning();
+      if (!inserted[0]) {
+        const [again] = await tx
+          .select()
+          .from(payments)
+          .where(and(eq(payments.tenantId, tenantId), eq(payments.idempotencyKey, idempotencyKey)));
+        if (again) return { kind: 'existing' as const, payment: again };
+        throw conflict('PAYMENT_CONFLICT', 'Could not create payment');
+      }
+      await this.ledger.event(tx, inserted[0], 'created', 'pending', { amount });
+      return { kind: 'stk' as const, payment: inserted[0], account, customer };
+    });
+
+    if (prepared.kind !== 'stk') return toPaymentDto(prepared.payment);
+    const { payment, account, customer } = prepared;
+
+    try {
+      const sent =
+        account.type === 'paystack'
+          ? await this.pushPaystack(account, payment, customer)
+          : await this.pushDaraja(asDarajaAccount(account), payment);
+      const updated = await this.db.withTenant(tenantId, async (tx) => {
+        const [u] = await tx
+          .update(payments)
+          .set({ status: 'processing', checkoutRequestId: sent.reference, merchantRequestId: sent.merchantRequestId })
+          .where(and(eq(payments.id, payment.id), eq(payments.status, 'pending')))
+          .returning();
+        if (u) await this.ledger.event(tx, payment, 'stk_sent', 'processing', { checkoutRequestId: sent.reference, rail: account.type });
+        return u;
+      });
+      await this.scheduleStkFollowUps(tenantId, payment.id);
+      return toPaymentDto(updated ?? payment, { customerMessage: sent.customerMessage });
+    } catch (err) {
+      const message =
+        err instanceof DarajaError || err instanceof CredentialsUnavailableError || err instanceof PaystackError || err instanceof AppError
+          ? err.message
+          : 'Could not reach M-Pesa';
+      this.logger.warn({ paymentId: payment.id, err: message }, 'STK push failed');
+      void this.alerts.noteStkFailure(`push:${message}`, tenantId);
+      await this.db.withTenant(tenantId, (tx) => this.ledger.fail(tx, payment.id, 'failed', message));
+      throw new AppError(HttpStatus.BAD_GATEWAY, 'MPESA_REQUEST_FAILED', `M-Pesa request failed: ${message}`);
+    }
+  }
+
+  /** Rail: the ISP's own Paybill/Till through Daraja. */
+  private async pushDaraja(account: DarajaAccountRow, payment: typeof payments.$inferSelect) {
+    const isTill = account.type === 'till';
+    const res = await this.daraja.stkPush(this.creds.resolve(account), {
+      businessShortCode: account.shortcode,
+      partyB: isTill ? (account.tillNumber ?? account.shortcode) : account.shortcode,
+      transactionType: isTill ? 'CustomerBuyGoodsOnline' : 'CustomerPayBillOnline',
+      amount: payment.amount,
+      phone: payment.phone!,
+      accountReference: payment.accountReference ?? 'NETPORT',
+      description: 'Internet',
+      callbackUrl: callbackUrlsFor(account.webhookToken).stk,
+    });
+    return { reference: res.checkoutRequestId, merchantRequestId: res.merchantRequestId, customerMessage: res.customerMessage };
+  }
+
+  /** Rail: M-Pesa prompt through the ISP's own Paystack account (settles to the ISP's bank). */
+  private async pushPaystack(
+    account: CollectionAccountRow,
+    payment: typeof payments.$inferSelect,
+    customer: Pick<typeof customers.$inferSelect, 'email' | 'accountNumber'>,
+  ) {
+    if (!account.paystackSecretKeyEnc) throw new PaystackError('Paystack secret key is not configured');
+    const placeholder = env.PAYSTACK_PLACEHOLDER_EMAIL_DOMAIN
+      ? `${customer.accountNumber.toLowerCase().replace(/[^a-z0-9]/g, '')}@${env.PAYSTACK_PLACEHOLDER_EMAIL_DOMAIN}`
+      : null;
+    const email = customer.email ?? placeholder;
+    if (!email) throw new PaystackError('Paystack needs an email address for this customer');
+    const reference = paystackReference(payment.id);
+    const res = await this.paystack.chargeMpesa({
+      secretKey: decryptSecret(account.paystackSecretKeyEnc, account.tenantId),
+      amount: payment.amount,
+      phone: payment.phone!,
+      email,
+      reference,
+      metadata: { paymentId: payment.id, accountNumber: customer.accountNumber },
+    });
+    return { reference, merchantRequestId: null, customerMessage: res.displayText ?? 'Check your phone to approve the M-Pesa prompt.' };
+  }
+
+  async scheduleStkFollowUps(tenantId: string, paymentId: string) {
+    try {
+      for (const [i, delay] of STK_QUERY_DELAYS_MS.entries()) {
+        await this.queue.add(QUEUES.payments, 'stk-query', { tenantId, paymentId, attempt: i + 1 }, { jobId: `stkq-${paymentId}-${i + 1}`, delay });
+      }
+      await this.queue.add(QUEUES.payments, 'stk-expire', { tenantId, paymentId }, { jobId: `stkx-${paymentId}`, delay: STK_EXPIRY_MS });
+    } catch (err) {
+      // The periodic sweep picks up anything whose follow-ups failed to enqueue.
+      this.logger.error({ err, paymentId }, 'Failed to schedule STK follow-ups');
+    }
+  }
+
+  /** Worker: poll Daraja for a processing STK payment. */
+  async queryStk(tenantId: string, paymentId: string): Promise<'final' | 'pending'> {
+    const payment = await this.db.withTenant(tenantId, async (tx) => {
+      const [p] = await tx.select().from(payments).where(eq(payments.id, paymentId));
+      return p;
+    });
+    if (!payment || payment.status !== 'processing' || !payment.checkoutRequestId || !payment.collectionAccountId) return 'final';
+    const row = await this.settings.getCollectionRow(tenantId, payment.collectionAccountId);
+    if (row.type === 'paystack') return this.verifyPaystack(tenantId, payment, row);
+    const account = asDarajaAccount(row);
+    let result;
+    try {
+      result = await this.daraja.stkQuery(this.creds.resolve(account), account.shortcode, payment.checkoutRequestId);
+    } catch (err) {
+      await this.db.withTenant(tenantId, (tx) =>
+        tx.update(payments).set({ queryAttempts: sql`${payments.queryAttempts} + 1` }).where(eq(payments.id, paymentId)),
+      );
+      this.logger.warn({ paymentId, err: (err as Error).message }, 'STK query error');
+      void this.alerts.noteStkFailure(`query:${(err as Error).message}`, tenantId);
+      return 'pending';
+    }
+    await this.db.withTenant(tenantId, (tx) =>
+      tx.update(payments).set({ queryAttempts: sql`${payments.queryAttempts} + 1` }).where(eq(payments.id, paymentId)),
+    );
+    if (result.resultCode === null) return 'pending';
+    if (result.resultCode === '0') {
+      // Query success carries no receipt/amount: wait for the callback (or C2B confirmation) to credit.
+      await this.db.withTenant(tenantId, async (tx) => {
+        const p = await this.ledger.lock(tx, paymentId);
+        if (p) await this.ledger.event(tx, p, 'query_success', p.status, { resultDesc: result.resultDesc });
+      });
+      return 'pending';
+    }
+    const status = result.resultCode === '1032' ? 'cancelled' : 'failed';
+    await this.db.withTenant(tenantId, (tx) => this.ledger.fail(tx, paymentId, status, result.resultDesc || `Result ${result.resultCode}`));
+    return 'final';
+  }
+
+  /** Worker: ask Paystack for the outcome when the webhook hasn't arrived (it settles here too). */
+  private async verifyPaystack(tenantId: string, payment: typeof payments.$inferSelect, account: CollectionAccountRow): Promise<'final' | 'pending'> {
+    const bump = () =>
+      this.db.withTenant(tenantId, (tx) => tx.update(payments).set({ queryAttempts: sql`${payments.queryAttempts} + 1` }).where(eq(payments.id, payment.id)));
+    let t;
+    try {
+      if (!account.paystackSecretKeyEnc) throw new PaystackError('Paystack secret key is not configured');
+      t = await this.paystack.verify(decryptSecret(account.paystackSecretKeyEnc, tenantId), payment.checkoutRequestId!);
+    } catch (err) {
+      await bump();
+      this.logger.warn({ paymentId: payment.id, err: (err as Error).message }, 'Paystack verify error');
+      return 'pending';
+    }
+    await bump();
+    let notify: ConfirmOutcome | null = null;
+    const result = await this.db.withTenant(tenantId, async (tx) => {
+      const p = await this.ledger.lock(tx, payment.id);
+      if (!p) return 'ignored';
+      const r = await this.paystackSettlement.apply(tx, p, t);
+      notify = r.notify;
+      return r.result;
+    });
+    if (notify) await this.ledger.notifyCredited(notify);
+    return result === 'ignored' ? 'pending' : 'final';
+  }
+
+  /** Worker: STK not completed in 10 minutes. A later success callback is still credited once. */
+  async expireStk(tenantId: string, paymentId: string) {
+    await this.db.withTenant(tenantId, (tx) => this.ledger.fail(tx, paymentId, 'expired', 'No confirmation from M-Pesa within 10 minutes'));
+  }
+
+  // ------------------------------------------------------------------ Claims & manual
+
+  /** Subscriber reports a Paybill/Till or bank payment made outside the app. Staff approve it. */
+  async claim(sub: SubscriberPrincipal, input: ClaimInput): Promise<PaymentDto> {
+    const reference = input.reference.trim().toUpperCase();
+    return this.db.tx(async (tx) => {
+      await this.assertTenantCanCollect(tx, sub.tenantId);
+      const [existing] = await tx
+        .select()
+        .from(payments)
+        .where(and(eq(payments.tenantId, sub.tenantId), eq(payments.provider, input.provider), eq(payments.providerReceipt, reference)))
+        .for('update');
+      if (existing) {
+        if (existing.customerId === sub.id) return toPaymentDto(existing);
+        if (!existing.customerId && existing.status === 'pending_approval') {
+          const [u] = await tx
+            .update(payments)
+            .set({ raw: { ...(existing.raw ?? {}), claimedByCustomerId: sub.id, claimNote: input.note ?? null } })
+            .where(eq(payments.id, existing.id))
+            .returning();
+          await this.ledger.event(tx, existing, 'claimed', existing.status, { customerId: sub.id });
+          return toPaymentDto({ ...u, customerId: null });
+        }
+        throw conflict('REFERENCE_ALREADY_USED', 'This transaction reference has already been recorded');
+      }
+      if (input.invoiceId) {
+        const [inv] = await tx.select({ id: invoices.id }).from(invoices).where(and(eq(invoices.id, input.invoiceId), eq(invoices.customerId, sub.id)));
+        if (!inv) throw notFound('Invoice', 'INVOICE_NOT_FOUND');
+      }
+      const [p] = await tx
+        .insert(payments)
+        .values({
+          tenantId: sub.tenantId,
+          customerId: sub.id,
+          invoiceId: input.invoiceId ?? null,
+          provider: input.provider,
+          method: 'claim',
+          status: 'pending_approval',
+          amount: input.amount,
+          providerReceipt: reference,
+          accountReference: sub.accountNumber,
+          description: input.note ? `Customer claim: ${input.note.slice(0, 120)}` : 'Customer payment claim',
+          paidAt: input.paidAt ? new Date(input.paidAt) : null,
+          submittedByType: 'subscriber',
+          submittedById: sub.id,
+        })
+        .returning();
+      await this.ledger.event(tx, p, 'claim_submitted', 'pending_approval', { reference });
+      return toPaymentDto(p);
+    });
+  }
+
+  /** Staff records a cash/bank/M-Pesa payment. It needs approval (owner may self-approve). */
+  async recordManual(
+    staff: StaffPrincipal,
+    input: { customerId: string; amount: number; provider: 'mpesa' | 'bank' | 'manual'; reference?: string; note?: string; paidAt?: string },
+  ): Promise<PaymentDto> {
+    return this.db.tx(async (tx) => {
+      const [c] = await tx.select({ id: customers.id }).from(customers).where(and(eq(customers.id, input.customerId), isNull(customers.deletedAt)));
+      if (!c) throw notFound('Customer', 'CUSTOMER_NOT_FOUND');
+      const reference = input.reference?.trim().toUpperCase() || null;
+      if (reference) {
+        const [dup] = await tx
+          .select({ id: payments.id })
+          .from(payments)
+          .where(and(eq(payments.tenantId, staff.tenantId), eq(payments.provider, input.provider), eq(payments.providerReceipt, reference)));
+        if (dup) throw conflict('REFERENCE_ALREADY_USED', 'This transaction reference has already been recorded');
+      }
+      const [p] = await tx
+        .insert(payments)
+        .values({
+          tenantId: staff.tenantId,
+          customerId: input.customerId,
+          provider: input.provider,
+          method: 'manual',
+          status: 'pending_approval',
+          amount: input.amount,
+          providerReceipt: reference,
+          description: input.note?.slice(0, 200) || 'Manual payment',
+          paidAt: input.paidAt ? new Date(input.paidAt) : new Date(),
+          submittedByType: 'staff',
+          submittedById: staff.id,
+        })
+        .returning();
+      await this.ledger.event(tx, p, 'manual_recorded', 'pending_approval', { by: staff.id });
+      return toPaymentDto(p);
+    });
+  }
+
+  async approve(staff: StaffPrincipal, paymentId: string, input: { amount?: number; customerId?: string; note?: string }): Promise<PaymentDto> {
+    const result: ConfirmOutcome = await this.db.tx(async (tx) => {
+      const p = await this.ledger.lock(tx, paymentId);
+      if (!p) throw notFound('Payment', 'PAYMENT_NOT_FOUND');
+      if (p.status !== 'pending_approval') throw conflict('PAYMENT_NOT_PENDING', `Payment is ${p.status}`);
+      if (p.submittedByType === 'staff' && p.submittedById === staff.id && !staff.isOwner) {
+        throw forbidden('A different staff member must approve a payment you recorded', 'MAKER_CHECKER');
+      }
+      const claimedBy = (p.raw as { claimedByCustomerId?: string } | null)?.claimedByCustomerId;
+      const customerId = input.customerId ?? p.customerId ?? claimedBy;
+      if (!customerId) throw badRequest('CUSTOMER_REQUIRED', 'Choose the customer this payment belongs to');
+      const [c] = await tx.select({ id: customers.id }).from(customers).where(and(eq(customers.id, customerId), isNull(customers.deletedAt)));
+      if (!c) throw notFound('Customer', 'CUSTOMER_NOT_FOUND');
+      const amount = input.amount ?? p.amountReceived ?? p.amount;
+      const r = await this.ledger.confirm(tx, p.id, {
+        amountReceived: amount,
+        customerId,
+        approvedById: staff.id,
+        raw: input.note ? { approvalNote: input.note } : undefined,
+      });
+      if (r.outcome !== 'credited') throw conflict('PAYMENT_NOT_CREDITABLE', r.outcome === 'not_creditable' ? r.reason : 'Already credited');
+      return r;
+    });
+    await this.ledger.notifyCredited(result);
+    return toPaymentDto(result.payment);
+  }
+
+  async reject(staff: StaffPrincipal, paymentId: string, reason: string): Promise<PaymentDto> {
+    return this.db.tx(async (tx) => {
+      const p = await this.ledger.lock(tx, paymentId);
+      if (!p) throw notFound('Payment', 'PAYMENT_NOT_FOUND');
+      if (p.status !== 'pending_approval') throw conflict('PAYMENT_NOT_PENDING', `Payment is ${p.status}`);
+      const [u] = await tx
+        .update(payments)
+        .set({ status: 'failed', failureReason: reason, approvedById: staff.id, approvedAt: new Date() })
+        .where(eq(payments.id, p.id))
+        .returning();
+      await this.ledger.event(tx, p, 'rejected', 'failed', { reason, by: staff.id });
+      return toPaymentDto(u);
+    });
+  }
+
+  // ------------------------------------------------------------------ Reads
+
+  async get(principal: Principal, id: string): Promise<PaymentDto> {
+    return this.db.tx(async (tx) => {
+      const [p] = await tx.select().from(payments).where(eq(payments.id, id));
+      if (!p) throw notFound('Payment', 'PAYMENT_NOT_FOUND');
+      if (principal.type === 'subscriber' && p.customerId !== principal.id) throw notFound('Payment', 'PAYMENT_NOT_FOUND');
+      if (principal.type === 'staff' && !principal.permissions.has('payments.view')) throw forbidden('Missing permission payments.view', 'MISSING_PERMISSION');
+      return toPaymentDto(p);
+    });
+  }
+
+  private filters(q: Omit<ListPaymentsQuery, 'page' | 'limit'>): SQL | undefined {
+    const conds: SQL[] = [];
+    if (q.status) conds.push(eq(payments.status, q.status));
+    if (q.method) conds.push(eq(payments.method, q.method as typeof payments.$inferSelect.method));
+    if (q.customerId) conds.push(eq(payments.customerId, q.customerId));
+    if (q.from) conds.push(gte(payments.createdAt, new Date(q.from)));
+    if (q.to) conds.push(lte(payments.createdAt, new Date(q.to)));
+    if (q.search) {
+      const s = `%${q.search.trim()}%`;
+      conds.push(or(ilike(payments.providerReceipt, s), ilike(payments.accountReference, s), ilike(payments.phone, s), ilike(payments.payerName, s))!);
+    }
+    return conds.length ? and(...conds) : undefined;
+  }
+
+  async list(q: ListPaymentsQuery) {
+    return this.db.tx(async (tx) => {
+      const where = this.filters(q);
+      const [{ total }] = await tx.select({ total: sql<number>`count(*)::int` }).from(payments).where(where);
+      const rows = await tx
+        .select({ p: payments, customerName: customers.fullName, accountNumber: customers.accountNumber })
+        .from(payments)
+        .leftJoin(customers, eq(customers.id, payments.customerId))
+        .where(where)
+        .orderBy(desc(payments.createdAt))
+        .limit(q.limit)
+        .offset(offsetOf(q));
+      return paged(
+        rows.map((r) => ({ ...toPaymentDto(r.p), customerName: r.customerName, customerAccountNumber: r.accountNumber })),
+        total,
+        q,
+      );
+    });
+  }
+
+  /**
+   * Unmatched Till/C2B (and similar) awaiting staff allocation: no customer yet,
+   * still pending_approval (or pending C2B that never matched).
+   */
+  async listSuspense(q: { page: number; limit: number; search?: string }) {
+    return this.db.tx(async (tx) => {
+      const conds: SQL[] = [
+        isNull(payments.customerId),
+        or(
+          eq(payments.status, 'pending_approval'),
+          and(eq(payments.status, 'pending'), eq(payments.method, 'c2b')),
+        )!,
+      ];
+      if (q.search) {
+        const s = `%${q.search.trim()}%`;
+        conds.push(or(ilike(payments.providerReceipt, s), ilike(payments.accountReference, s), ilike(payments.phone, s), ilike(payments.payerName, s))!);
+      }
+      const where = and(...conds);
+      const [{ total }] = await tx.select({ total: sql<number>`count(*)::int` }).from(payments).where(where);
+      const rows = await tx
+        .select()
+        .from(payments)
+        .where(where)
+        .orderBy(desc(payments.createdAt))
+        .limit(q.limit)
+        .offset(offsetOf(q));
+      return paged(
+        rows.map((p) => ({ ...toPaymentDto(p), customerName: null, customerAccountNumber: null })),
+        total,
+        q,
+      );
+    });
+  }
+
+  async listForCustomer(customerId: string, q: { page: number; limit: number }) {
+    return this.db.tx(async (tx) => {
+      const where = and(eq(payments.customerId, customerId), inArray(payments.status, ['pending', 'processing', 'pending_approval', 'success', 'failed', 'cancelled', 'expired', 'reversed']));
+      const [{ total }] = await tx.select({ total: sql<number>`count(*)::int` }).from(payments).where(where);
+      const rows = await tx.select().from(payments).where(where).orderBy(desc(payments.createdAt)).limit(q.limit).offset(offsetOf(q));
+      return paged(rows.map((p) => toPaymentDto(p)), total, q);
+    });
+  }
+
+  async exportCsv(q: Omit<ListPaymentsQuery, 'page' | 'limit'>): Promise<string> {
+    return this.db.tx(async (tx) => {
+      const rows = await tx
+        .select({ p: payments, customerName: customers.fullName, accountNumber: customers.accountNumber })
+        .from(payments)
+        .leftJoin(customers, eq(customers.id, payments.customerId))
+        .where(this.filters(q))
+        .orderBy(desc(payments.createdAt))
+        .limit(50_000);
+      const header = ['created_at', 'paid_at', 'status', 'method', 'provider', 'receipt', 'amount', 'amount_received', 'account', 'customer', 'phone', 'description'];
+      const lines = rows.map(({ p, customerName, accountNumber }) =>
+        csvRow([p.createdAt.toISOString(), p.paidAt?.toISOString(), p.status, p.method, p.provider, p.providerReceipt, p.amount, p.amountReceived, accountNumber ?? p.accountReference, customerName, p.phone, p.description]),
+      );
+      return [header.join(','), ...lines].join('\n');
+    });
+  }
+}

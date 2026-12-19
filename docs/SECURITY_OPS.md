@@ -1,0 +1,77 @@
+# Security operations — SaaS owner guide
+
+What NetPort monitors, what you see in the console, and what to do when something looks wrong.
+
+## Already in place
+
+| Control | Where |
+| --- | --- |
+| Helmet, CORS allowlist, Zod bodies, Redis rate limits, request IDs | API (`app.setup`, ThrottlerGuard) |
+| JWT access + httpOnly refresh rotation | Auth / sessions |
+| Argon2id passwords; SMS OTP hashed + TTL + attempt/send caps | Auth |
+| OTP anti-enumeration | Identical request response; no delivery-failure existence leak |
+| Brute-force lockout | Staff + platform: **5 failures → 15 min lock** |
+| Captcha | `CAPTCHA_PROVIDER=none\|turnstile` — SPA loads Turnstile on staff/platform login when enabled |
+| Secrets at rest | Daraja / BYO AT / router passwords — **AES-256-GCM + tenant AAD** (`DATA_ENCRYPTION_KEY`) |
+| Tenant isolation | Shared Postgres + **RLS**; runtime role `netport_app` **NOBYPASSRLS** |
+| M-Pesa webhooks | Per-account token in URL; optional IP allowlist (fail-closed when set) |
+| Audit log | Tenant + platform scopes |
+| Outbound alerts | `AlertsService` → email (`ALERT_EMAIL_TO`) + optional SMS (`ALERT_SMS_TO`) |
+| CI | `.github/workflows/ci.yml` — frontend lint/tsc/build; backend lint/tsc/tests |
+
+## Outbound alerts
+
+Set `ALERT_EMAIL_TO` (comma-separated) to your ops inbox. Uses platform SMTP (`EMAIL_PROVIDER=smtp`). Optional `ALERT_SMS_TO` (E.164) for critical pages via the platform SMS provider.
+
+| Hook | When |
+| --- | --- |
+| `noteSecurityEvent` | Every `security.*` audit write; emails on burst (`ALERT_SECURITY_BURST_THRESHOLD` in `ALERT_SECURITY_BURST_WINDOW_SECONDS`) |
+| `noteStkFailure` | STK push/query failures; emails on spike (`ALERT_STK_FAILURE_*`) |
+| `noteSmsCreditLow` | Call when AT balance / prepaid SMS credits are low (billing agent hook) |
+| `notify` | Generic alert for anything else |
+
+Alerts always **log**. Email/SMS are suppressed per `kind` for `ALERT_COOLDOWN_SECONDS` to avoid pager storms. If `ALERT_EMAIL_TO` is empty, behaviour is log-only.
+
+Console remains available: **`/platform/security`** (`GET /platform/security`).
+
+## Security events
+
+| Action | Meaning |
+| --- | --- |
+| `security.login_failed` | Wrong password (staff or platform). Burst = credential stuffing. |
+| `security.account_locked` | Hit lockout threshold (5 failures). |
+| `security.login_blocked` | Login attempted while still locked. |
+| `security.webhook_anomaly` | Daraja callback with unknown/invalid webhook token (probe or misconfig). |
+
+## What we do **not** store
+
+- Subscriber **bank username/password** or **card PAN** — Kenyan bank bill pay is instructions + reference; staff match statements.
+- NetPort never holds subscriber M-Pesa settlement funds.
+
+## DDoS / edge
+
+Application rate limits are a soft line. For volumetric DDoS and bot floods:
+
+1. Put **Cloudflare** (or equivalent) in front of Vercel + the Render API hostname.
+2. Rely on **Render / Vercel** platform protections.
+3. Enable **Turnstile** on staff/platform login (`CAPTCHA_PROVIDER=turnstile` + secrets). SPA fetches `/auth/captcha` (or `VITE_CAPTCHA_SITE_KEY`).
+
+See [DEPLOYMENT.md](./DEPLOYMENT.md).
+
+## Incident checklist (owner)
+
+1. Open `/platform/security` — note volume, IPs, tenants; check alert email.
+2. If login burst: confirm lockouts firing; enable Turnstile; temporarily tighten Cloudflare WAF / challenge.
+3. If webhook anomalies: rotate collection-account webhook tokens if leaked; verify Daraja callback URLs; confirm `MPESA_CALLBACK_IP_ALLOWLIST`.
+4. If tenant compromise suspected: suspend staff user, rotate Daraja credentials (re-save → new AAD ciphertext), review tenant audit log.
+5. Record outcome in the platform audit / your runbook.
+
+## External penetration test
+
+Scope, staging setup and booking steps: [PEN_TEST_SCOPE.md](./PEN_TEST_SCOPE.md). `public/.well-known/security.txt` tells researchers where to report; renew its `Expires` date each year.
+
+## Related
+
+- [SECURITY.md](./SECURITY.md) — model
+- [RUNBOOK.md](./RUNBOOK.md) — ops
+- [DEPLOYMENT.md](./DEPLOYMENT.md) — topology + Cloudflare + DB roles + backups

@@ -1,0 +1,407 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { and, eq, isNull, ne, sql } from 'drizzle-orm';
+import type { AuthenticationResponseJSON, RegistrationResponseJSON } from '@simplewebauthn/server';
+import { DatabaseService, type Tx } from '../database/database.service';
+import { platformUsers, staffUsers, tenants } from '../database/schema';
+import { currentStore } from '../common/context';
+import { forbidden, tooMany, unauthorized } from '../common/errors';
+import { AuditService } from '../audit/audit.service';
+import { MessagingService } from '../messaging/messaging.service';
+import type { PublicTenant } from '../tenancy/tenant-resolver.service';
+import { verifyPassword } from './passwords';
+import { SessionService, type IssuedSession, type SessionProof } from './session.service';
+import { MFA_GRACE_DAYS, MfaService, type MfaMethod, type MfaProof, type MfaSubject } from './mfa/mfa.service';
+import { describeDevice } from './device';
+
+const LOCK_AFTER_FAILURES = 5;
+const LOCK_MINUTES = 15;
+/** A password can't fan out over more workspaces than this in one sign-in. */
+const MAX_WORKSPACES = 20;
+
+type PasskeyOptions = Awaited<ReturnType<MfaService['passkeyAuthOptions']>>;
+
+/** What the browser does next after a correct password (MASTER_PLAN §7.3). */
+export type SignInOutcome =
+  | { kind: 'session'; session: IssuedSession; recoveryCodes?: string[] | null }
+  | { kind: 'mfa'; challenge: string; methods: MfaMethod[]; passkey: PasskeyOptions }
+  | { kind: 'enroll'; challenge: string }
+  | { kind: 'workspace'; challenge: string; workspaces: { slug: string; name: string }[] };
+
+type StaffRow = typeof staffUsers.$inferSelect;
+
+/**
+ * Staff and platform-owner sign-in: password → (workspace choice) → second factor or first
+ * enrolment → session. Every step after the password is a short-lived single-use challenge,
+ * so a half-signed-in browser holds no session at all.
+ */
+@Injectable()
+export class SignInService {
+  private readonly logger = new Logger(SignInService.name);
+
+  constructor(
+    private readonly db: DatabaseService,
+    private readonly sessions: SessionService,
+    private readonly mfa: MfaService,
+    private readonly audit: AuditService,
+    private readonly messaging: MessagingService,
+  ) {}
+
+  // ----------------------------------------------------------------- staff
+
+  /**
+   * With a workspace (tenant host or slug) this checks that one. Without, it is email-first:
+   * every workspace where this email has an account and the password matches. The list is
+   * only revealed after a correct password, so it can't be used to find out where someone works.
+   */
+  async staff(tenant: PublicTenant | null, email: string, password: string): Promise<SignInOutcome> {
+    const lower = email.toLowerCase();
+    const candidates = await this.db.asSystem((tx) =>
+      tx
+        .select({ user: staffUsers, slug: tenants.slug, name: tenants.name })
+        .from(staffUsers)
+        .innerJoin(tenants, eq(tenants.id, staffUsers.tenantId))
+        .where(
+          and(
+            sql`lower(${staffUsers.email}) = ${lower}`,
+            isNull(tenants.deletedAt),
+            ne(tenants.status, 'cancelled'),
+            tenant ? eq(staffUsers.tenantId, tenant.id) : undefined,
+          ),
+        )
+        .orderBy(tenants.name)
+        .limit(MAX_WORKSPACES),
+    );
+
+    if (candidates.length === 0) {
+      await verifyPassword(null, password);
+      await this.audit.record({
+        action: 'security.login_failed',
+        targetType: 'staff_user',
+        tenantId: tenant?.id ?? null,
+        scope: tenant ? 'tenant' : 'platform',
+        metadata: { email: lower, unknownUser: true },
+      });
+      throw unauthorized('Incorrect email or password', 'INVALID_CREDENTIALS');
+    }
+
+    const now = new Date();
+    const matched: typeof candidates = [];
+    const lockedUntil: number[] = [];
+    for (const c of candidates) {
+      if (c.user.lockedUntil && c.user.lockedUntil > now) {
+        lockedUntil.push(c.user.lockedUntil.getTime());
+        await this.audit.record({
+          action: 'security.login_blocked',
+          targetType: 'staff_user',
+          targetId: c.user.id,
+          tenantId: c.user.tenantId,
+          scope: 'tenant',
+          metadata: { reason: 'locked', email: lower },
+        });
+        continue;
+      }
+      if (await verifyPassword(c.user.passwordHash, password)) matched.push(c);
+      else await this.staffFailure(c.user, lower);
+    }
+
+    if (matched.length === 0) {
+      if (lockedUntil.length === candidates.length) {
+        throw tooMany('Account temporarily locked after failed attempts', Math.ceil((Math.min(...lockedUntil) - Date.now()) / 1000));
+      }
+      throw unauthorized('Incorrect email or password', 'INVALID_CREDENTIALS');
+    }
+    if (matched.length === 1) return this.continueStaff(matched[0].user);
+
+    const challenge = await this.mfa.createChallenge(
+      { type: 'staff', id: matched[0].user.id, tenantId: null },
+      'workspace',
+      { candidates: matched.map((m) => ({ tenantId: m.user.tenantId, staffId: m.user.id, slug: m.slug })) },
+      600,
+    );
+    return { kind: 'workspace', challenge, workspaces: matched.map((m) => ({ slug: m.slug, name: m.name })) };
+  }
+
+  async chooseWorkspace(token: string, slug: string): Promise<SignInOutcome> {
+    const ch = await this.mfa.getChallenge(token, 'workspace');
+    const list = (ch.data.candidates ?? []) as { tenantId: string; staffId: string; slug: string }[];
+    const pick = list.find((c) => c.slug === slug);
+    if (!pick) {
+      await this.mfa.failChallenge(ch.id);
+      throw forbidden('Choose one of the workspaces listed', 'WORKSPACE_NOT_ALLOWED');
+    }
+    if (!(await this.mfa.consumeChallenge(ch.id))) throw unauthorized('This sign-in expired. Start again.', 'CHALLENGE_EXPIRED');
+    const [user] = await this.db.withTenant(pick.tenantId, (tx) => tx.select().from(staffUsers).where(eq(staffUsers.id, pick.staffId)).limit(1));
+    if (!user) throw unauthorized('This sign-in expired. Start again.', 'CHALLENGE_EXPIRED');
+    return this.continueStaff(user);
+  }
+
+  private async continueStaff(user: StaffRow): Promise<SignInOutcome> {
+    if (user.status === 'suspended') throw forbidden('Your account is suspended', 'ACCOUNT_SUSPENDED');
+    if (user.status !== 'active') throw forbidden('Accept your invitation first', 'INVITE_PENDING');
+    if (!user.emailVerifiedAt) throw forbidden('Verify your email address to continue', 'EMAIL_NOT_VERIFIED');
+    await this.db.withTenant(user.tenantId, (tx) =>
+      tx.update(staffUsers).set({ failedLoginCount: 0, lockedUntil: null }).where(eq(staffUsers.id, user.id)),
+    );
+    return this.secondStep({ type: 'staff', id: user.id, tenantId: user.tenantId }, user.mfaGraceUntil);
+  }
+
+  private async staffFailure(user: StaffRow, email: string) {
+    const locked = await this.db.withTenant(user.tenantId, (tx) => this.recordFailure(tx, staffUsers, user.id, user.failedLoginCount));
+    await this.audit.record({
+      action: locked ? 'security.account_locked' : 'security.login_failed',
+      targetType: 'staff_user',
+      targetId: user.id,
+      tenantId: user.tenantId,
+      scope: 'tenant',
+      metadata: { email, failures: user.failedLoginCount + 1 },
+    });
+  }
+
+  // ----------------------------------------------------------------- platform owners
+
+  async platform(email: string, password: string): Promise<SignInOutcome> {
+    const lower = email.toLowerCase();
+    const [user] = await this.db.asSystem((tx) => tx.select().from(platformUsers).where(sql`lower(${platformUsers.email}) = ${lower}`).limit(1));
+    if (user?.lockedUntil && user.lockedUntil > new Date()) {
+      await this.audit.record({ action: 'security.login_blocked', targetType: 'platform_user', targetId: user.id, scope: 'platform', metadata: { reason: 'locked', email: lower } });
+      throw tooMany('Account temporarily locked after failed attempts', Math.ceil((user.lockedUntil.getTime() - Date.now()) / 1000));
+    }
+    const ok = await verifyPassword(user?.passwordHash, password);
+    if (!user || !ok) {
+      if (user) {
+        const locked = await this.db.asSystem((tx) => this.recordFailure(tx, platformUsers, user.id, user.failedLoginCount));
+        await this.audit.record({
+          action: locked ? 'security.account_locked' : 'security.login_failed',
+          targetType: 'platform_user',
+          targetId: user.id,
+          scope: 'platform',
+          metadata: { email: lower, failures: user.failedLoginCount + 1 },
+        });
+      } else {
+        await this.audit.record({ action: 'security.login_failed', targetType: 'platform_user', scope: 'platform', metadata: { email: lower, unknownUser: true } });
+      }
+      throw unauthorized('Incorrect email or password', 'INVALID_CREDENTIALS');
+    }
+    if (user.status !== 'active') throw forbidden('Account disabled', 'ACCOUNT_DISABLED');
+    await this.db.asSystem((tx) => tx.update(platformUsers).set({ failedLoginCount: 0, lockedUntil: null }).where(eq(platformUsers.id, user.id)));
+    return this.secondStep({ type: 'platform_owner', id: user.id, tenantId: null }, user.mfaGraceUntil);
+  }
+
+  /** Accepting an invitation proves the email, not a second factor: the same rules apply after. */
+  afterInvite(who: MfaSubject): Promise<SignInOutcome> {
+    return this.secondStep(who, null);
+  }
+
+  // ----------------------------------------------------------------- second factor
+
+  /**
+   * Enrolled → ask for the factor. Required but not enrolled → staff get a grace period
+   * (counted from the first sign-in that needed it), then must enrol to get in; platform
+   * owners must enrol straight away.
+   */
+  private async secondStep(who: MfaSubject, graceUntil: Date | null): Promise<SignInOutcome> {
+    const status = await this.mfa.status(who);
+    if (status.enrolled) {
+      const challenge = await this.mfa.createChallenge(who, 'mfa');
+      const methods: MfaMethod[] = [];
+      if (status.passkeys > 0) methods.push('passkey');
+      if (status.totp > 0) methods.push('totp');
+      if (status.recoveryCodesLeft > 0) methods.push('recovery');
+      const passkey = status.passkeys > 0 && currentStore()?.origin ? await this.mfa.passkeyAuthOptions(who).catch(() => null) : null;
+      return { kind: 'mfa', challenge, methods, passkey };
+    }
+    if (status.required) {
+      if (who.type === 'platform_owner') return { kind: 'enroll', challenge: await this.mfa.createChallenge(who, 'enroll', {}, 1800) };
+      if (!graceUntil) {
+        graceUntil = new Date(Date.now() + MFA_GRACE_DAYS * 86_400_000);
+        await this.db.withTenant(who.tenantId!, (tx) =>
+          tx.update(staffUsers).set({ mfaGraceUntil: graceUntil }).where(and(eq(staffUsers.id, who.id), isNull(staffUsers.mfaGraceUntil))),
+        );
+      } else if (graceUntil <= new Date()) {
+        return { kind: 'enroll', challenge: await this.mfa.createChallenge(who, 'enroll', {}, 1800) };
+      }
+    }
+    return { kind: 'session', session: await this.finish(who, { methods: ['pwd'] }) };
+  }
+
+  async passkeyOptions(token: string) {
+    const ch = await this.mfa.getChallenge(token, 'mfa');
+    return this.mfa.passkeyAuthOptions(ch.subject);
+  }
+
+  async verifyMfa(token: string, proof: MfaProof): Promise<SignInOutcome> {
+    const ch = await this.mfa.getChallenge(token, 'mfa');
+    let method: MfaMethod;
+    try {
+      method = await this.mfa.verify(ch.subject, proof);
+    } catch (err) {
+      await this.mfa.failChallenge(ch.id);
+      await this.audit.record({
+        action: 'security.mfa_failed',
+        targetType: this.targetType(ch.subject),
+        targetId: ch.subject.id,
+        tenantId: ch.subject.tenantId,
+        scope: ch.subject.tenantId ? 'tenant' : 'platform',
+        metadata: { method: proof.method },
+      });
+      throw err;
+    }
+    if (!(await this.mfa.consumeChallenge(ch.id))) throw unauthorized('This sign-in expired. Start again.', 'CHALLENGE_EXPIRED');
+    if (method === 'recovery') await this.recoveryCodeUsed(ch.subject);
+    const now = new Date();
+    // A factor entered seconds ago also counts as a step-up for the next five minutes.
+    return { kind: 'session', session: await this.finish(ch.subject, { mfaAt: now, stepUpAt: now, methods: ['pwd', method] }) };
+  }
+
+  // ----------------------------------------------------------------- enrolment during sign-in
+
+  async enrollTotpStart(token: string) {
+    const ch = await this.mfa.getChallenge(token, 'enroll');
+    const { account, issuer } = await this.labels(ch.subject);
+    return this.mfa.startTotp(ch.subject, account, issuer);
+  }
+
+  async enrollTotpConfirm(token: string, factorId: string, code: string): Promise<SignInOutcome> {
+    const ch = await this.mfa.getChallenge(token, 'enroll');
+    let codes: string[] | null;
+    try {
+      ({ recoveryCodes: codes } = await this.mfa.confirmTotp(ch.subject, factorId, code));
+    } catch (err) {
+      await this.mfa.failChallenge(ch.id);
+      throw err;
+    }
+    return this.finishEnrolment(ch, 'totp', codes);
+  }
+
+  async enrollPasskeyOptions(token: string) {
+    const ch = await this.mfa.getChallenge(token, 'enroll');
+    const { account, name } = await this.labels(ch.subject);
+    return this.mfa.passkeyRegistrationOptions(ch.subject, account, name);
+  }
+
+  async enrollPasskeyVerify(token: string, challengeId: string, response: RegistrationResponseJSON, label?: string): Promise<SignInOutcome> {
+    const ch = await this.mfa.getChallenge(token, 'enroll');
+    let codes: string[] | null;
+    try {
+      ({ recoveryCodes: codes } = await this.mfa.verifyPasskeyRegistration(ch.subject, challengeId, response, label));
+    } catch (err) {
+      await this.mfa.failChallenge(ch.id);
+      throw err;
+    }
+    return this.finishEnrolment(ch, 'passkey', codes);
+  }
+
+  private async finishEnrolment(ch: { id: string; subject: MfaSubject }, method: MfaMethod, recoveryCodes: string[] | null): Promise<SignInOutcome> {
+    if (!(await this.mfa.consumeChallenge(ch.id))) throw unauthorized('This sign-in expired. Start again.', 'CHALLENGE_EXPIRED');
+    await this.audit.record({
+      action: 'security.mfa_enrolled',
+      targetType: this.targetType(ch.subject),
+      targetId: ch.subject.id,
+      tenantId: ch.subject.tenantId,
+      scope: ch.subject.tenantId ? 'tenant' : 'platform',
+      metadata: { method },
+    });
+    const now = new Date();
+    return { kind: 'session', session: await this.finish(ch.subject, { mfaAt: now, stepUpAt: now, methods: ['pwd', method] }), recoveryCodes };
+  }
+
+  // ----------------------------------------------------------------- helpers
+
+  /** Issues the session, records the sign-in and warns the person about a new browser. */
+  private async finish(who: MfaSubject, proof: SessionProof): Promise<IssuedSession> {
+    const session = await this.sessions.issue(who.type, who.id, who.tenantId, undefined, proof);
+    if (who.type === 'staff') {
+      await this.db.withTenant(who.tenantId!, (tx) => tx.update(staffUsers).set({ lastLoginAt: new Date() }).where(eq(staffUsers.id, who.id)));
+    } else {
+      await this.db.asSystem((tx) => tx.update(platformUsers).set({ lastLoginAt: new Date() }).where(eq(platformUsers.id, who.id)));
+    }
+    await this.audit.record({
+      action: 'security.login',
+      targetType: this.targetType(who),
+      targetId: who.id,
+      tenantId: who.tenantId,
+      scope: who.tenantId ? 'tenant' : 'platform',
+      metadata: { methods: proof.methods ?? [] },
+    });
+    await this.alertNewDevice(who, session).catch((err) => this.logger.warn({ err }, 'New-device alert failed'));
+    return session;
+  }
+
+  private async alertNewDevice(who: MfaSubject, session: IssuedSession) {
+    const store = currentStore();
+    const sid = session.sessionId;
+    if ( !(await this.sessions.isNewDevice(who.type, who.id, store?.userAgent, sid))) return;
+    const { account, workspace } = await this.labels(who);
+    const when = new Date().toLocaleString('en-KE', { timeZone: 'Africa/Nairobi', dateStyle: 'medium', timeStyle: 'short' });
+    await this.messaging.queueEmail(
+      {
+        to: account,
+        subject: `New sign-in to ${workspace}`,
+        text:
+          `Your NetPort account (${workspace}) was just signed in to from a browser we haven't seen before.\n\n` +
+          `Device: ${describeDevice(store?.userAgent)}\nIP address: ${store?.ip ?? 'unknown'}\nTime: ${when} (Nairobi)\n\n` +
+          `If this was you, there's nothing to do.\n\nIf it wasn't, change your password now and open Account security to sign out every other device.`,
+      },
+      `new-device:${sid}`,
+      { tenantId: who.tenantId, messageClass: 'other' },
+    );
+  }
+
+  private async recoveryCodeUsed(who: MfaSubject) {
+    const status = await this.mfa.status(who);
+    const { account, workspace } = await this.labels(who);
+    await this.audit.record({
+      action: 'security.recovery_code_used',
+      targetType: this.targetType(who),
+      targetId: who.id,
+      tenantId: who.tenantId,
+      scope: who.tenantId ? 'tenant' : 'platform',
+      metadata: { left: status.recoveryCodesLeft },
+    });
+    await this.messaging
+      .queueEmail(
+        {
+          to: account,
+          subject: `A recovery code was used for ${workspace}`,
+          text:
+            `Someone signed in to your NetPort account with a recovery code. You have ${status.recoveryCodesLeft} left.\n\n` +
+            `If this wasn't you, change your password and sign out every other device from Account security.`,
+        },
+        undefined,
+        { tenantId: who.tenantId },
+      )
+      .catch(() => undefined);
+  }
+
+  private async labels(who: MfaSubject): Promise<{ account: string; name: string; issuer: string; workspace: string }> {
+    if (who.type === 'platform_owner') {
+      const [u] = await this.db.asSystem((tx) => tx.select({ email: platformUsers.email, name: platformUsers.fullName }).from(platformUsers).where(eq(platformUsers.id, who.id)));
+      return { account: u.email, name: u.name, issuer: 'NetPort Platform', workspace: 'NetPort Platform' };
+    }
+    const [u] = await this.db.withTenant(who.tenantId!, (tx) =>
+      tx
+        .select({ email: staffUsers.email, name: staffUsers.fullName, workspace: tenants.name })
+        .from(staffUsers)
+        .innerJoin(tenants, eq(tenants.id, staffUsers.tenantId))
+        .where(eq(staffUsers.id, who.id)),
+    );
+    return { account: u.email, name: u.name, issuer: `NetPort (${u.workspace})`, workspace: u.workspace };
+  }
+
+  private targetType(who: MfaSubject) {
+    return who.type === 'staff' ? 'staff_user' : 'platform_user';
+  }
+
+  /** Returns true when this failure triggered a lockout. */
+  private async recordFailure(tx: Tx, table: typeof staffUsers | typeof platformUsers, id: string, previous: number): Promise<boolean> {
+    const count = previous + 1;
+    const locked = count >= LOCK_AFTER_FAILURES;
+    await tx
+      .update(table)
+      .set({ failedLoginCount: count, lockedUntil: locked ? new Date(Date.now() + LOCK_MINUTES * 60_000) : null })
+      .where(eq(table.id, id));
+    return locked;
+  }
+}
+
+export type { AuthenticationResponseJSON, RegistrationResponseJSON };

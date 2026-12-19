@@ -1,0 +1,15 @@
+# Resolves the shared secret of a router (by tunnel source address) from the NetPort API.
+server dynamic_clients {
+	authorize {
+		update control {
+			&REST-HTTP-Header := "Authorization: Bearer $ENV{NETPORT_HUB_TOKEN}"
+		}
+		rest_client
+		if (ok || updated) {
+			ok
+		}
+		else {
+			fail
+		}
+	}
+}

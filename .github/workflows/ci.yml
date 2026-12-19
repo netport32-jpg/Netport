@@ -1,0 +1,127 @@
+# NetPort CI — fail the job on lint, typecheck, build, or test errors.
+# E2E/unit tests share Jest and need Postgres with the same role split as local docker
+# (owner `netport` + runtime `netport_app` NOBYPASSRLS). Redis is not required (tests use in-memory queues).
+
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  docs:
+    name: Docs freshness
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: node --test scripts/docs-freshness.test.mjs
+      - name: Docs changed with the code they describe
+        if: github.event_name == 'pull_request'
+        run: node scripts/docs-freshness.mjs "$BASE_SHA"
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+
+  frontend:
+    name: Frontend (lint / tsc / build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - name: Typecheck
+        run: npx tsc -p tsconfig.app.json --noEmit
+      - run: npm test
+      - run: npm run build
+        env:
+          VITE_API_URL: https://api.example.com
+
+  backend:
+    name: Backend (lint / tsc / tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: netport
+          POSTGRES_PASSWORD: netport_password
+          POSTGRES_DB: netport_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U netport -d netport_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_PG_HOST: localhost:5432
+      TEST_DB_NAME: netport_ci
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - run: npm ci
+      - name: Install psql client
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client
+        working-directory: .
+      - name: Create netport_app role (NOBYPASSRLS)
+        env:
+          PGPASSWORD: netport_password
+        working-directory: .
+        run: |
+          psql -h localhost -U netport -d postgres -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$
+          BEGIN
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'netport_app') THEN
+              CREATE ROLE netport_app LOGIN PASSWORD 'netport_app_password'
+                NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+            END IF;
+          END $$;
+          ALTER ROLE netport_app WITH NOSUPERUSER NOBYPASSRLS;
+          -- New test DBs created by Jest inherit CONNECT for this role via ALTER DEFAULT?
+          -- Grant on template1 so CREATE DATABASE copies privileges where supported;
+          -- also grant CREATEDB is NOT given — owner creates DBs, then we GRANT in a hook.
+          GRANT netport_app TO netport;
+          SQL
+      - run: npm run lint
+      - run: npm run typecheck
+      - name: Unit + e2e tests
+        run: npm test
+      - name: Hub control service tests
+        run: node --test
+        working-directory: hub/service
+      - name: Build hub control image
+        run: docker build -t netport-hub:dev hub/service
+        working-directory: .
+      - name: Build hub RADIUS image
+        run: docker build -t netport-radius:dev hub/freeradius
+        working-directory: .
+      - name: Real FreeRADIUS -> API (PAP, CHAP, reject, accounting)
+        run: npx jest test/freeradius --runInBand
+        env:
+          RUN_FREERADIUS_E2E: "1"
+      - name: Build
+        run: npm run build

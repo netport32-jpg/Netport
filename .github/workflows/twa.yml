@@ -1,0 +1,95 @@
+# Builds one ISP's Android app (Trusted Web Activity) with Bubblewrap from the manifest the API
+# serves at /public/twa/<slug>.json. Run it from the Actions tab after an ISP sets up its app
+# or changes its branding (the API bumps appVersionCode on every branding change).
+#
+# Signing: each ISP has its own upload key, stored as repository/environment secrets
+#   TWA_KEYSTORE_<KEY>      base64 of the .keystore file (alias "android")
+#   TWA_KEYSTORE_PASS_<KEY> keystore and key password
+# where <KEY> is the `key` input below (e.g. FASTNET). The SHA-256 fingerprint of that key
+# goes into Admin → Settings → Android app so /.well-known/assetlinks.json vouches for it.
+# This pipeline cannot be exercised locally; the first real run must be checked on a device.
+
+name: Android app (TWA)
+
+on:
+  workflow_dispatch:
+    inputs:
+      slug:
+        description: ISP slug (the subdomain)
+        required: true
+      key:
+        description: Secret suffix for this ISP's signing key (A-Z, 0-9, _)
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: twa-${{ inputs.slug }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: android-release
+    env:
+      API_URL: ${{ vars.NETPORT_API_URL }}
+      SLUG: ${{ inputs.slug }}
+      KEY_NAME: ${{ inputs.key }}
+    steps:
+      - name: Validate inputs
+        run: |
+          [[ "$SLUG" =~ ^[a-z0-9-]{2,63}$ ]] || { echo "Bad slug"; exit 1; }
+          [[ "$KEY_NAME" =~ ^[A-Z0-9_]{1,40}$ ]] || { echo "Bad key name"; exit 1; }
+          [[ -n "$API_URL" ]] || { echo "Set the NETPORT_API_URL repository variable"; exit 1; }
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: android-actions/setup-android@v3
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Bubblewrap
+        run: npm install -g @bubblewrap/cli@1
+
+      - name: Fetch the ISP's manifest
+        run: |
+          mkdir -p app && cd app
+          curl -fsS "$API_URL/public/twa/$SLUG.json" -o twa-manifest.json
+          node -e "const m=require('./twa-manifest.json'); if(!m.packageId||!m.host) process.exit(1); console.log(m.packageId, m.appVersionName)"
+
+      - name: Restore the signing key
+        env:
+          KEYSTORE_B64: ${{ secrets[format('TWA_KEYSTORE_{0}', inputs.key)] }}
+        run: |
+          [[ -n "$KEYSTORE_B64" ]] || { echo "Missing secret TWA_KEYSTORE_$KEY_NAME"; exit 1; }
+          echo "$KEYSTORE_B64" | base64 -d > app/android.keystore
+
+      - name: Point Bubblewrap at the runner's JDK and SDK
+        run: |
+          mkdir -p ~/.bubblewrap
+          printf '{"jdkPath":"%s","androidSdkPath":"%s"}' "$JAVA_HOME" "$ANDROID_SDK_ROOT" > ~/.bubblewrap/config.json
+
+      - name: Build and sign
+        working-directory: app
+        env:
+          BUBBLEWRAP_KEYSTORE_PASSWORD: ${{ secrets[format('TWA_KEYSTORE_PASS_{0}', inputs.key)] }}
+          BUBBLEWRAP_KEY_PASSWORD: ${{ secrets[format('TWA_KEYSTORE_PASS_{0}', inputs.key)] }}
+        run: |
+          bubblewrap update --skipVersionUpgrade --manifest=./twa-manifest.json
+          bubblewrap build --skipPwaValidation --manifest=./twa-manifest.json
+          rm -f android.keystore
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.slug }}-android
+          path: |
+            app/app-release-signed.apk
+            app/app-release-bundle.aab
+          retention-days: 30

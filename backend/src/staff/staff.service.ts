@@ -1,0 +1,356 @@
+import { EntitlementsService } from '../entitlements/entitlements.service';
+import { Injectable } from '@nestjs/common';
+import { and, asc, desc, eq, inArray, isNotNull, sql } from 'drizzle-orm';
+import { DatabaseService, type Tx } from '../database/database.service';
+import { auditLogs, mfaFactors, permissions, staffRoleAssignments, staffRolePermissions, staffRoles, staffUsers, tenants } from '../database/schema';
+import { badRequest, conflict, forbidden, notFound } from '../common/errors';
+import type { StaffPrincipal } from '../common/principal';
+import { PERMISSION_CODES, type RoleLimits } from '../common/permissions';
+import { offsetOf, paged } from '../common/pagination';
+import { AuthService } from '../auth/auth.service';
+import { SessionService } from '../auth/session.service';
+import { MfaService } from '../auth/mfa/mfa.service';
+
+type StaffRow = typeof staffUsers.$inferSelect;
+type RoleRow = typeof staffRoles.$inferSelect;
+
+export function toStaffDto(s: StaffRow, roleIds: string[], mfaEnrolled?: boolean) {
+  return {
+    id: s.id,
+    ispId: s.tenantId,
+    fullName: s.fullName,
+    email: s.email,
+    phone: s.phone ?? undefined,
+    department: s.department ?? undefined,
+    /** Short code customers type in the app to rate this person (Reports → Team performance). */
+    reviewCode: s.reviewCode,
+    status: s.status,
+    isOwner: s.isOwner,
+    roleIds,
+    lastSeenAt: s.lastSeenAt?.toISOString(),
+    lastLoginAt: s.lastLoginAt?.toISOString(),
+    createdAt: s.createdAt.toISOString(),
+    mfaEnrolled,
+    /** Set when two-step sign-in is required but not set up yet. */
+    mfaSetupBy: !mfaEnrolled && s.mfaGraceUntil ? s.mfaGraceUntil.toISOString() : undefined,
+  };
+}
+
+export function toRoleDto(r: RoleRow, perms: string[]) {
+  return {
+    id: r.id,
+    ispId: r.tenantId,
+    name: r.name,
+    slug: r.slug,
+    description: r.description,
+    isPreset: r.isPreset,
+    parentPresetSlug: r.parentPresetSlug,
+    permissions: perms,
+    limits: r.limits,
+    createdAt: r.createdAt.toISOString(),
+    updatedAt: r.updatedAt.toISOString(),
+  };
+}
+
+export interface StaffInput {
+  fullName: string;
+  email: string;
+  phone?: string | null;
+  department?: string | null;
+  roleIds: string[];
+}
+
+@Injectable()
+export class StaffService {
+  constructor(
+    private readonly db: DatabaseService,
+    private readonly auth: AuthService,
+    private readonly sessions: SessionService,
+    private readonly mfa: MfaService,
+    private readonly entitlements: EntitlementsService,
+  ) {}
+
+  private async roleIdsByStaff(tx: Tx, staffIds: string[]) {
+    if (staffIds.length === 0) return new Map<string, string[]>();
+    const rows = await tx.select().from(staffRoleAssignments).where(inArray(staffRoleAssignments.staffId, staffIds));
+    const map = new Map<string, string[]>();
+    for (const r of rows) map.set(r.staffId, [...(map.get(r.staffId) ?? []), r.roleId]);
+    return map;
+  }
+
+  /** Non-owners may only grant roles whose permissions they hold themselves (no privilege escalation). */
+  private async assertGrantable(tx: Tx, actor: StaffPrincipal, roleIds: string[]) {
+    if (roleIds.length === 0) return;
+    const roles = await tx.select({ id: staffRoles.id }).from(staffRoles).where(inArray(staffRoles.id, roleIds));
+    if (roles.length !== new Set(roleIds).size) throw badRequest('ROLE_NOT_FOUND', 'One or more roles do not exist');
+    if (actor.isOwner) return;
+    const perms = await tx.selectDistinct({ code: staffRolePermissions.permissionCode }).from(staffRolePermissions).where(inArray(staffRolePermissions.roleId, roleIds));
+    const beyond = perms.map((p) => p.code).filter((c) => !actor.permissions.has(c));
+    if (beyond.length) throw forbidden(`You can't grant permissions you don't have: ${beyond.join(', ')}`, 'PRIVILEGE_ESCALATION');
+  }
+
+  private async setRoles(tx: Tx, tenantId: string, staffId: string, roleIds: string[]) {
+    await tx.delete(staffRoleAssignments).where(eq(staffRoleAssignments.staffId, staffId));
+    if (roleIds.length) {
+      await tx.insert(staffRoleAssignments).values([...new Set(roleIds)].map((roleId) => ({ tenantId, staffId, roleId })));
+    }
+  }
+
+  async list() {
+    return this.db.tx(async (tx) => {
+      const rows = await tx.select().from(staffUsers).orderBy(desc(staffUsers.isOwner), asc(staffUsers.fullName));
+      const roles = await this.roleIdsByStaff(tx, rows.map((r) => r.id));
+      const enrolled = await tx
+        .selectDistinct({ id: mfaFactors.principalId })
+        .from(mfaFactors)
+        .where(and(eq(mfaFactors.principalType, 'staff'), isNotNull(mfaFactors.confirmedAt)));
+      const withMfa = new Set(enrolled.map((e) => e.id));
+      return rows.map((r) => toStaffDto(r, roles.get(r.id) ?? [], withMfa.has(r.id)));
+    });
+  }
+
+  async invite(actor: StaffPrincipal, input: StaffInput) {
+    const created = await this.db.tx(async (tx) => {
+      await this.assertGrantable(tx, actor, input.roleIds);
+      await this.entitlements.assertCanAdd(tx, actor.tenantId, 'staff');
+      const [s] = await tx
+        .insert(staffUsers)
+        .values({
+          tenantId: actor.tenantId,
+          email: input.email,
+          fullName: input.fullName,
+          phone: input.phone ?? null,
+          department: input.department ?? null,
+          status: 'invited',
+        })
+        .returning();
+      await this.setRoles(tx, actor.tenantId, s.id, input.roleIds);
+      const [t] = await tx.select({ name: tenants.name }).from(tenants).where(eq(tenants.id, actor.tenantId));
+      return { s, workspaceName: t?.name ?? 'your ISP' };
+    });
+    await this.auth.createInvite({
+      principalType: 'staff',
+      principalId: created.s.id,
+      tenantId: actor.tenantId,
+      email: created.s.email,
+      inviterName: actor.name,
+      workspaceName: created.workspaceName,
+      invitedByType: 'staff',
+      invitedById: actor.id,
+    });
+    return toStaffDto(created.s, input.roleIds);
+  }
+
+  async resendInvite(actor: StaffPrincipal, id: string) {
+    const { s, workspaceName } = await this.db.tx(async (tx) => {
+      const [row] = await tx.select().from(staffUsers).where(eq(staffUsers.id, id));
+      if (!row) throw notFound('Staff member', 'STAFF_NOT_FOUND');
+      if (row.status !== 'invited') throw conflict('STAFF_NOT_INVITED', 'This person has already accepted their invitation');
+      const [t] = await tx.select({ name: tenants.name }).from(tenants).where(eq(tenants.id, actor.tenantId));
+      return { s: row, workspaceName: t?.name ?? 'your ISP' };
+    });
+    await this.auth.createInvite({
+      principalType: 'staff',
+      principalId: s.id,
+      tenantId: actor.tenantId,
+      email: s.email,
+      inviterName: actor.name,
+      workspaceName,
+      invitedByType: 'staff',
+      invitedById: actor.id,
+    });
+    return { success: true };
+  }
+
+  async update(actor: StaffPrincipal, id: string, input: Partial<Omit<StaffInput, 'email'>>) {
+    return this.db.tx(async (tx) => {
+      const [s] = await tx.select().from(staffUsers).where(eq(staffUsers.id, id)).for('update');
+      if (!s) throw notFound('Staff member', 'STAFF_NOT_FOUND');
+      if (s.isOwner && !actor.isOwner) throw forbidden('Only the workspace owner can change the owner account', 'OWNER_PROTECTED');
+      const { roleIds, ...profile } = input;
+      if (roleIds) {
+        if (s.isOwner) throw forbidden("The owner always keeps Super Admin; roles can't be changed", 'OWNER_PROTECTED');
+        await this.assertGrantable(tx, actor, roleIds);
+        await this.setRoles(tx, actor.tenantId, id, roleIds);
+      }
+      const [u] = Object.keys(profile).length
+        ? await tx.update(staffUsers).set(profile).where(eq(staffUsers.id, id)).returning()
+        : [s];
+      const roles = await this.roleIdsByStaff(tx, [id]);
+      return toStaffDto(u, roles.get(id) ?? []);
+    });
+  }
+
+  async setStatus(actor: StaffPrincipal, id: string, status: 'active' | 'suspended') {
+    const dto = await this.db.tx(async (tx) => {
+      const [s] = await tx.select().from(staffUsers).where(eq(staffUsers.id, id)).for('update');
+      if (!s) throw notFound('Staff member', 'STAFF_NOT_FOUND');
+      if (s.isOwner) throw forbidden("The owner account can't be suspended", 'OWNER_PROTECTED');
+      if (s.id === actor.id) throw forbidden("You can't change your own status", 'SELF_ACTION');
+      if (status === 'active' && s.status === 'invited') throw conflict('STAFF_NOT_ACCEPTED', 'They must accept the invitation first');
+      if (status === 'active' && s.status === 'suspended') await this.entitlements.assertCanAdd(tx, actor.tenantId, 'staff');
+      const [u] = await tx.update(staffUsers).set({ status }).where(eq(staffUsers.id, id)).returning();
+      const roles = await this.roleIdsByStaff(tx, [id]);
+      return toStaffDto(u, roles.get(id) ?? []);
+    });
+    if (status === 'suspended') await this.sessions.revokeAllFor('staff', id, 'suspended');
+    return dto;
+  }
+
+  // ---------------- Sessions & two-step ----------------
+
+  private async staffRow(id: string) {
+    const [s] = await this.db.tx((tx) => tx.select().from(staffUsers).where(eq(staffUsers.id, id)).limit(1));
+    if (!s) throw notFound('Staff member', 'STAFF_NOT_FOUND');
+    return s;
+  }
+
+  async sessionsOf(id: string) {
+    const s = await this.staffRow(id);
+    const [list, mfa] = await Promise.all([
+      this.sessions.listActive('staff', s.id),
+      this.mfa.status({ type: 'staff', id: s.id, tenantId: s.tenantId }),
+    ]);
+    return list.map((x) => ({ ...x, mfaEnrolled: mfa.enrolled }));
+  }
+
+  /** Signs a team member out everywhere (lost laptop, leaving the company). */
+  async revokeSessionsOf(actor: StaffPrincipal, id: string) {
+    const s = await this.staffRow(id);
+    if (s.isOwner && !actor.isOwner) throw forbidden('Only the workspace owner can do this to the owner account', 'OWNER_PROTECTED');
+    await this.sessions.revokeAllFor('staff', s.id, s.id === actor.id ? 'signed_out_everywhere' : 'revoked_by_admin');
+    return { success: true };
+  }
+
+  async resetMfaOf(actor: StaffPrincipal, id: string) {
+    const s = await this.staffRow(id);
+    if (s.id === actor.id) throw forbidden('Use Account security to change your own sign-in methods', 'SELF_ACTION');
+    if (s.isOwner) throw forbidden("The owner's two-step sign-in can only be reset by NetPort support", 'OWNER_PROTECTED');
+    await this.mfa.resetFor({ type: 'staff', id: s.id, tenantId: s.tenantId });
+    // They must enrol at their next sign-in, without the grace period.
+    await this.db.tx((tx) => tx.update(staffUsers).set({ mfaGraceUntil: new Date() }).where(eq(staffUsers.id, s.id)));
+    await this.sessions.revokeAllFor('staff', s.id, 'mfa_reset');
+    return { success: true };
+  }
+
+  // ---------------- Roles ----------------
+
+  async listRoles() {
+    return this.db.tx(async (tx) => {
+      const rows = await tx.select().from(staffRoles).orderBy(desc(staffRoles.isPreset), asc(staffRoles.name));
+      const perms = rows.length ? await tx.select().from(staffRolePermissions).where(inArray(staffRolePermissions.roleId, rows.map((r) => r.id))) : [];
+      return rows.map((r) => toRoleDto(r, perms.filter((p) => p.roleId === r.id).map((p) => p.permissionCode)));
+    });
+  }
+
+  async cloneRole(actor: StaffPrincipal, sourceId: string, name: string, description?: string) {
+    return this.db.tx(async (tx) => {
+      const [src] = await tx.select().from(staffRoles).where(eq(staffRoles.id, sourceId));
+      if (!src) throw notFound('Role', 'ROLE_NOT_FOUND');
+      const [dupe] = await tx.select({ id: staffRoles.id }).from(staffRoles).where(sql`lower(${staffRoles.name}) = ${name.toLowerCase()}`);
+      if (dupe) throw conflict('ROLE_NAME_TAKEN', `A role named "${name}" already exists`);
+      const perms = (await tx.select().from(staffRolePermissions).where(eq(staffRolePermissions.roleId, src.id))).map((p) => p.permissionCode);
+      if (!actor.isOwner) {
+        const beyond = perms.filter((c) => !actor.permissions.has(c));
+        if (beyond.length) throw forbidden(`You can't grant permissions you don't have: ${beyond.join(', ')}`, 'PRIVILEGE_ESCALATION');
+      }
+      const slug = `${src.parentPresetSlug ?? src.slug}_${Math.random().toString(36).slice(2, 7)}`;
+      const [r] = await tx
+        .insert(staffRoles)
+        .values({ tenantId: actor.tenantId, name, slug, description: description || `Custom — based on ${src.name}`, isPreset: false, parentPresetSlug: src.parentPresetSlug ?? src.slug })
+        .returning();
+      if (perms.length) await tx.insert(staffRolePermissions).values(perms.map((permissionCode) => ({ tenantId: actor.tenantId, roleId: r.id, permissionCode })));
+      return toRoleDto(r, perms);
+    });
+  }
+
+  /** Approval limits (§23). Nobody can give a role more than they can do themselves. */
+  async setRoleLimits(actor: StaffPrincipal, roleId: string, limits: RoleLimits) {
+    return this.db.tx(async (tx) => {
+      const [r] = await tx.select().from(staffRoles).where(eq(staffRoles.id, roleId)).for('update');
+      if (!r) throw notFound('Role', 'ROLE_NOT_FOUND');
+      if (r.isPreset && r.slug === 'super_admin') throw forbidden('Super Admin has no limits', 'ROLE_PROTECTED');
+      if (!actor.isOwner && limits.extendDays !== undefined) {
+        const own = await tx
+          .select({ limits: staffRoles.limits })
+          .from(staffRoleAssignments)
+          .innerJoin(staffRoles, eq(staffRoles.id, staffRoleAssignments.roleId))
+          .where(eq(staffRoleAssignments.staffId, actor.id));
+        const mine = own.map((o) => o.limits.extendDays).filter((d) => d !== undefined);
+        const myMax = mine.includes(null) ? null : mine.length ? Math.max(...(mine as number[])) : 1;
+        if (myMax !== null && (limits.extendDays === null || limits.extendDays > myMax)) {
+          throw forbidden(`You can't allow more than you can give yourself (${myMax} days)`, 'PRIVILEGE_ESCALATION');
+        }
+      }
+      const [u] = await tx.update(staffRoles).set({ limits: { ...r.limits, ...limits } }).where(eq(staffRoles.id, roleId)).returning();
+      const perms = await tx.select().from(staffRolePermissions).where(eq(staffRolePermissions.roleId, roleId));
+      return toRoleDto(u, perms.map((p) => p.permissionCode));
+    });
+  }
+
+  async setRolePermissions(actor: StaffPrincipal, roleId: string, codes: string[]) {
+    const unknown = codes.filter((c) => !(PERMISSION_CODES as readonly string[]).includes(c));
+    if (unknown.length) throw badRequest('UNKNOWN_PERMISSION', `Unknown permission: ${unknown.join(', ')}`);
+    return this.db.tx(async (tx) => {
+      const [r] = await tx.select().from(staffRoles).where(eq(staffRoles.id, roleId)).for('update');
+      if (!r) throw notFound('Role', 'ROLE_NOT_FOUND');
+      if (r.isPreset && r.slug === 'super_admin') throw forbidden('Super Admin always has every permission', 'ROLE_PROTECTED');
+      if (!actor.isOwner) {
+        const beyond = codes.filter((c) => !actor.permissions.has(c));
+        if (beyond.length) throw forbidden(`You can't grant permissions you don't have: ${beyond.join(', ')}`, 'PRIVILEGE_ESCALATION');
+      }
+      await tx.delete(staffRolePermissions).where(eq(staffRolePermissions.roleId, roleId));
+      const unique = [...new Set(codes)];
+      if (unique.length) await tx.insert(staffRolePermissions).values(unique.map((permissionCode) => ({ tenantId: actor.tenantId, roleId, permissionCode })));
+      const [u] = await tx.update(staffRoles).set({ updatedAt: new Date() }).where(eq(staffRoles.id, roleId)).returning();
+      return toRoleDto(u, unique);
+    });
+  }
+
+  async deleteRole(roleId: string) {
+    return this.db.tx(async (tx) => {
+      const [r] = await tx.select().from(staffRoles).where(eq(staffRoles.id, roleId));
+      if (!r) throw notFound('Role', 'ROLE_NOT_FOUND');
+      if (r.isPreset) throw badRequest('ROLE_PROTECTED', "Preset roles can't be deleted. Clone and edit instead.");
+      const [{ n }] = await tx.select({ n: sql<number>`count(*)::int` }).from(staffRoleAssignments).where(eq(staffRoleAssignments.roleId, roleId));
+      if (n > 0) throw conflict('ROLE_IN_USE', `Reassign the ${n} staff member(s) using this role first`);
+      await tx.delete(staffRoles).where(eq(staffRoles.id, roleId));
+      return { success: true };
+    });
+  }
+
+  async permissionCatalogue() {
+    return this.db.tx((tx) => tx.select().from(permissions).orderBy(asc(permissions.module), asc(permissions.code)));
+  }
+
+  // ---------------- Audit ----------------
+
+  async audit(q: { page: number; limit: number; actorId?: string; action?: string; targetType?: string }) {
+    return this.db.tx(async (tx) => {
+      const where = and(
+        q.actorId ? eq(auditLogs.actorId, q.actorId) : undefined,
+        q.action ? sql`${auditLogs.action} like ${`${q.action}%`}` : undefined,
+        q.targetType ? eq(auditLogs.targetType, q.targetType) : undefined,
+      );
+      const [{ total }] = await tx.select({ total: sql<number>`count(*)::int` }).from(auditLogs).where(where);
+      const rows = await tx.select().from(auditLogs).where(where).orderBy(desc(auditLogs.createdAt)).limit(q.limit).offset(offsetOf(q));
+      return paged(
+        rows.map((a) => ({
+          id: a.id,
+          ispId: a.tenantId,
+          actorId: a.actorId,
+          actorType: a.actorType,
+          actorName: a.actorName,
+          action: a.action,
+          targetType: a.targetType,
+          targetId: a.targetId ?? '',
+          metadata: a.metadata ?? undefined,
+          ip: a.ip,
+          createdAt: a.createdAt.toISOString(),
+        })),
+        total,
+        q,
+      );
+    });
+  }
+}

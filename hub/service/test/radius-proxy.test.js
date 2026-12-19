@@ -1,0 +1,137 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { RadiusProxy } from '../src/radius-proxy.js';
+
+const v = (value) => ({ value, do_xlat: false, op: ':=' });
+const accept = (timeout = 7200) => ({ 'control:Cleartext-Password': v('s3cret-pass'), 'reply:Session-Timeout': v(timeout) });
+const login = { 'User-Name': { type: 'string', value: ['alice'] }, 'NAS-IP-Address': { type: 'ipaddr', value: ['10.64.0.11'] } };
+const acct = (kind, octets) => ({ ...login, 'Acct-Session-Id': { value: ['s1'] }, 'Acct-Status-Type': { value: [kind] }, 'Acct-Input-Octets': { value: [octets] } });
+
+function setup(over = {}) {
+  const s = { down: false, reply: [200, accept()], calls: [], clock: 1_000_000 };
+  const fetchImpl = async (url, o) => {
+    s.calls.push({ path: new URL(url).pathname, headers: o.headers, body: o.body && JSON.parse(o.body) });
+    if (s.down) throw new Error('ECONNREFUSED');
+    const [status, body] = s.reply;
+    return new Response(status === 204 ? null : JSON.stringify(body), { status });
+  };
+  const p = new RadiusProxy({ apiUrl: 'https://api.test/', token: 't'.repeat(48), fetchImpl, now: () => s.clock, ...over });
+  return { s, p };
+}
+
+test('logins the API accepted keep working while it is down, for no longer than they were valid', async () => {
+  const { s, p } = setup();
+  assert.equal((await p.authorize(login))[0], 200);
+  s.down = true;
+  s.clock += 600_000;
+  const [status, body] = await p.authorize(login);
+  assert.equal(status, 200);
+  assert.equal(body['control:Cleartext-Password'].value, 's3cret-pass');
+  assert.equal(body['reply:Session-Timeout'].value, 3600, 'capped so it is re-checked within the hour');
+  s.clock += 6_000_000; // 6600 s in: 600 s of paid time left
+  assert.equal((await p.authorize(login))[1]['reply:Session-Timeout'].value, 600);
+  s.clock += 600_000;
+  assert.equal((await p.authorize(login))[0], 503, 'the paid time is over');
+});
+
+test('an unknown user is not let in during an outage', async () => {
+  const { s, p } = setup();
+  s.down = true;
+  assert.equal((await p.authorize(login))[0], 503);
+});
+
+test('a refusal or a forget removes the earlier acceptance', async () => {
+  const { s, p } = setup();
+  await p.authorize(login);
+  s.reply = [200, { 'control:Auth-Type': v('Reject') }];
+  await p.authorize(login);
+  s.down = true;
+  assert.equal((await p.authorize(login))[0], 503);
+
+  const b = setup();
+  await b.p.authorize(login);
+  assert.equal(b.p.forget('10.64.0.11', 'alice'), true);
+  b.s.down = true;
+  assert.equal((await b.p.authorize(login))[0], 503);
+});
+
+test('the same username on another router is a different login', async () => {
+  const { s, p } = setup();
+  await p.authorize(login);
+  s.down = true;
+  assert.equal((await p.authorize({ ...login, 'NAS-IP-Address': '10.64.0.99' }))[0], 503);
+});
+
+test('an API error counts as down; a router it no longer knows does not', async () => {
+  const { s, p } = setup();
+  s.reply = [200, { 'control:FreeRADIUS-Client-Secret': v('abc') }];
+  await p.client('10.64.0.11');
+  s.reply = [500, {}];
+  assert.equal((await p.client('10.64.0.11'))[0], 200);
+  s.reply = [404, {}];
+  assert.equal((await p.client('10.64.0.11'))[0], 404);
+  s.down = true;
+  assert.equal((await p.client('10.64.0.11'))[0], 503, 'a removed router is forgotten');
+});
+
+test('after three failures the API is left alone for five seconds, then tried again', async () => {
+  const { s, p } = setup();
+  await p.authorize(login);
+  s.down = true;
+  for (let i = 0; i < 10; i++) await p.authorize(login);
+  assert.equal(s.calls.length, 4, '1 good + 3 failed; the rest answered from cache');
+  assert.equal(p.apiUp, false);
+  s.clock += 5_001;
+  s.down = false;
+  await p.authorize(login);
+  assert.equal(p.apiUp, true);
+});
+
+test('accounting is kept during an outage and replayed with the time it happened', async () => {
+  const { s, p } = setup();
+  s.down = true;
+  const t0 = s.clock;
+  await p.accounting(acct('Start', 0));
+  s.clock += 300_000;
+  await p.accounting(acct('Interim-Update', 10));
+  s.clock += 300_000;
+  await p.accounting(acct('Interim-Update', 20));
+  assert.equal(p.spool.size, 2, 'only the newest update is kept');
+  s.clock += 300_000;
+  assert.deepEqual(await p.accounting(acct('Stop', 30)), [204, {}]);
+  assert.equal(p.spool.size, 2, 'the stop replaces the update');
+  s.clock += 60_000;
+  s.down = false;
+  s.reply = [204, null];
+  s.calls.length = 0;
+  assert.equal(await p.flush(), 2);
+  assert.deepEqual(s.calls.map((c) => [c.body['Acct-Status-Type'].value[0], c.headers['x-netport-event-time']]), [
+    ['Start', new Date(t0).toISOString()],
+    ['Stop', new Date(t0 + 900_000).toISOString()],
+  ]);
+  assert.equal(p.spool.size, 0);
+});
+
+test('the cache survives a restart and is unreadable without the hub token', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'nphub-'));
+  try {
+    const file = join(dir, 'cache.bin');
+    const a = setup({ file });
+    await a.p.authorize(login);
+    await a.p.save();
+    assert.ok(!(await readFile(file)).includes('s3cret-pass'));
+    const b = setup({ file });
+    await b.p.load();
+    b.s.down = true;
+    assert.equal((await b.p.authorize(login))[0], 200);
+    const c = setup({ file, token: 'x'.repeat(48) });
+    await c.p.load();
+    c.s.down = true;
+    assert.equal((await c.p.authorize(login))[0], 503);
+  } finally {
+    await rm(dir, { recursive: true });
+  }
+});

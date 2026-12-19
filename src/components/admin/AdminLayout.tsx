@@ -1,0 +1,137 @@
+import { Outlet, useLocation, Link } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
+import { AdminSidebar } from "@/components/admin/AdminSidebar";
+import { ADMIN_NAV, activeLink } from "@/components/admin/admin-nav";
+import { ThemeToggle } from "@/components/theme/ThemeToggle";
+import { AlertTriangle, Building2, ShieldAlert } from "lucide-react";
+import { GlobalSearch } from "@/components/admin/GlobalSearch";
+import { formatDate } from "@/lib/format";
+import { useAdminPermissions } from "@/components/admin/useAdminPermissions";
+import { Skeleton } from "@/components/ui/skeleton";
+import { adminApi } from "@/lib/admin-api";
+import { cn } from "@/lib/utils";
+import { LimitBanner } from "@/components/admin/PlanLimits";
+import { SupportActiveBanner, SupportSessionBanner } from "@/components/admin/SupportAccess";
+import { WhatsNewBanner, WhatsNewButton } from "@/components/shared/WhatsNew";
+
+/** Pages that aren't in the menu (or are named differently at the top of the page). */
+const titles: Record<string, string> = {
+  "/admin": "Today",
+  "/admin/money": "Money",
+  "/admin/network": "Network",
+  "/admin/whats-new": "What's new",
+};
+
+export function AdminLayout() {
+  const location = useLocation();
+  const { session, permissionsReady, can } = useAdminPermissions();
+  const tenantName = session?.tenant?.name;
+  const tenantStatus = session?.tenant?.status;
+  const saasLocked = tenantStatus === "suspended" || tenantStatus === "purge_scheduled";
+  const onBilling = location.pathname.startsWith("/admin/billing");
+  const navHit = activeLink(location.pathname, ADMIN_NAV.flatMap((x) => x.items ?? []));
+  const title =
+    titles[location.pathname] ??
+    (location.pathname.startsWith("/admin/customers/") && location.pathname !== "/admin/customers/import" ? "Customer detail" : navHit?.label ?? "Admin");
+
+  const sec = session?.security;
+  /** Required but not set up: the date the grace ends, or true if no date is known. */
+  const mfaDue = sec && sec.mfaRequired && !sec.mfaEnrolled ? (sec.mfaSetupBy ?? true) : null;
+
+  const { data: smsBal } = useQuery({
+    queryKey: ["admin", "messaging-credits"],
+    queryFn: adminApi.getMessagingCredits,
+    enabled: permissionsReady && can("settings.manage") && !saasLocked,
+    staleTime: 60_000,
+    retry: false,
+  });
+
+  return (
+    <SidebarProvider>
+      <div className="flex min-h-screen w-full bg-background">
+        <AdminSidebar />
+
+        <div className="flex min-w-0 flex-1 flex-col">
+          {session?.support && <SupportSessionBanner session={session} />}
+          <header className={cn("sticky z-20 flex h-14 items-center gap-3 border-b border-border bg-background/90 px-4 backdrop-blur-xl", session?.support ? "top-11" : "top-0")}>
+            <SidebarTrigger />
+            <div className="hidden md:block">
+              <h1 className="text-base font-semibold tracking-tight">{title}</h1>
+            </div>
+            {can("customers.view") && location.pathname !== "/admin/queue" && (
+              <div className="ml-2 hidden flex-1 sm:block">
+                <GlobalSearch />
+              </div>
+            )}
+            <div className="ml-auto flex items-center gap-2 text-sm text-muted-foreground">
+              {tenantName && (
+                <>
+                  <Building2 className="h-4 w-4" />
+                  <span className="truncate font-medium">{tenantName}</span>
+                </>
+              )}
+              {!session?.support && <WhatsNewButton to="/admin/whats-new" />}
+              <ThemeToggle />
+            </div>
+          </header>
+
+          {saasLocked && !onBilling && (
+            <div className="flex items-start gap-2 border-b border-danger/30 bg-danger-soft px-4 py-2 text-sm text-danger">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+              <p>
+                Workspace suspended for unpaid NetPort fees.{" "}
+                <Link to="/admin/billing" className="font-semibold underline underline-offset-2">
+                  Open Billing to pay and restore access
+                </Link>
+              </p>
+            </div>
+          )}
+
+          {permissionsReady && !session?.support && <SupportActiveBanner canManage={can("settings.manage")} />}
+
+          {mfaDue && location.pathname !== "/admin/security" && (
+            <div className="flex items-start gap-2 border-b border-warning/30 bg-warning-soft px-4 py-2 text-sm text-warning">
+              <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
+              <p>
+                Your account needs two-step sign-in{mfaDue !== true ? ` by ${formatDate(mfaDue)}` : ""}.{" "}
+                <Link to="/admin/security" className="font-semibold underline underline-offset-2">
+                  Set it up now (1 minute)
+                </Link>
+              </p>
+            </div>
+          )}
+
+          {smsBal?.lowBalance && (
+            <div className="flex items-start gap-2 border-b border-warning/30 bg-warning-soft px-4 py-2 text-sm text-warning">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+              <p>
+                Low SMS credits ({smsBal.balanceSegments} segments).{" "}
+                <Link to="/admin/billing" className="font-semibold underline underline-offset-2">
+                  Buy credits in Billing
+                </Link>
+              </p>
+            </div>
+          )}
+
+          {permissionsReady && can("settings.manage") && !saasLocked && !onBilling && <LimitBanner />}
+          {!session?.support && location.pathname !== "/admin/whats-new" && <WhatsNewBanner to="/admin/whats-new" />}
+
+          <main className="flex-1">
+            <div className="mx-auto w-full max-w-7xl px-4 py-6 md:px-8 md:py-8">
+              {!permissionsReady ? (
+                <div className="space-y-3" aria-busy="true" aria-label="Loading permissions">
+                  <Skeleton className="h-8 w-48" />
+                  <Skeleton className="h-32 w-full rounded-xl" />
+                  <Skeleton className="h-64 w-full rounded-xl" />
+                </div>
+              ) : (
+                <Outlet />
+              )}
+            </div>
+          </main>
+        </div>
+      </div>
+    </SidebarProvider>
+  );
+}

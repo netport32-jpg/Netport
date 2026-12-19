@@ -1,0 +1,136 @@
+import { RequestMethod } from '@nestjs/common';
+import { METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants';
+import { DiscoveryModule, DiscoveryService, MetadataScanner, Reflector } from '@nestjs/core';
+import { Test } from '@nestjs/testing';
+import { AppModule } from '../src/app.module';
+import { IS_PUBLIC, PERMISSIONS, PRINCIPALS } from '../src/common/decorators';
+
+/** Deliberately public endpoints. Anything else marked @Public must be added here on purpose. */
+const PUBLIC_ROUTES = new Set([
+  // Captive portal: scoped by router id / session token, throttled per IP (src/hotspot).
+  'GET /portal/:nasId/config',
+  'POST /portal/:nasId/purchase',
+  'POST /portal/session/status',
+  'POST /portal/session/remove-device',
+  'POST /portal/:nasId/claim',
+  'POST /portal/:nasId/claim/verify',
+  'POST /portal/:nasId/connect',
+  'POST /portal/:nasId/voucher',
+  'POST /auth/reseller/login',
+  'GET /health',
+  'GET /ready',
+  'GET /public/tenant',
+  'GET /public/plans',
+  'GET /onboarding/slug-availability',
+  'POST /onboarding/signup',
+  'POST /auth/otp/request',
+  'POST /auth/otp/verify',
+  'POST /auth/staff/login',
+  'POST /auth/platform/login',
+  // Steps after a correct password: a single-use, attempt-limited challenge token is the key (§7.3).
+  'POST /auth/login/workspace',
+  'POST /auth/login/mfa',
+  'POST /auth/login/mfa/passkey-options',
+  'POST /auth/login/enroll/totp',
+  'POST /auth/login/enroll/totp/confirm',
+  'POST /auth/login/enroll/passkey/options',
+  'POST /auth/login/enroll/passkey',
+  'POST /auth/refresh',
+  'POST /auth/logout',
+  'GET /auth/invites/:token',
+  'POST /auth/invites/accept',
+  'POST /auth/password/forgot',
+  'POST /auth/password/reset',
+  'POST /auth/email/verify',
+  'POST /auth/email/resend',
+  'POST /webhooks/lnm/stk/:token',
+  'POST /webhooks/lnm/c2b/:token/validate',
+  'POST /webhooks/lnm/c2b/:token/confirm',
+  'GET /public/referrals/:code',
+  'POST /public/referrals/attribute',
+  // Subscriber password auth (tenant resolved from host; rate-limited, anti-enumeration).
+  'POST /auth/subscriber/login',
+  'POST /auth/subscriber/forgot-password',
+  'POST /auth/subscriber/reset-password',
+  'POST /auth/subscriber/set-password',
+  'GET /auth/captcha',
+  // White-label assets: public branding only, no secrets.
+  'GET /public/tenant-branding',
+  'GET /public/embed/:slug/config',
+  'GET /public/embed/:file',
+  'GET /public/manifest/:file',
+  'GET /public/uploads/tenants/:tenantId/:file',
+  // SaaS-fee STK callback (token-in-path, like tenant callbacks).
+  'POST /webhooks/lnm/platform/stk/:token',
+  // Router agent endpoints: one-time onboarding token / per-router agent token, throttled.
+  'GET /r/:file',
+  'POST /r/register',
+  'POST /r/heartbeat',
+  'GET /r/portal/:nasId/login.html',
+  // Survival list: per-router agent token, throttled (§4.1).
+  'GET /r/agent/grace.rsc',
+  // Status pages: confirmed incidents and our own notices only; the ISP page is opt-in (§8.2).
+  'GET /public/status',
+  'GET /public/status/platform',
+  // Paystack events: authenticated by HMAC signature per ISP account.
+  'POST /webhooks/paystack/:token',
+  // NetPort's own Paystack checkout: signed with the platform secret key, re-verified with Paystack.
+  'POST /webhooks/paystack-platform',
+  // SMS replies and delivery reports: unguessable per-gateway token (hash-looked-up), throttled (src/messaging/gateways).
+  'POST /webhooks/sms/platform/:token',
+  'POST /webhooks/sms/:token/inbound',
+  'GET /webhooks/sms/:token/inbound',
+  'POST /webhooks/sms/:token/dlr',
+  'GET /webhooks/sms/:token/dlr',
+      'GET /r/d/:file',
+      'POST /r/discovery/part/:part/:size',
+      'POST /r/discovery/finish/:parts/:size',
+  // WhatsApp Cloud API: GET is Meta's verify-token handshake, POST is signed with the app secret (src/assistant).
+  'GET /webhooks/whatsapp',
+  'POST /webhooks/whatsapp',
+  // Android app (src/twa): build manifest and app-link proof. Branding and certificate fingerprints only, no secrets.
+  'GET /public/twa/:file',
+  'GET /.well-known/assetlinks.json',
+  // Hub-only (FreeRADIUS rlm_rest), authenticated by HUB_API_TOKEN.
+  'GET /radius/client',
+  'POST /radius/authorize',
+  'POST /radius/accounting',
+]);
+
+describe('Route policies', () => {
+  it('every route declares an access policy, and public routes are allow-listed', async () => {
+    const moduleRef = await Test.createTestingModule({ imports: [AppModule, DiscoveryModule] }).compile();
+    const discovery = moduleRef.get(DiscoveryService);
+    const reflector = moduleRef.get(Reflector);
+    const scanner = moduleRef.get(MetadataScanner);
+
+    const routes: { route: string; policy: 'public' | 'principals' | 'permissions' | 'none' }[] = [];
+    for (const wrapper of discovery.getControllers()) {
+      const cls = wrapper.metatype as (new (...args: unknown[]) => unknown) | undefined;
+      if (!cls || !wrapper.instance) continue;
+      const base = String(Reflect.getMetadata(PATH_METADATA, cls) ?? '').replace(/^\/|\/$/g, '');
+      const proto = Object.getPrototypeOf(wrapper.instance) as object;
+      for (const name of scanner.getAllMethodNames(proto)) {
+        const handler = (proto as Record<string, unknown>)[name] as object;
+        const path = Reflect.getMetadata(PATH_METADATA, handler) as string | undefined;
+        if (path === undefined) continue;
+        const method = RequestMethod[Reflect.getMetadata(METHOD_METADATA, handler) as number];
+        const full = '/' + [base, String(path).replace(/^\/|\/$/g, '')].filter(Boolean).join('/');
+        const targets = [handler, cls] as [object, object];
+        const policy = reflector.getAllAndOverride<boolean>(IS_PUBLIC, targets as never)
+          ? 'public'
+          : reflector.getAllAndOverride<string[]>(PERMISSIONS, targets as never)?.length
+            ? 'permissions'
+            : reflector.getAllAndOverride<string[]>(PRINCIPALS, targets as never)?.length
+              ? 'principals'
+              : 'none';
+        routes.push({ route: `${method} ${full}`, policy });
+      }
+    }
+    await moduleRef.close();
+
+    expect(routes.length).toBeGreaterThan(100);
+    expect(routes.filter((r) => r.policy === 'none').map((r) => r.route)).toEqual([]);
+    expect(routes.filter((r) => r.policy === 'public' && !PUBLIC_ROUTES.has(r.route)).map((r) => r.route)).toEqual([]);
+  });
+});

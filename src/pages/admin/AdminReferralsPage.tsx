@@ -1,0 +1,274 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Gift, Trophy, Users, DollarSign, Award } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Money } from "@/components/ui/money";
+import { StatusBadge } from "@/components/ui/status-badge";
+import { EmptyState } from "@/components/ui/empty-state";
+import { StatCard } from "@/components/admin/StatCard";
+import {
+  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
+} from "@/components/ui/select";
+import { opsApi, type ReferralProgramDto, type ReferralRewardType } from "@/lib/ops-api";
+import { errorMessage } from "@/lib/api";
+import { relativeTime } from "@/lib/format";
+import { toast } from "@/hooks/use-toast";
+import { useState, useEffect } from "react";
+
+const REWARD_LABELS: Record<ReferralRewardType, string> = {
+  discount: "% discount",
+  free_days: "free days",
+  credit: "KES credit",
+  voucher: "voucher",
+};
+
+export default function AdminReferralsPage() {
+  const qc = useQueryClient();
+  const { data: program, isLoading, error } = useQuery({
+    queryKey: ["ops", "ref-program"],
+    queryFn: () => opsApi.getReferralProgram(),
+  });
+  const { data: kpis } = useQuery({ queryKey: ["ops", "ref-kpis"], queryFn: () => opsApi.referralKpis() });
+  const { data: refs } = useQuery({ queryKey: ["ops", "ref-list"], queryFn: () => opsApi.listReferrals() });
+
+  const [draft, setDraft] = useState<ReferralProgramDto | null>(null);
+  useEffect(() => {
+    if (program) setDraft(program);
+  }, [program]);
+
+  const update = useMutation({
+    mutationFn: (p: ReferralProgramDto) => {
+      const v = Number(p.rewardValue) || 0;
+      if (p.rewardType === "discount" && (v < 1 || v > 100)) {
+        throw new Error("Discount must be between 1 and 100%");
+      }
+      if (p.rewardType === "free_days" && (v < 1 || v > 365)) {
+        throw new Error("Free days must be between 1 and 365");
+      }
+      if (p.rewardType === "credit" && v < 1) {
+        throw new Error("Enter the credit amount in KES before activating");
+      }
+      if (p.rewardType === "voucher" && !p.linkedVoucherId) {
+        throw new Error("Choose the voucher to reward referrers with");
+      }
+      return opsApi.updateReferralProgram({
+        name: p.name,
+        isActive: p.isActive,
+        rewardType: p.rewardType,
+        rewardValue: v,
+        linkedVoucherId: p.linkedVoucherId,
+        minQualifyingPlanIds: p.minQualifyingPlanIds,
+        maxReferralsPerMonth: p.maxReferralsPerMonth,
+        qualifyingPaymentCount: p.qualifyingPaymentCount,
+        startsAt: p.startsAt,
+        endsAt: p.endsAt,
+      });
+    },
+    onSuccess: () => {
+      toast({ title: "Program updated" });
+      qc.invalidateQueries({ queryKey: ["ops", "ref-program"] });
+      qc.invalidateQueries({ queryKey: ["ops", "ref-kpis"] });
+      qc.invalidateQueries({ queryKey: ["ops", "ref-list"] });
+    },
+    onError: (e) => toast({ title: "Couldn't save", description: errorMessage(e), variant: "destructive" }),
+  });
+
+  if (isLoading || !draft) {
+    return error ? (
+      <EmptyState
+        icon={Gift}
+        title="Referral program unavailable"
+        description={errorMessage(error)}
+        variant="page"
+      />
+    ) : (
+      <Skeleton className="h-64 rounded-xl" />
+    );
+  }
+
+  return (
+    <div className="space-y-5">
+      <header>
+        <h1 className="text-2xl font-semibold tracking-tight">Referral rewards</h1>
+        <p className="text-sm text-muted-foreground">Reward active customers for bringing friends.</p>
+      </header>
+
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <StatCard label="Total referrals" value={kpis?.totalReferrals ?? 0} icon={Users} />
+        <StatCard label="Conversion rate" value={`${kpis?.conversionRate ?? 0}%`} icon={Trophy} accent="success" />
+        <StatCard
+          label="Revenue"
+          value={<Money amount={kpis?.revenueFromReferrals ?? 0} />}
+          icon={DollarSign}
+          accent="primary"
+        />
+        <StatCard
+          label="Reward cost"
+          value={<Money amount={kpis?.rewardCost ?? 0} />}
+          icon={Gift}
+          accent="warning"
+        />
+      </div>
+
+      <section className="rounded-xl border border-border bg-card p-5 shadow-xs">
+        <div className="flex items-center justify-between">
+          <div>
+            <h2 className="text-lg font-semibold">Program configuration</h2>
+            <p className="text-sm text-muted-foreground">Tune rewards, eligibility, and fraud rules.</p>
+          </div>
+          <div className="flex items-center gap-2">
+            <Label htmlFor="active" className="text-sm">
+              Active
+            </Label>
+            <Switch
+              id="active"
+              checked={draft.isActive}
+              onCheckedChange={(v) => setDraft({ ...draft, isActive: v })}
+            />
+          </div>
+        </div>
+
+        <div className="mt-5 grid gap-4 md:grid-cols-2">
+          <div className="space-y-1.5">
+            <Label>Program name</Label>
+            <Input value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
+          </div>
+          <div className="space-y-1.5">
+            <Label>Reward type</Label>
+            <Select
+              value={draft.rewardType}
+              onValueChange={(v) => setDraft({ ...draft, rewardType: v as ReferralRewardType })}
+            >
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="discount">Discount on next renewal (%)</SelectItem>
+                <SelectItem value="free_days">Free days</SelectItem>
+                <SelectItem value="credit">Account credit (KES)</SelectItem>
+                <SelectItem value="voucher">Voucher</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-1.5">
+            <Label>Reward value ({REWARD_LABELS[draft.rewardType]})</Label>
+            <Input
+              type="number"
+              value={draft.rewardValue}
+              onChange={(e) => setDraft({ ...draft, rewardValue: Number(e.target.value) })}
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label>Max referrals per month</Label>
+            <Input
+              type="number"
+              value={draft.maxReferralsPerMonth}
+              onChange={(e) => setDraft({ ...draft, maxReferralsPerMonth: Number(e.target.value) })}
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label>Qualifying payments before reward</Label>
+            <Input
+              type="number"
+              min={1}
+              max={5}
+              value={draft.qualifyingPaymentCount}
+              onChange={(e) => setDraft({ ...draft, qualifyingPaymentCount: Number(e.target.value) })}
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label>Program ends (optional)</Label>
+            <Input
+              type="date"
+              value={draft.endsAt ? draft.endsAt.slice(0, 10) : ""}
+              onChange={(e) =>
+                setDraft({
+                  ...draft,
+                  endsAt: e.target.value ? new Date(`${e.target.value}T23:59:59`).toISOString() : null,
+                })
+              }
+            />
+          </div>
+        </div>
+        <div className="mt-5 flex justify-end gap-2">
+          <Button variant="ghost" onClick={() => program && setDraft(program)}>
+            Reset
+          </Button>
+          <Button onClick={() => update.mutate(draft)} disabled={update.isPending}>
+            {update.isPending ? "Saving…" : "Save program"}
+          </Button>
+        </div>
+      </section>
+
+      <section className="rounded-xl border border-border bg-card p-5 shadow-xs">
+        <h2 className="text-lg font-semibold">Top referrers</h2>
+        <ul className="mt-4 space-y-2">
+          {(kpis?.topReferrers ?? []).length === 0 ? (
+            <li className="py-6 text-center text-sm text-muted-foreground">No referrers yet.</li>
+          ) : (
+            kpis!.topReferrers.map((r, i) => (
+              <li key={r.customerId} className="flex items-center gap-3 rounded-lg bg-surface-sunken p-3">
+                <div className="grid h-9 w-9 place-items-center rounded-full bg-primary text-xs font-bold text-primary-foreground">
+                  #{i + 1}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-semibold">{r.name}</p>
+                  <p className="text-xs text-muted-foreground">
+                    {r.count} referrals · <Money amount={r.revenue} className="text-xs" /> revenue
+                  </p>
+                </div>
+                <Award className="h-5 w-5 text-warning" />
+              </li>
+            ))
+          )}
+        </ul>
+      </section>
+
+      <section className="rounded-xl border border-border bg-card shadow-xs">
+        <div className="border-b border-border px-5 py-4">
+          <h2 className="text-lg font-semibold">Recent referrals</h2>
+        </div>
+        <ul className="divide-y divide-border">
+          {(refs ?? []).slice(0, 12).map((r) => (
+            <li key={r.id} className="flex items-center justify-between p-4">
+              <div className="min-w-0">
+                <p className="text-sm font-semibold">
+                  {r.referrerName} <span className="text-muted-foreground">→</span>{" "}
+                  {r.refereeName ?? "pending invite"}
+                </p>
+                <p className="font-mono text-xs text-muted-foreground">
+                  {r.code} · created {relativeTime(r.createdAt)}
+                </p>
+              </div>
+              <StatusBadge
+                status={
+                  r.status === "rewarded"
+                    ? "success"
+                    : r.status === "qualified"
+                      ? "active"
+                      : r.status === "signed_up"
+                        ? "pending"
+                        : r.status === "rejected"
+                          ? "failed"
+                          : "expired"
+                }
+              />
+            </li>
+          ))}
+          {!refs?.length && (
+            <li className="p-0">
+              <EmptyState
+                icon={Gift}
+                title="No referrals yet"
+                description="Share the program in the subscriber portal once it's active."
+              />
+            </li>
+          )}
+        </ul>
+      </section>
+    </div>
+  );
+}

@@ -1,0 +1,61 @@
+# Two instances: `rest` (logins + accounting) and `rest_client` (per-router secret lookup).
+rest {
+	connect_uri = $ENV{NETPORT_API_URL}
+	connect_timeout = 2.0
+
+	tls {
+		check_cert = yes
+		check_cert_cn = yes
+	}
+
+	authorize {
+		uri = "${..connect_uri}/radius/authorize"
+		method = 'post'
+		body = 'json'
+		timeout = 2.0
+	}
+	accounting {
+		uri = "${..connect_uri}/radius/accounting"
+		method = 'post'
+		body = 'json'
+		timeout = 2.0
+	}
+
+	pool {
+		start = 0
+		min = 2
+		max = 32
+		spare = 4
+		uses = 0
+		retry_delay = 5
+		lifetime = 0
+		idle_timeout = 60
+	}
+}
+
+rest rest_client {
+	connect_uri = $ENV{NETPORT_API_URL}
+	connect_timeout = 2.0
+
+	tls {
+		check_cert = yes
+		check_cert_cn = yes
+	}
+
+	authorize {
+		uri = "${..connect_uri}/radius/client?ip=%{Packet-Src-IP-Address}"
+		method = 'get'
+		timeout = 2.0
+	}
+
+	pool {
+		start = 0
+		min = 1
+		max = 8
+		spare = 2
+		uses = 0
+		retry_delay = 5
+		lifetime = 0
+		idle_timeout = 60
+	}
+}

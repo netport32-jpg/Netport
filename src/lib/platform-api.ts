@@ -1,0 +1,209 @@
+/**
+ * Platform-owner console API (backend/src/platform). Every route requires a platform_owner session.
+ * List endpoints return every row in one `{ data, meta }` envelope and their query schemas are
+ * strict, so no `limit`/`page` params are sent (except `/platform/audit` and `/platform/security`, which accept `limit`).
+ */
+import { api } from "./api";
+import type {
+  CreateInvoiceInput,
+  CreateTenantInput,
+  DunningRule,
+  DunningRuleInput,
+  GenerateMonthlyInvoicesResult,
+  ListInvoicesQuery,
+  ListTenantsQuery,
+  PlatformAuditEntry,
+  PlatformInvoice,
+  PlatformMetrics,
+  PlatformOwner,
+  PlatformPaymentMethod,
+  PlatformSecurityEvent,
+  Tenant,
+  TenantBillingOverrideInput,
+  TenantPlan,
+  TenantPlanTier,
+  TenantUser,
+  UpdatePlatformPlanInput,
+  UpdateTenantInput,
+} from "./platform-types";
+
+const rows = async <T>(path: string, query?: Parameters<typeof api.get>[1]) => (await api.page<T>(path, query)).data;
+const enc = encodeURIComponent;
+
+export const platformApi = {
+  // ---------- catalogue & metrics ----------
+  listPlans: () => rows<TenantPlan>("/platform/plans"),
+  updatePlan: (id: TenantPlanTier, patch: UpdatePlatformPlanInput) =>
+    api.patch<TenantPlan>(`/platform/plans/${enc(id)}`, patch),
+  metrics: () => api.get<PlatformMetrics>("/platform/metrics"),
+
+  // ---------- tenants ----------
+  /** `includeDeleted` is coerced server-side, so "false" would read as true: only send it when set. */
+  listTenants: (q: ListTenantsQuery = {}) =>
+    rows<Tenant>("/platform/tenants", { status: q.status, search: q.search?.trim(), includeDeleted: q.includeDeleted || undefined }),
+  exportTenantsCsv: () => api.text("/platform/tenants/export.csv"),
+  getTenant: (id: string) => api.get<Tenant>(`/platform/tenants/${enc(id)}`),
+  createTenant: (input: CreateTenantInput) => api.post<Tenant>("/platform/tenants", input),
+  updateTenant: (id: string, patch: UpdateTenantInput) => api.patch<Tenant>(`/platform/tenants/${enc(id)}`, patch),
+  changePlan: (id: string, planTier: TenantPlanTier) => api.post<Tenant>(`/platform/tenants/${enc(id)}/plan`, { planTier }),
+  setBillingOverride: (id: string, input: TenantBillingOverrideInput) =>
+    api.post<Tenant>(`/platform/tenants/${enc(id)}/billing-override`, input),
+  suspendTenant: (id: string, reason: string) => api.post<Tenant>(`/platform/tenants/${enc(id)}/suspend`, { reason }),
+  reactivateTenant: (id: string) => api.post<Tenant>(`/platform/tenants/${enc(id)}/reactivate`),
+  deleteTenant: (id: string) => api.del(`/platform/tenants/${enc(id)}`),
+  listTenantUsers: (id: string) => rows<TenantUser>(`/platform/tenants/${enc(id)}/users`),
+
+  // ---------- billing (NetPort → ISP, KES) ----------
+  listInvoices: (q: ListInvoicesQuery = {}) => rows<PlatformInvoice>("/platform/invoices", { ...q }),
+  createInvoice: (input: CreateInvoiceInput) => api.post<PlatformInvoice>("/platform/invoices", input),
+  markInvoicePaid: (id: string, method: PlatformPaymentMethod, reference: string) =>
+    api.post<PlatformInvoice>(`/platform/invoices/${enc(id)}/mark-paid`, { method, reference }),
+  voidInvoice: (id: string) => api.post<PlatformInvoice>(`/platform/invoices/${enc(id)}/void`),
+  runAutoSuspend: (graceDays = 30) => api.post<{ suspended: Tenant[] }>("/platform/billing/auto-suspend", { graceDays }),
+  /** Invoices for the previous Nairobi month, as drafts while invoiceReview is on (once per ISP and month). */
+  generateMonthlyInvoices: () => api.post<GenerateMonthlyInvoicesResult>("/platform/billing/generate-monthly"),
+
+  // ---------- dunning ----------
+  listDunningRules: () => rows<DunningRule>("/platform/dunning-rules"),
+  upsertDunningRule: async (rule: DunningRuleInput) => (await api.put<{ data: DunningRule[] }>("/platform/dunning-rules", rule)).data,
+  deleteDunningRule: async (id: string) => (await api.del<{ data: DunningRule[] }>(`/platform/dunning-rules/${enc(id)}`)).data,
+  runDunning: () => api.post<{ actions: number }>("/platform/billing/dunning/run"),
+
+  // ---------- audit, security & owners ----------
+  listAudit: (limit = 100) => rows<PlatformAuditEntry>("/platform/audit", { limit }),
+  listSecurityEvents: (limit = 100) => rows<PlatformSecurityEvent>("/platform/security", { limit }),
+  listOwners: () => rows<PlatformOwner>("/platform/owners"),
+  inviteOwner: (input: { email: string; fullName: string }) =>
+    api.post<Pick<PlatformOwner, "id" | "email" | "fullName" | "status">>("/platform/owners/invite", input),
+
+  // Prepaid SMS credits
+  getTenantMessaging: (id: string) =>
+    api.get<{
+      tenantId: string;
+      balanceSegments: number;
+      lowThreshold: number;
+      priceKesPerSegment: number;
+      lowBalance: boolean;
+      updatedAt: string;
+    }>(`/platform/tenants/${enc(id)}/messaging`),
+  creditTenantMessaging: (id: string, input: { segments: number; kesAmount?: number; note?: string }) =>
+    api.post<{ tenantId: string; balanceSegments: number; ledgerId: string; segments: number; kesAmount: number }>(
+      `/platform/tenants/${enc(id)}/messaging/credit`,
+      input,
+    ),
+  debitTenantMessaging: (id: string, input: { segments: number; note?: string }) =>
+    api.post<{ tenantId: string; balanceSegments: number; segments: number; ledgerId: string }>(
+      `/platform/tenants/${enc(id)}/messaging/debit`,
+      input,
+    ),
+  setTenantMessagingPricing: (id: string, patch: { priceKesPerSegment?: number; lowThreshold?: number }) =>
+    api.patch<{
+      tenantId: string;
+      balanceSegments: number;
+      lowThreshold: number;
+      priceKesPerSegment: number;
+      lowBalance: boolean;
+      updatedAt: string;
+    }>(`/platform/tenants/${enc(id)}/messaging/pricing`, patch),
+  messagingUsage: (q: { tenantId?: string; from?: string; to?: string } = {}) =>
+    api.get<{ tenantId: string; segments: number; kesAmount: number; entries: number }[]>("/platform/messaging/usage", q),
+  mpesaMessagingTopupStub: (id: string, segments: number) =>
+    api.post<{ status: string; message: string; estimatedKes: number }>(`/platform/tenants/${enc(id)}/messaging/topup-mpesa`, {
+      segments,
+    }),
+
+  // Receiving methods (Till / bank for ISP → NetPort)
+  getReceiving: () => api.get<PlatformReceivingOwner>("/platform/receiving"),
+  updateReceiving: (patch: Partial<PlatformReceivingUpdate>) =>
+    api.put<PlatformReceivingOwner>("/platform/receiving", patch),
+
+  listPlatformPayments: (q: { tenantId?: string; status?: string; kind?: string } = {}) =>
+    rows<PlatformIspPayment>("/platform/payments", q),
+  approvePlatformPayment: (id: string, note?: string) =>
+    api.post<PlatformIspPayment>(`/platform/payments/${enc(id)}/approve`, { note }),
+  rejectPlatformPayment: (id: string, reason: string) =>
+    api.post<PlatformIspPayment>(`/platform/payments/${enc(id)}/reject`, { reason }),
+  runSaasLifecycle: () => api.post<Record<string, unknown>>("/platform/billing/lifecycle/run"),
+  extendTenantGrace: (id: string, extraDays = 14) =>
+    api.post<{ scheduledPurgeAt: string; status: string } | null>(`/platform/tenants/${enc(id)}/extend-grace`, { extraDays }),
+  cancelTenantPurge: (id: string) => api.post(`/platform/tenants/${enc(id)}/cancel-purge`),
+};
+
+export interface PlatformReceivingOwner {
+  mpesaEnabled: boolean;
+  mpesaInstrument: "paybill" | "till";
+  mpesaShortcode: string | null;
+  mpesaTillNumber: string | null;
+  mpesaAccountLabel: string | null;
+  collectionMode: "instructions_only" | "stk_live";
+  stkAvailable: boolean;
+  bankEnabled: boolean;
+  bankName: string | null;
+  bankAccountName: string | null;
+  bankAccountNumber: string | null;
+  bankBranch: string | null;
+  instructionsNote: string | null;
+  defaultSmsKesPerSegment: number;
+  suspendAfterDays: number;
+  suspensionGraceDays: number;
+  /** Month-end invoices wait as drafts until approved. */
+  invoiceReview: boolean;
+  credentialMode: "platform_app" | "own_app";
+  environment: "sandbox" | "production";
+  credentials: {
+    consumerKey: { configured: boolean; last4: string | null };
+    consumerSecret: { configured: boolean };
+    passkey: { configured: boolean; last4: string | null };
+    usingEnvPlatformApp: boolean;
+  };
+  webhookCallbackUrl: string;
+  checkoutAvailable: boolean;
+  paystack: { enabled: boolean; configured: boolean; last4: string | null; webhookUrl: string };
+}
+
+export type PlatformReceivingUpdate = {
+  mpesaEnabled?: boolean;
+  mpesaInstrument?: "paybill" | "till";
+  mpesaShortcode?: string | null;
+  mpesaTillNumber?: string | null;
+  mpesaAccountLabel?: string | null;
+  collectionMode?: "instructions_only" | "stk_live";
+  credentialMode?: "platform_app" | "own_app";
+  environment?: "sandbox" | "production";
+  consumerKey?: string | null;
+  consumerSecret?: string | null;
+  passkey?: string | null;
+  clearConsumerKey?: boolean;
+  clearConsumerSecret?: boolean;
+  clearPasskey?: boolean;
+  bankEnabled?: boolean;
+  bankName?: string | null;
+  bankAccountName?: string | null;
+  bankAccountNumber?: string | null;
+  bankBranch?: string | null;
+  instructionsNote?: string | null;
+  defaultSmsKesPerSegment?: number;
+  suspendAfterDays?: number;
+  suspensionGraceDays?: 7 | 14 | 30;
+  invoiceReview?: boolean;
+  rotateWebhookToken?: boolean;
+  paystackEnabled?: boolean;
+  paystackSecretKey?: string | null;
+  clearPaystackSecret?: boolean;
+};
+
+export interface PlatformIspPayment {
+  id: string;
+  tenantId: string;
+  tenantName?: string;
+  kind: "saas_invoice" | "sms_credits" | "plan_start";
+  invoiceId?: string;
+  status: string;
+  method: string;
+  provider: string;
+  amountKes: number;
+  segments?: number;
+  providerReceipt?: string;
+  createdAt: string;
+  paidAt?: string;
+}

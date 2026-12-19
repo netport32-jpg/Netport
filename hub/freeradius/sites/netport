@@ -1,0 +1,68 @@
+# Every login and accounting packet is decided by the NetPort API. FreeRADIUS verifies the
+# credentials itself (PAP / CHAP / MS-CHAPv2) against the Cleartext-Password it returns.
+server netport {
+	listen {
+		type = auth
+		ipaddr = *
+		port = 1812
+	}
+	listen {
+		type = acct
+		ipaddr = *
+		port = 1813
+	}
+
+	authorize {
+		preprocess
+		update control {
+			&REST-HTTP-Header := "Authorization: Bearer $ENV{NETPORT_HUB_TOKEN}"
+		}
+		rest
+		# No answer is not a "no": stay silent, so the router asks the other hub.
+		if (fail) {
+			update control {
+				&Response-Packet-Type := Do-Not-Respond
+			}
+			handled
+		}
+		if (notfound || invalid) {
+			reject
+		}
+		if (&control:Auth-Type == Reject) {
+			reject
+		}
+		chap
+		mschap
+		pap
+	}
+
+	authenticate {
+		Auth-Type PAP {
+			pap
+		}
+		Auth-Type CHAP {
+			chap
+		}
+		Auth-Type MS-CHAP {
+			mschap
+		}
+	}
+
+	preacct {
+		preprocess
+	}
+
+	accounting {
+		update control {
+			&REST-HTTP-Header := "Authorization: Bearer $ENV{NETPORT_HUB_TOKEN}"
+		}
+		rest
+		ok
+	}
+
+	post-auth {
+		Post-Auth-Type REJECT {
+			attr_filter.access_reject
+		}
+	}
+}

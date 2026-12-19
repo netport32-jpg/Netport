@@ -1,0 +1,35 @@
+# One NetPort hub (run two, in different data centres, for redundancy).
+# Prerequisites on the VPS: WireGuard interface wg0 up (see README), Docker, and a .env file
+# next to this compose file with the variables below.
+services:
+  radius:
+    build: ./freeradius
+    network_mode: host          # routers reach 1812/1813 over wg0
+    restart: unless-stopped
+    depends_on: [control]
+    environment:
+      # The control service below answers from its cache while the API can't be reached.
+      NETPORT_API_URL: http://127.0.0.1:8788
+      NETPORT_HUB_TOKEN: ${NETPORT_HUB_TOKEN}
+      ROUTER_TUNNEL_CIDR: ${ROUTER_TUNNEL_CIDR:-10.64.0.0/16}
+
+  control:
+    build: ./service
+    network_mode: host
+    cap_add: [NET_ADMIN]        # wg set / wg-quick save on the host interface
+    restart: unless-stopped
+    volumes:
+      - /etc/wireguard:/etc/wireguard
+      - hub-cache:/var/lib/netport
+    environment:
+      HUB_TOKEN: ${HUB_CONTROL_TOKEN}
+      NETPORT_API_URL: ${NETPORT_API_URL}
+      NETPORT_HUB_TOKEN: ${NETPORT_HUB_TOKEN}
+      HUB_CACHE_FILE: /var/lib/netport/cache.bin
+      WG_INTERFACE: wg0
+      ROUTER_TUNNEL_CIDR: ${ROUTER_TUNNEL_CIDR:-10.64.0.0/16}
+      HUB_LISTEN_HOST: ${HUB_LISTEN_HOST:-127.0.0.1}
+      HUB_LISTEN_PORT: ${HUB_LISTEN_PORT:-8787}
+
+volumes:
+  hub-cache:

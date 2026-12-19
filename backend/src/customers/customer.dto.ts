@@ -1,0 +1,66 @@
+import type { customers, plans, subscriptions } from '../database/schema';
+import { toPlanDto } from '../plans/plan.dto';
+
+type CustomerRow = typeof customers.$inferSelect;
+type SubscriptionRow = typeof subscriptions.$inferSelect;
+type PlanRow = typeof plans.$inferSelect;
+
+/** Matches frontend `Customer`. */
+export function toCustomerDto(c: CustomerRow) {
+  return {
+    id: c.id,
+    ispId: c.tenantId,
+    fullName: c.fullName,
+    email: c.email ?? '',
+    phone: c.phone,
+    accountNumber: c.accountNumber,
+    avatarUrl: c.avatarUrl ?? undefined,
+    status: c.status,
+    address: c.address,
+    area: c.area,
+    notes: c.notes,
+    tags: c.tags,
+    customFields: c.customFields,
+    externalRef: c.externalRef,
+    sourceSystem: c.sourceSystem,
+    marketingConsent: c.marketingConsent,
+    marketingConsentAt: c.marketingConsentAt?.toISOString() ?? null,
+    marketingConsentSource: c.marketingConsentSource,
+    lastLoginAt: c.lastLoginAt?.toISOString() ?? null,
+    createdAt: c.createdAt.toISOString(),
+  };
+}
+
+/**
+ * What subscribers see of themselves (/me): no staff notes, tags, custom fields or old-system
+ * references, which are the ISP's internal records.
+ */
+export function toSelfDto(c: CustomerRow) {
+  const { notes: _notes, tags: _tags, customFields: _custom, externalRef: _ref, sourceSystem: _source, ...self } = toCustomerDto(c);
+  return self;
+}
+
+/** Matches frontend `Subscription`. */
+export function toSubscriptionDto(
+  s: SubscriptionRow,
+  plan: PlanRow,
+  money: { due: number; credit: number },
+  scheduled: { plan: PlanRow; effectiveAt: Date } | null = null,
+) {
+  return {
+    id: s.id,
+    ispId: s.tenantId,
+    customerId: s.customerId,
+    plan: toPlanDto(plan),
+    status: s.status,
+    startedAt: s.startedAt?.toISOString() ?? null,
+    expiresAt: s.expiresAt?.toISOString() ?? null,
+    autoRenew: s.autoRenew,
+    lastRenewedAt: s.lastRenewedAt?.toISOString(),
+    /** Amount still owed on open invoices after applying credit. */
+    outstandingBalance: money.due,
+    creditBalance: Math.max(0, money.credit),
+    /** Paid plan change that starts when the current period ends. */
+    scheduledChange: scheduled ? { plan: toPlanDto(scheduled.plan), effectiveAt: scheduled.effectiveAt.toISOString() } : null,
+  };
+}

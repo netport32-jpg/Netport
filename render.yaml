@@ -1,0 +1,230 @@
+# Render Blueprint: NetPort API (web), queue worker, Postgres and Key Value (Redis).
+# Frontend is deployed on Vercel (see vercel.json). See docs/DEPLOYMENT.md for the full runbook.
+#
+# Notes
+# - No Free instances: M-Pesa never retries callbacks, and Free web services spin down.
+# - Key Value uses maxmemoryPolicy=noeviction so BullMQ jobs are never evicted.
+# - Migrations run in preDeployCommand on the web service only (expand/contract migrations).
+# - Secrets marked `sync: false` must be entered in the dashboard; never commit them.
+#
+# Database roles (required for RLS):
+# - MIGRATION_DATABASE_URL = owner (`netport` from Render connectionString) — migrate / bootstrap only.
+# - DATABASE_URL = runtime role `netport_app` (NOSUPERUSER NOBYPASSRLS). Create once with
+#   backend/scripts/create-app-role.sql, then paste the URL in the dashboard (sync: false).
+#   Do NOT point DATABASE_URL at the owner connectionString or boot assertRuntimeRole fails / RLS is bypassed.
+
+envVarGroups:
+  - name: netport-shared
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: "22"
+      - key: LOG_LEVEL
+        value: info
+      - key: TRUST_PROXY
+        value: "1"
+      - key: DATABASE_SSL
+        value: "false" # internal connection string
+      - key: PUBLIC_APP_URL
+        value: https://app.netport.co.ke
+      - key: API_PUBLIC_URL
+        value: https://api.netport.co.ke
+      - key: TENANT_BASE_DOMAIN
+        value: netport.co.ke
+      - key: CUSTOM_DOMAIN_CNAME_TARGET
+        value: cname.vercel-dns.com
+      # Optional: custom-domain TLS attach via Vercel Domains API (see docs/DEPLOYMENT.md)
+      - key: VERCEL_TOKEN
+        sync: false
+      - key: VERCEL_PROJECT_ID
+        sync: false
+      - key: VERCEL_TEAM_ID
+        sync: false
+      - key: CORS_ORIGINS
+        value: https://netport.co.ke,https://www.netport.co.ke,https://app.netport.co.ke
+      - key: CORS_ALLOW_TENANT_SUBDOMAINS
+        value: "true"
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: COOKIE_SAMESITE
+        value: lax
+      - key: SMS_PROVIDER
+        value: africastalking
+      - key: EMAIL_PROVIDER
+        value: smtp
+      - key: MPESA_DRIVER
+        value: daraja
+      - key: MPESA_ENV
+        value: production
+      - key: JWT_ACCESS_SECRET
+        generateValue: true
+      - key: TOKEN_HASH_SECRET
+        generateValue: true
+      - key: DATA_ENCRYPTION_KEY
+        sync: false # 32 random bytes, base64. Back it up offline; losing it makes stored credentials unreadable.
+      - key: AT_USERNAME
+        sync: false
+      - key: AT_API_KEY
+        sync: false
+      - key: AT_SENDER_ID
+        sync: false
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASS
+        sync: false
+      - key: EMAIL_FROM
+        sync: false
+      - key: ALERT_EMAIL_TO
+        sync: false # ops inbox for security bursts / STK spikes / SMS credit low
+      - key: ALERT_SMS_TO
+        sync: false # optional E.164 pager
+      - key: ANTHROPIC_API_KEY
+        sync: false # optional: support assistant on NetPort-paid tiers
+      - key: META_APP_ID
+        sync: false # optional: "Connect WhatsApp"; set all four META_ keys or none
+      - key: META_APP_SECRET
+        sync: false
+      - key: META_ES_CONFIG_ID
+        sync: false
+      - key: META_WEBHOOK_VERIFY_TOKEN
+        sync: false
+      - key: CAPTCHA_PROVIDER
+        value: none # set turnstile in prod under login abuse
+      - key: CAPTCHA_SECRET
+        sync: false
+      - key: CAPTCHA_SITE_KEY
+        sync: false
+      - key: MPESA_PLATFORM_CONSUMER_KEY
+        sync: false
+      - key: MPESA_PLATFORM_CONSUMER_SECRET
+        sync: false
+      # Production: comma-separated Safaricom callback source IPs (fail-closed when set).
+      # Empty = accept any IP + log warning (pilot only). See docs/DEPLOYMENT.md.
+      - key: MPESA_CALLBACK_IP_ALLOWLIST
+        sync: false
+      - key: VPN_RELAY_URL
+        sync: false # router-gateway on VPN hub VPS (required for live NAS/CPE control)
+      - key: VPN_RELAY_TOKEN
+        sync: false
+      - key: GENIEACS_URL
+        sync: false
+      - key: GENIEACS_USERNAME
+        sync: false
+      - key: GENIEACS_PASSWORD
+        sync: false
+      - key: S3_BUCKET
+        sync: false # optional: logo uploads + offsite DB dumps
+      - key: S3_REGION
+        sync: false
+      - key: S3_ENDPOINT
+        sync: false
+      - key: S3_ACCESS_KEY_ID
+        sync: false
+      - key: S3_SECRET_ACCESS_KEY
+        sync: false
+      - key: S3_PUBLIC_BASE_URL
+        sync: false # public address of the bucket or CDN, for ISP logos
+      # Router hubs (VPS running WireGuard + FreeRADIUS + hub control). See docs/GO_LIVE.md.
+      - key: ROUTER_HUBS
+        sync: false # JSON list: [{"name","host","port","publicKey","tunnelIp","controlUrl"}]
+      - key: HUB_API_TOKEN
+        sync: false # 32+ random characters; the same value goes in each hub's .env
+      - key: SMS_INBOUND_TOKEN
+        sync: false # optional: 32+ characters, secret part of the platform inbound SMS URL
+      - key: SIGNUP_ENABLED
+        value: "true"
+      - key: TRIAL_DAYS
+        value: "30"
+
+services:
+  - type: web
+    name: netport-api
+    runtime: node
+    region: frankfurt
+    plan: starter
+    rootDir: backend
+    buildCommand: npm ci --include=dev && npm run build
+    preDeployCommand: npm run db:migrate:prod
+    startCommand: npm run start:prod
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - fromGroup: netport-shared
+      - key: RUN_WORKERS_IN_WEB
+        value: "false"
+      # Runtime role MUST be netport_app (NOBYPASSRLS). Paste after create-app-role.sql.
+      - key: DATABASE_URL
+        sync: false
+      # Owner URL for migrations (Render DB connectionString).
+      - key: MIGRATION_DATABASE_URL
+        fromDatabase:
+          name: netport-db
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: netport-kv
+          property: connectionString
+
+  - type: worker
+    name: netport-worker
+    runtime: node
+    region: frankfurt
+    plan: starter
+    rootDir: backend
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm run start:worker
+    autoDeploy: true
+    envVars:
+      - fromGroup: netport-shared
+      - key: DATABASE_URL
+        sync: false
+      - key: MIGRATION_DATABASE_URL
+        fromDatabase:
+          name: netport-db
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: netport-kv
+          property: connectionString
+
+  # Nightly logical dump → S3 when S3_* is set; otherwise writes locally and exits 0.
+  # Prefer Render Postgres PITR on a paid plan in addition to this offsite copy.
+  - type: cron
+    name: netport-backup
+    runtime: node
+    region: frankfurt
+    plan: starter
+    rootDir: backend
+    schedule: "0 2 * * *"
+    buildCommand: npm ci --include=dev
+    startCommand: npm run backup:db
+    envVars:
+      - fromGroup: netport-shared
+      - key: MIGRATION_DATABASE_URL
+        fromDatabase:
+          name: netport-db
+          property: connectionString
+      # Owner dump is fine; app role only needs SELECT if you prefer least privilege.
+      - key: DATABASE_URL
+        sync: false
+
+  - type: keyvalue
+    name: netport-kv
+    region: frankfurt
+    plan: starter
+    maxmemoryPolicy: noeviction
+    ipAllowList: [] # internal connections only
+
+databases:
+  - name: netport-db
+    region: frankfurt
+    plan: basic-1gb
+    databaseName: netport
+    user: netport
+    postgresMajorVersion: "16"
+    ipAllowList: [] # internal connections only

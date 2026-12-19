@@ -1,0 +1,13 @@
+{
+  "name": "netport-hub",
+  "version": "1.0.0",
+  "private": true,
+  "description": "NetPort hub control plane: WireGuard peers, RADIUS disconnects, REST relay into the router tunnel.",
+  "type": "module",
+  "main": "src/server.js",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test"
+  }
+}
