@@ -253,6 +253,13 @@
       "when": 1798019134417,
       "tag": "0035_vat_documents_expenses",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1798105534417,
+      "tag": "0036_brand_fonts_legal",
+      "breakpoints": true
     }
   ]
 }

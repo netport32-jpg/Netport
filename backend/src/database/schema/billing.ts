@@ -57,6 +57,9 @@ export const customers = pgTable(
      * avoid a schema import cycle). Outages are grouped by it first, then by area.
      */
     mapNodeId: uuid('map_node_id'),
+    /** Version of the ISP's terms this customer accepted (tenant_legal.version). */
+    termsVersionAccepted: integer('terms_version_accepted').notNull().default(0),
+    termsAcceptedAt: ts('terms_accepted_at'),
     avatarUrl: text('avatar_url'),
     notes: text('notes'),
     /** Payment routing override: this customer always pays into this account (MASTER_PLAN §4.7). */

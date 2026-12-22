@@ -19,6 +19,7 @@ import { ConsentService } from '../messaging/consent.service';
 import { toSelfDto } from './customer.dto';
 import { CustomerLocationService } from './customer-location.service';
 import { pointSchema } from './customer-location.controller';
+import { LegalService } from '../tenancy/legal.service';
 
 const profileSchema = z
   .object({
@@ -63,6 +64,7 @@ export class MeController {
     private readonly routing: PaymentRoutingService,
     private readonly consent: ConsentService,
     private readonly locations: CustomerLocationService,
+    private readonly legal: LegalService,
   ) {}
 
   @Get()
@@ -97,6 +99,19 @@ export class MeController {
   }
 
   /** `null` when the customer has never chosen a plan. */
+  /** Whether the ISP asks this subscriber to accept (new) terms before using the app. */
+  @Get('terms')
+  terms(@CurrentSubscriber() sub: SubscriberPrincipal) {
+    return this.legal.statusFor(sub.tenantId, sub.id);
+  }
+
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Audit('subscriber.terms_accepted', 'customer')
+  @Post('terms/accept')
+  acceptTerms(@CurrentSubscriber() sub: SubscriberPrincipal, @Body(zBody(z.object({ version: z.number().int().min(1) }).strict())) b: { version: number }) {
+    return this.legal.accept(sub.tenantId, sub.id, b.version);
+  }
+
   @Get('subscription')
   async subscription(@CurrentSubscriber() sub: SubscriberPrincipal) {
     const s = await this.db.tx((tx) => this.customers.subscriptionFor(tx, sub.id));

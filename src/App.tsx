@@ -26,6 +26,7 @@ import { useTenantPwa } from "@/hooks/use-tenant-pwa";
 const Index = lazy(() => import("@/pages/Index"));
 const PrivacyPage = lazy(() => import("@/pages/legal/PrivacyPage"));
 const TermsPage = lazy(() => import("@/pages/legal/TermsPage"));
+const IspLegalPage = lazy(() => import("@/pages/IspLegalPage"));
 const LoginPage = lazy(() => import("@/pages/auth/LoginPage"));
 const VerifyOtpPage = lazy(() => import("@/pages/auth/VerifyOtpPage"));
 const StaffLoginPage = lazy(() => import("@/pages/auth/StaffLoginPage"));
@@ -176,6 +177,8 @@ const App = () => (
               <Route path="/status/netport" element={<Suspense fallback={<RouteFallback />}><StatusPage /></Suspense>} />
               <Route path="/legal/privacy" element={<PrivacyPage />} />
               <Route path="/legal/terms" element={<TermsPage />} />
+              <Route path="/terms" element={<IspLegalPage doc="terms" />} />
+              <Route path="/privacy" element={<IspLegalPage doc="privacy" />} />
               <Route path="/signup" element={<Navigate to="/auth/signup" replace />} />
               <Route path="/login" element={<Navigate to={isTenantSurface() ? "/auth/login" : "/auth/staff"} replace />} />
               <Route path="/install" element={<Suspense fallback={<RouteFallback />}><InstallPage /></Suspense>} />

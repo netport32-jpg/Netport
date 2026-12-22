@@ -1,4 +1,5 @@
 import { EntitlementsService } from '../entitlements/entitlements.service';
+import { BRAND_FONT_IDS } from './brand-fonts';
 import {
   Body,
   Controller,
@@ -27,6 +28,7 @@ import { badRequest, forbidden, notFound } from '../common/errors';
 import { CustomDomainsService } from './custom-domains.service';
 import { TenantResolver } from './tenant-resolver.service';
 import { TenantSettingsService } from './tenant-settings.service';
+import { LegalService } from './legal.service';
 import { buildEmbedScript } from './public-embed';
 import { UploadsService } from '../uploads/uploads.service';
 import { TwaService } from '../twa/twa.service';
@@ -55,6 +57,8 @@ const configSchema = z
     landingHeadline: optionalText(120),
     landingCtaLabel: optionalText(40),
     landingCtaUrl: z.union([z.literal(''), linkTarget]).optional(),
+    fontHeading: z.union([z.literal(''), z.enum(BRAND_FONT_IDS)]).optional(),
+    fontBody: z.union([z.literal(''), z.enum(BRAND_FONT_IDS)]).optional(),
     featureFlags: z
       .object({ routerSelfService: z.boolean(), referrals: z.boolean(), campaigns: z.boolean() })
       .partial()
@@ -138,6 +142,15 @@ const bankSchema = z
   })
   .strict();
 
+const legalSchema = z
+  .object({
+    terms: z.string().max(60_000).nullable().optional(),
+    privacy: z.string().max(60_000).nullable().optional(),
+    requireAcceptance: z.boolean().optional(),
+    /** New version: subscribers are asked to accept again. */
+    publish: z.boolean().optional(),
+  })
+  .strict();
 const domainSchema = z.object({ hostname: z.string().trim().min(3).max(253) }).strict();
 
 @Controller()
@@ -145,6 +158,7 @@ export class TenantController {
   constructor(
     private readonly settings: TenantSettingsService,
     private readonly tenants: TenantResolver,
+    private readonly legal: LegalService,
     private readonly domains: CustomDomainsService,
     private readonly daraja: DarajaService,
     private readonly uploads: UploadsService,
@@ -158,6 +172,27 @@ export class TenantController {
   async publicTenant(@Req() req: Request) {
     const t = await this.tenants.require(req);
     return this.settings.publicProfile(t.id);
+  }
+
+  /** The ISP's terms of service and privacy policy (plain text) for its public pages. */
+  @Public()
+  @Get('public/legal')
+  async publicLegal(@Req() req: Request) {
+    const t = await this.tenants.require(req);
+    return { ispName: t.name, ...(await this.legal.get(t.id)) };
+  }
+
+  @RequirePermissions('settings.manage')
+  @Get('tenant/legal')
+  legalDocs(@CurrentStaff() s: StaffPrincipal) {
+    return this.legal.get(s.tenantId);
+  }
+
+  @RequirePermissions('settings.manage')
+  @Audit('settings.legal_update', 'tenant_legal')
+  @Put('tenant/legal')
+  setLegal(@CurrentStaff() s: StaffPrincipal, @Body(zBody(legalSchema)) b: z.infer<typeof legalSchema>) {
+    return this.legal.update(s.tenantId, b);
   }
 
   /** Alias preferred by the white-label SPA (`GET /public/tenant-branding`). */

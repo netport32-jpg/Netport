@@ -1,6 +1,7 @@
 import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import { OutageBanner } from "./OutageBanner";
 import { TechnicianVisitCard } from "./TechnicianVisitCard";
+import { TermsGate } from "./TermsGate";
 import {
   LayoutDashboard, CreditCard, Receipt, LifeBuoy, User, Bell, LogOut, Wifi, Gift, Activity,
 } from "lucide-react";
@@ -106,6 +107,7 @@ export function CustomerLayout() {
       </main>
 
       <BottomNav />
+      <TermsGate />
     </div>
   );
 }

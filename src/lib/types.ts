@@ -105,6 +105,16 @@ export interface Branding {
   landingHeadline?: string;
   landingCtaLabel?: string;
   landingCtaUrl?: string;
+  /** Brand font ids (src/lib/brand-fonts.ts); '' = NetPort's default. */
+  fontHeading?: string;
+  fontBody?: string;
+}
+
+export interface LegalSummary {
+  hasTerms: boolean;
+  hasPrivacy: boolean;
+  version: number;
+  requireAcceptance: boolean;
 }
 
 export interface TenantFeatures {
@@ -135,6 +145,7 @@ export interface PublicTenant {
   branding: Branding;
   features: TenantFeatures;
   auth?: TenantAuthSettings;
+  legal?: LegalSummary;
 }
 
 export interface Customer {

@@ -20,7 +20,7 @@ export default {
     },
     extend: {
       fontFamily: {
-        sans: ['"Archivo Variable"', '"Archivo Fallback"', "ui-sans-serif", "system-ui", "-apple-system", '"Segoe UI"', "Roboto", "sans-serif"],
+        sans: ["var(--font-body, 'Archivo Variable')", '"Archivo Variable"', '"Archivo Fallback"', "ui-sans-serif", "system-ui", "-apple-system", '"Segoe UI"', "Roboto", "sans-serif"],
         display: ['"Archivo Variable"', '"Archivo Fallback"', "ui-sans-serif", "system-ui", '"Segoe UI"', "sans-serif"],
         mono: ['"IBM Plex Mono"', "ui-monospace", '"SFMono-Regular"', "Menlo", "Consolas", "monospace"],
       },

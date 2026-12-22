@@ -15,7 +15,7 @@ import { toast } from "@/hooks/use-toast";
 
 export default function ProfilePage() {
   const { session, logout } = useAuth();
-  const { branding, flag } = useBranding();
+  const { branding, flag, legal } = useBranding();
   const navigate = useNavigate();
 
   const [fullName, setFullName] = useState(session?.user.fullName ?? "");
@@ -234,7 +234,9 @@ export default function ProfilePage() {
         </p>
         <div className="mt-3 flex flex-wrap gap-2">
           <Button variant="outline" asChild><Link to="/app/support">Ask about my data</Link></Button>
-          <Button variant="ghost" asChild><a href="/legal/privacy" target="_blank" rel="noreferrer">Privacy notice</a></Button>
+          {/* The ISP's own policy when it has written one; NetPort's notice otherwise. */}
+          <Button variant="ghost" asChild><a href={legal?.hasPrivacy ? "/privacy" : "/legal/privacy"} target="_blank" rel="noreferrer">Privacy notice</a></Button>
+          {legal?.hasTerms && <Button variant="ghost" asChild><a href="/terms" target="_blank" rel="noreferrer">Terms of service</a></Button>}
         </div>
       </section>
 

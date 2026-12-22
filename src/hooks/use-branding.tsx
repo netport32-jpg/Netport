@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api, currentTenantSlug, getPublicTenant, rememberTenantSlug } from "@/lib/api";
 import { applyBranding, clearBranding } from "@/lib/branding";
+import { applyBrandFonts, clearBrandFonts } from "@/lib/brand-fonts";
 import { detectHostContext, isTenantSurface } from "@/lib/tenant-host";
 import { useAuth } from "@/stores/auth";
 import type { PublicTenant, TenantAuthSettings, TenantFeatures } from "@/lib/types";
@@ -48,13 +49,17 @@ export function useBranding() {
 
   const noTenant = !signedInTenant && !needsPublicFetch;
   useEffect(() => {
-    if (noTenant) return clearBranding();
+    if (noTenant) {
+      clearBrandFonts();
+      return clearBranding();
+    }
     if (!data) return;
     applyBranding({
       primaryColor: data.branding.primaryColor,
       appName: data.branding.appName,
       logoUrl: data.branding.logoUrl,
     });
+    void applyBrandFonts({ body: data.branding.fontBody, heading: data.branding.fontHeading });
   }, [data, noTenant]);
 
   return {
@@ -67,6 +72,7 @@ export function useBranding() {
     tenant: data?.tenant ?? null,
     branding: data?.branding,
     features: data?.features,
+    legal: data?.legal,
     auth: data?.auth
       ? {
           ...DEFAULT_AUTH,

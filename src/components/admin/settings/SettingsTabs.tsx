@@ -3,9 +3,9 @@ import { Building2, CreditCard, Smartphone, MessageSquareText, ListChecks } from
 import { cn } from "@/lib/utils";
 
 export const SETTINGS_TABS = [
-  { id: "brand", label: "Business & brand", hint: "Name, logo, colour, support contacts", icon: Building2 },
+  { id: "brand", label: "Business & brand", hint: "Name, logo, colour, fonts, support contacts", icon: Building2 },
   { id: "payments", label: "Payments", hint: "M-Pesa, Paystack and bank accounts", icon: CreditCard },
-  { id: "app", label: "Customer app", hint: "Sign-in, features, website, Android, domain", icon: Smartphone },
+  { id: "app", label: "Customer app", hint: "Sign-in, features, website, Android, domain, terms", icon: Smartphone },
   { id: "messages", label: "Messages", hint: "Automatic messages, sender name, your SMS gateways", icon: MessageSquareText },
   { id: "rules", label: "Service rules", hint: "Package changes, grace, extra fields", icon: ListChecks },
 ] as const;

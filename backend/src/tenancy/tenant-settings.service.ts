@@ -22,6 +22,7 @@ import {
 import { encryptSecret, last4, randomToken } from '../common/crypto';
 import { badRequest, notFound } from '../common/errors';
 import { sanitizePlainText } from '../messaging/default-message-templates';
+import { LegalService } from './legal.service';
 import { UploadsService } from '../uploads/uploads.service';
 
 export interface BrandingDto {
@@ -36,6 +37,9 @@ export interface BrandingDto {
   landingHeadline: string;
   landingCtaLabel: string;
   landingCtaUrl: string;
+  /** Brand font ids (BRAND_FONT_IDS); '' = NetPort's default. */
+  fontHeading: string;
+  fontBody: string;
 }
 
 export interface CollectionAccountDto {
@@ -162,6 +166,7 @@ export class TenantSettingsService {
     private readonly db: DatabaseService,
     private readonly uploads: UploadsService,
     private readonly smsRouter: SmsRouter,
+    private readonly legal: LegalService,
   ) {}
 
   async publicProfile(tenantId: string) {
@@ -176,6 +181,7 @@ export class TenantSettingsService {
         branding: await this.branding(tenantId),
         features: await this.features(tenantId),
         auth: await this.authSettings(tenantId),
+        legal: await this.legal.summary(tenantId),
       };
     });
   }
@@ -280,6 +286,8 @@ export class TenantSettingsService {
       landingHeadline: b?.landingHeadline ?? '',
       landingCtaLabel: b?.landingCtaLabel ?? '',
       landingCtaUrl: b?.landingCtaUrl ?? '',
+      fontHeading: b?.fontHeading ?? '',
+      fontBody: b?.fontBody ?? '',
     };
   }
 
@@ -383,6 +391,8 @@ export class TenantSettingsService {
           b.landingCtaUrl = sanitizePlainText(raw, 500) || null;
         }
       }
+      if (patch.fontHeading !== undefined) b.fontHeading = patch.fontHeading || null;
+      if (patch.fontBody !== undefined) b.fontBody = patch.fontBody || null;
       if (b.appName === null) delete b.appName;
       if (b.primaryColor === null) delete b.primaryColor;
       if (Object.keys(b).length) await tx.update(tenantBranding).set(b).where(eq(tenantBranding.tenantId, tenantId));

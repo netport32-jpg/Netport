@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { SettingsTabs, SETTINGS_TABS, type SettingsTab } from "@/components/admin/settings/SettingsTabs";
+import { BrandFontsSection } from "@/components/admin/settings/BrandFontsSection";
+import { LegalSection } from "@/components/admin/settings/LegalSection";
 import { SectionHeader } from "@/components/admin/settings/SectionHeader";
 import { ServicePoliciesSection } from "@/components/admin/settings/ServicePoliciesSection";
 import { WebsiteInstallSection } from "@/components/admin/settings/WebsiteInstallSection";
@@ -499,6 +501,7 @@ export default function AdminSettingsPage() {
         />
         <ThemePreferenceControl />
       </article>
+      <BrandFontsSection heading={data.fontHeading} body={data.fontBody} />
 
       </>)}
 
@@ -510,6 +513,7 @@ export default function AdminSettingsPage() {
         tlsAutomationConfigured={!!data?.tlsAutomationConfigured}
       />
       <StatusPageSection slug={tenantSlug} />
+      <LegalSection slug={tenantSlug} />
       </>)}
 
       {tab === "messages" && (<>

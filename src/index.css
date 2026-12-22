@@ -211,6 +211,8 @@
   /* In-app headings use the UI face; marketing opts into .font-display. */
   h1, h2, h3, h4, h5 {
     letter-spacing: -0.012em;
+    /* An ISP's heading font (set by applyBrandFonts); otherwise the body face. */
+    font-family: var(--font-heading, inherit);
   }
 
   /* Links are underlined: the action colour alone doesn't say "link" when it is ink. */

@@ -38,8 +38,30 @@ export const tenantBranding = pgTable('tenant_branding', {
   landingHeadline: text('landing_headline'),
   landingCtaLabel: text('landing_cta_label'),
   landingCtaUrl: text('landing_cta_url'),
+  /** Brand font ids from BRAND_FONTS (self-hosted in the SPA); null = NetPort's Archivo. */
+  fontHeading: text('font_heading'),
+  fontBody: text('font_body'),
   updatedAt: updatedAt(),
 });
+
+/** The ISP's own terms of service and privacy policy (plain text), shown to its subscribers. */
+export const tenantLegal = pgTable(
+  'tenant_legal',
+  {
+    tenantId: uuid('tenant_id')
+      .primaryKey()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    terms: text('terms'),
+    privacy: text('privacy'),
+    /** Bumped when the ISP publishes a change that subscribers must accept again. */
+    version: integer('version').notNull().default(0),
+    /** Subscribers must accept the current version before using the app. */
+    requireAcceptance: boolean('require_acceptance').notNull().default(false),
+    publishedAt: ts('published_at'),
+    updatedAt: updatedAt(),
+  },
+  () => [check('tenant_legal_size_ck', sql`coalesce(length(terms), 0) <= 60000 and coalesce(length(privacy), 0) <= 60000`)],
+);
 
 /** Custom hostname pointing at the NetPort SPA (e.g. portal.acmeisp.co.ke). */
 export type CustomDomainStatus = 'pending' | 'active' | 'failed';
