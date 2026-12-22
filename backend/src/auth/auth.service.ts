@@ -176,6 +176,7 @@ export class AuthService {
         to: customer.email,
         subject: `Reset your ${tenant.name} password`,
         text: body,
+        buttonLabel: 'Reset password',
       });
     } else if (auth.allowSmsPasswordReset) {
       await this.deliverSubscriberAuthSms(tenant.id, customer.phone, body);
@@ -291,6 +292,7 @@ export class AuthService {
           to: input.email,
           subject: `Set your ${input.tenantName} password`,
           text,
+          buttonLabel: 'Set password',
         });
       } else if (auth.allowSmsPasswordReset) {
         await this.deliverSubscriberAuthSms(input.tenantId, input.phone, `Set your ${input.tenantName} password: ${link}`);
@@ -538,6 +540,7 @@ export class AuthService {
         to: input.email,
         subject: `You're invited to ${input.workspaceName} on NetPort`,
         text: `${input.inviterName} invited you to ${input.workspaceName}.\n\nSet your password here (magic invite link — expires in ${INVITE_TTL_HOURS} hours, single use):\n${link}\n\nAfter that, open your ISP portal or sign in at:\n${staffHint}\n\nInstall the portal as an app (PWA) from the tenant host — no custom domain required.\n\nIf you weren't expecting this, ignore this email.`,
+        buttonLabel: 'Accept invite',
       },
       `invite:${row.id}`,
     );
@@ -605,6 +608,7 @@ export class AuthService {
       to: email,
       subject: `Verify your email for ${workspaceName}`,
       text: `Welcome to NetPort!\n\nConfirm your email address to activate ${workspaceName}:\n${link}\n\nThis link expires in ${VERIFY_TTL_HOURS} hours.`,
+      buttonLabel: 'Verify email',
     });
   }
 
@@ -672,6 +676,7 @@ export class AuthService {
       to: target.email,
       subject: 'Reset your NetPort password',
       text: `Someone requested a password reset for your account.\n\nReset it here (expires in ${RESET_TTL_MINUTES} minutes, single use):\n${link}\n\nIf this wasn't you, you can ignore this email.`,
+      buttonLabel: 'Reset password',
     });
   }
 

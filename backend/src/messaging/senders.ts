@@ -2,6 +2,7 @@ import { Logger } from '@nestjs/common';
 import axios from 'axios';
 import nodemailer, { type Transporter } from 'nodemailer';
 import { env } from '../config/env';
+import { renderEmailHtml } from './email-html';
 
 export interface SmsMessage {
   to: string;
@@ -16,6 +17,8 @@ export interface EmailMessage {
   subject: string;
   text: string;
   html?: string;
+  /** Label of the button made from the first link on its own line (HTML part only). */
+  buttonLabel?: string;
 }
 
 export abstract class SmsSender {
@@ -80,7 +83,8 @@ export class SmtpEmail extends EmailSender {
     auth: env.SMTP_USER ? { user: env.SMTP_USER, pass: env.SMTP_PASS } : undefined,
   });
   async send(msg: EmailMessage): Promise<void> {
-    await this.transport.sendMail({ from: env.EMAIL_FROM, to: msg.to, subject: msg.subject, text: msg.text, html: msg.html });
+    const html = msg.html ?? renderEmailHtml(msg.text, msg.buttonLabel);
+    await this.transport.sendMail({ from: env.EMAIL_FROM, to: msg.to, subject: msg.subject, text: msg.text, html });
   }
 }
 

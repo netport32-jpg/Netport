@@ -11,11 +11,11 @@
     },
     {
       "source": "/hotspot/:path*",
-      "destination": "/portal.html"
+      "destination": "/portal"
     },
     {
       "source": "/((?!assets/|.*\\.[a-z0-9]+$).*)",
-      "destination": "/index.html"
+      "destination": "/"
     }
   ],
   "headers": [
