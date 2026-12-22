@@ -207,3 +207,62 @@ export interface PlatformIspPayment {
   createdAt: string;
   paidAt?: string;
 }
+
+// ---------------------------------------------------------------- Resale: NetPort's SMS providers and profit
+
+export interface PlatformSmsProvider {
+  id: string;
+  provider: string;
+  providerName: string;
+  name: string;
+  priority: number;
+  enabled: boolean;
+  costKesPerSegment: number;
+  senderId: string | null;
+  config: Record<string, string>;
+  secretsHint: string | null;
+  resting: boolean;
+  consecutiveFailures: number;
+  lastOkAt: string | null;
+  lastError: string | null;
+  lastErrorAt: string | null;
+}
+
+export interface SmsProviderInput {
+  provider?: string;
+  name?: string;
+  priority?: number;
+  enabled?: boolean;
+  costKesPerSegment?: number;
+  senderId?: string | null;
+  config?: Record<string, string>;
+  secrets?: Record<string, string>;
+}
+
+interface ProfitTotals { revenueKes: number; costKes: number; profitKes: number }
+
+export interface ResaleProfit {
+  days: number;
+  sms: ProfitTotals & {
+    segments: number;
+    tenants: (ProfitTotals & { tenantId: string; name: string; segments: number })[];
+    providers: { provider: string; messages: number; segments: number; cost: number }[];
+  };
+  ai: ProfitTotals & { markup: number; kesPerUsd: number; tenants: (ProfitTotals & { tenantId: string; name: string; conversations: number })[] };
+  cashInKes: Partial<Record<"sms_credits" | "ai_credits", { amountKes: number; payments: number }>>;
+}
+
+export const resaleApi = {
+  listProviders: () =>
+    api.get<{
+      catalog: { key: string; name: string; docsUrl: string; fields: { key: string; label: string; secret: boolean; required: boolean; help?: string }[]; senderRequired: boolean }[];
+      gateways: PlatformSmsProvider[];
+      fallback: string;
+    }>("/platform/resale/sms-providers"),
+  addProvider: (body: SmsProviderInput) => api.post<PlatformSmsProvider>("/platform/resale/sms-providers", body),
+  updateProvider: (id: string, body: SmsProviderInput) => api.put<PlatformSmsProvider>(`/platform/resale/sms-providers/${encodeURIComponent(id)}`, body),
+  removeProvider: (id: string) => api.del<{ removed: boolean }>(`/platform/resale/sms-providers/${encodeURIComponent(id)}`),
+  testProvider: (id: string, to: string) =>
+    api.post<{ ok: boolean; error: string | null; providerMessageId: string | null }>(`/platform/resale/sms-providers/${encodeURIComponent(id)}/test`, { to }),
+  profit: (days: number) => api.get<ResaleProfit>("/platform/resale/profit", { days }),
+};

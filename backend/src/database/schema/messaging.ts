@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { boolean, index, integer, jsonb, pgTable, text, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { boolean, doublePrecision, index, integer, jsonb, pgTable, text, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { createdAt, pk, ts, updatedAt } from './_common';
 import { tenants } from './platform';
 import { customers } from './billing';
@@ -20,7 +20,7 @@ export const tenantMessageBalances = pgTable('tenant_message_balances', {
   /** Alert when balance falls to or below this (admin banner + owner email). */
   lowThreshold: integer('low_threshold').notNull().default(100),
   /** Flat KES charged per segment when platform credits the wallet (display / ledger). */
-  priceKesPerSegment: integer('price_kes_per_segment').notNull().default(1),
+  priceKesPerSegment: doublePrecision('price_kes_per_segment').notNull().default(0.6),
   /** Last time a low-balance alert was emailed (debounce). */
   lowAlertSentAt: ts('low_alert_sent_at'),
   updatedAt: updatedAt(),
@@ -48,7 +48,7 @@ export const tenantMessageLedger = pgTable(
     reason: text('reason').$type<MessageLedgerReason>().notNull(),
     segments: integer('segments').notNull(),
     /** KES associated with the entry (top-up payment or segments × price on debit). */
-    kesAmount: integer('kes_amount').notNull().default(0),
+    kesAmount: doublePrecision('kes_amount').notNull().default(0),
     balanceAfter: integer('balance_after').notNull(),
     refType: text('ref_type'),
     refId: uuid('ref_id'),
@@ -96,6 +96,8 @@ export const messageDeliveryLogs = pgTable(
     /** One key per logical message: failover attempts share it and it is never sent twice. */
     messageKey: text('message_key'),
     attempt: integer('attempt').notNull().default(1),
+    /** What the message cost NetPort (platform providers only), KES. */
+    costKes: doublePrecision('cost_kes'),
     /** Delivery report from the provider (delivered / failed / provider's own word). */
     dlrStatus: text('dlr_status'),
     dlrAt: ts('dlr_at'),
@@ -213,3 +215,29 @@ export const marketingConsentEvents = pgTable(
   (t) => [
     index('marketing_consent_events_customer_id_fk_idx').on(t.customerId),index('marketing_consent_events_customer_idx').on(t.tenantId, t.customerId, t.createdAt)],
 );
+
+/**
+ * NetPort's own SMS providers for the messages we resell (Texin, TalkSasa, ...). Tried in
+ * priority order with failover; the environment provider (Africa's Talking) is the last resort.
+ * `cost_kes_per_segment` is what the provider charges us, so every message records its margin.
+ */
+export const platformSmsGateways = pgTable('platform_sms_gateways', {
+  id: pk(),
+  provider: text('provider').notNull(),
+  name: text('name').notNull(),
+  priority: integer('priority').notNull().default(100),
+  enabled: boolean('enabled').notNull().default(true),
+  costKesPerSegment: doublePrecision('cost_kes_per_segment').notNull().default(0),
+  senderId: text('sender_id'),
+  config: jsonb('config').$type<Record<string, string>>().notNull().default({}),
+  /** JSON of secret values, AES-GCM with the fixed context "platform". */
+  secretsEnc: text('secrets_enc'),
+  secretsHint: text('secrets_hint'),
+  consecutiveFailures: integer('consecutive_failures').notNull().default(0),
+  cooldownUntil: ts('cooldown_until'),
+  lastOkAt: ts('last_ok_at'),
+  lastError: text('last_error'),
+  lastErrorAt: ts('last_error_at'),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});

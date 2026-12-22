@@ -213,7 +213,9 @@ const schema = z
     ASSISTANT_ADVANCED_MODEL: z.string().default('claude-opus-5-5'),
     /** Credits are KES cents: provider cost (USD) × this rate × markup. */
     ASSISTANT_KES_PER_USD: z.coerce.number().positive().default(130),
-    ASSISTANT_MARKUP: z.coerce.number().min(1).max(5).default(1.25),
+    /** What Africa's Talking (the last-resort SMS provider) charges NetPort per segment, KES. */
+    PLATFORM_SMS_FALLBACK_COST_KES: z.coerce.number().min(0).max(10).default(0.8),
+    ASSISTANT_MARKUP: z.coerce.number().min(1).max(5).default(1.5),
     ASSISTANT_HTTP_TIMEOUT_MS: z.coerce.number().int().min(5000).default(60000),
 
     /** Raw RADIUS sessions kept this long, then rolled into monthly totals (§20). */

@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Post } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
 import { z } from 'zod';
 import { Audit, CurrentStaff, Principals, RequirePermissions } from '../common/decorators';
 import type { StaffPrincipal } from '../common/principal';
@@ -22,7 +22,7 @@ import { PlatformPaymentsService } from './platform-payments.service';
 import { PlatformLifecycleService } from './platform-lifecycle.service';
 import { SaasInvoicingService } from './saas-invoicing.service';
 import { computePlatformFeeKes, currentNairobiMonthStart, resolveTenantBilling, toPlatformPlanDto } from './saas-billing.rules';
-import { CHECKOUT_REFERENCE, MIN_SMS_TOPUP_KES } from './platform-payments.service';
+import { CHECKOUT_REFERENCE, MIN_AI_TOPUP_KES, MIN_SMS_TOPUP_KES } from './platform-payments.service';
 
 const tier = z.enum(['starter', 'growth', 'scale', 'enterprise']);
 const claimProvider = z.enum(['mpesa', 'bank']);
@@ -33,6 +33,7 @@ const smsAmount = z
     amountKes: z.coerce.number().int().min(MIN_SMS_TOPUP_KES).max(1_000_000).optional(),
   })
   .strict();
+const aiAmount = z.object({ amountKes: z.coerce.number().int().min(MIN_AI_TOPUP_KES).max(1_000_000) });
 const oneAmount = (v: { segments?: number; amountKes?: number }) => (v.segments === undefined) !== (v.amountKes === undefined);
 const smsBody = smsAmount.refine(oneAmount, { message: 'Give either segments or amountKes' });
 const claimFields = { provider: claimProvider, reference: z.string().trim().min(2).max(60), note: z.string().trim().max(500).optional() };
@@ -229,6 +230,35 @@ export class SaasBillingController {
     @Body(zBody(smsAmount.extend({ phone: zPhone }).strict().refine(oneAmount, { message: 'Give either segments or amountKes' }))) b: SmsAmount & { phone: string },
   ) {
     return this.payments.stkBuySms(s, b);
+  }
+
+  // ---- Assistant (AI) credits: pay NetPort, credits land automatically once the payment is confirmed ----
+
+  @RequirePermissions('billing.manage')
+  @Get('ai-credits/quote')
+  quoteAi(@Query(zBody(aiAmount)) q: { amountKes: number }) {
+    return this.payments.quote('', { kind: 'ai_credits', amountKes: q.amountKes }).then((r) => ({ amountKes: r.amountKes, credits: r.segments ?? 0, worthKes: (r.segments ?? 0) / 100 }));
+  }
+
+  @RequirePermissions('billing.manage')
+  @Audit('saas.ai_stk', 'platform_payment')
+  @Post('ai-credits/stk')
+  stkAi(@CurrentStaff() s: StaffPrincipal, @Body(zBody(aiAmount.extend({ phone: zPhone }).strict())) b: { amountKes: number; phone: string }) {
+    return this.payments.stkBuyAi(s, b);
+  }
+
+  @RequirePermissions('billing.manage')
+  @Audit('saas.ai_checkout', 'platform_payment')
+  @Post('ai-credits/checkout')
+  checkoutAi(@CurrentStaff() s: StaffPrincipal, @Body(zBody(aiAmount.strict())) b: { amountKes: number }) {
+    return this.payments.startCheckout(s, { kind: 'ai_credits', amountKes: b.amountKes });
+  }
+
+  @RequirePermissions('billing.manage')
+  @Audit('saas.ai_claim', 'platform_payment')
+  @Post('ai-credits/claim')
+  claimAi(@CurrentStaff() s: StaffPrincipal, @Body(zBody(aiAmount.extend(claimFields).strict())) b: { amountKes: number } & Claim) {
+    return this.payments.claimAiCredits(s, b);
   }
 
   /** Card / M-Pesa / bank on Paystack's page for an invoice. Returns the page to open. */

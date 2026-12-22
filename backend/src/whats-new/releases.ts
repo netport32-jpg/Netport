@@ -15,6 +15,20 @@ export interface ReleaseNote {
 
 export const RELEASES: ReleaseNote[] = [
   {
+    id: '2026-12-credits-whatsapp-providers',
+    date: '2026-12-23T09:00:00+03:00',
+    title: 'Cheaper SMS, buy assistant credit yourself, WhatsApp through 360dialog or Twilio',
+    audience: 'isp',
+    impact: 'money',
+    items: [
+      { text: 'SMS through NetPort now cost KES 0.60 instead of KES 1. Top up KES 1,000 or more for 3% extra SMS, 5,000 for 6%, 10,000 for 10%. If one of our SMS providers is down, messages go through the next one automatically.', link: '/admin/billing/sms' },
+      { text: 'Buy assistant credit yourself with M-Pesa, card or bank. It is added as soon as the payment is confirmed. KES 2,000 or more gets 2% extra, 5,000 gets 5%, 10,000 gets 8%.', link: '/admin/assistant' },
+      { text: 'Connect WhatsApp through 360dialog or Twilio if your number is already there, as well as directly with Meta.', link: '/admin/assistant' },
+      { text: 'When a customer says "I paid but it didn\'t reflect", the assistant checks the M-Pesa code, asks M-Pesa again about prompts still waiting, finds payments sent with a wrong account number, and files the rest for your team with a ticket. The customer gets an SMS when it is credited.' },
+      { text: 'Uploaded logos now show as a picture in settings, and are no longer lost when NetPort updates.', link: '/admin/settings' },
+    ],
+  },
+  {
     id: '2026-12-payment-methods-push',
     date: '2026-12-23T01:00:00+03:00',
     title: 'More ways to get paid, phone notifications, fairer ratings',
@@ -23,7 +37,7 @@ export const RELEASES: ReleaseNote[] = [
       { text: 'Online payments: connect Paystack, Flutterwave, Pesapal, PayPal, Stripe or DPO Pay with your own keys, and customers can pay by card, mobile money, PayPal and more. Each payment is credited as soon as the provider confirms it.', link: '/admin/settings' },
       { text: 'Other ways to pay: add Airtel Money, T-Kash, bank paybills, PesaLink, Wise, Sendwave, WorldRemit, Western Union, USDT, cash at your office and more. Customers see the details and send you their transaction code to approve.', link: '/admin/settings' },
       { text: 'Customers can turn on phone notifications in the app. Payments, outages and support replies reach their phone even when the app is closed, and the bell shows how many are unread.' },
-      { text: 'Team ratings are harder to fake: each customer has one vote per person, only ratings from customers that person really served count, and ratings given on the spot are marked.', link: '/admin/team' },
+      { text: 'Team ratings are harder to fake: each customer has one vote per person, only ratings from customers that person really served count, and ratings given on the spot are marked.', link: '/admin/analytics/team' },
       { text: 'Developer API: create customers and record payments through /v1.', link: '/admin/developers' },
     ],
   },

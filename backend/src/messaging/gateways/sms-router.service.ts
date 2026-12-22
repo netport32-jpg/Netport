@@ -19,6 +19,7 @@ import { resolveSmsSender } from '../sms-resolve';
 import { SmsGatewayClient } from './gateway.client';
 import type { HttpSmsSpec } from './gateway-spec';
 import { specFor } from './presets';
+import { PlatformSmsService } from './platform-sms.service';
 
 export interface OutboundSms {
   tenantId: string | null;
@@ -100,6 +101,7 @@ export class SmsRouter {
     private readonly credits: MessagingCreditsService,
     private readonly platform: SmsSender,
     private readonly client: SmsGatewayClient,
+    private readonly platformSms: PlatformSmsService,
   ) {}
 
   /** Drop the cached route after a gateway or setting changes (other processes refresh within 30 s). */
@@ -192,16 +194,23 @@ export class SmsRouter {
       }
       ledgerId = reserved.billed ? reserved.ledgerId : null;
     }
-    try {
-      const sender = msg.tenantId ? resolveSmsSender(tenantSender) : (msg.senderId ?? resolveSmsSender(null));
-      const result = await this.platform.send({ to: msg.to, message: msg.message, senderId: sender });
-      await this.credits.logDelivery({ ...base, status: 'sent', providerMessageId: result.providerMessageId, ledgerId });
-      return { sent: true, segments, via: this.platform.name, providerMessageId: result.providerMessageId };
-    } catch (err) {
-      if (ledgerId && msg.tenantId) await this.credits.refund(msg.tenantId, segments, { note: 'Refund after SMS delivery failure', relatedType: msg.relatedType ?? undefined, relatedId: msg.relatedId ?? undefined });
-      await this.credits.logDelivery({ ...base, status: 'failed', error: err instanceof Error ? err.message.slice(0, 300) : 'send failed', ledgerId });
-      return { sent: false, segments, via: null, reason: 'delivery_failed' };
-    }
+    const sender = msg.tenantId ? resolveSmsSender(tenantSender) : (msg.senderId ?? resolveSmsSender(null));
+    // NetPort's providers in order (Texin, TalkSasa, ...), then the environment provider; every attempt is logged.
+    const won = await this.platformSms.send({ to: msg.to, message: msg.message, senderId: sender, ref: key }, (a, n) =>
+      this.credits.logDelivery({
+        ...base,
+        provider: a.provider,
+        attempt: attempt + n - 1,
+        status: a.ok ? 'sent' : 'failed',
+        providerMessageId: a.providerMessageId ?? undefined,
+        error: a.error,
+        ledgerId,
+        costKes: a.ok && a.costKes != null ? a.costKes * segments : null,
+      }),
+    );
+    if (won) return { sent: true, segments, via: won.provider, providerMessageId: won.providerMessageId ?? undefined };
+    if (ledgerId && msg.tenantId) await this.credits.refund(msg.tenantId, segments, { note: 'Refund after SMS delivery failure', relatedType: msg.relatedType ?? undefined, relatedId: msg.relatedId ?? undefined });
+    return { sent: false, segments, via: null, reason: 'delivery_failed' };
   }
 
   /** Healthy gateways first (in priority order); resting ones only as a last resort. */

@@ -191,7 +191,7 @@ export const platformInvoices = pgTable(
   ],
 );
 
-export type PlatformPaymentKind = 'saas_invoice' | 'sms_credits' | 'plan_start';
+export type PlatformPaymentKind = 'saas_invoice' | 'sms_credits' | 'plan_start' | 'ai_credits';
 export type PlatformPaymentStatus = 'pending_approval' | 'processing' | 'success' | 'failed' | 'rejected';
 export type PlatformPaymentMethodKind = 'claim' | 'stk' | 'manual' | 'checkout';
 export type PlatformPaymentProvider = 'mpesa' | 'bank' | 'manual' | 'paystack';
@@ -210,7 +210,7 @@ export const platformPayments = pgTable(
     method: text('method').$type<PlatformPaymentMethodKind>().notNull(),
     provider: text('provider').$type<PlatformPaymentProvider>().notNull(),
     amountKes: integer('amount_kes').notNull(),
-    /** SMS credit purchase size (segments). */
+    /** Units bought: SMS segments, or assistant credits (KES cents) for ai_credits. */
     segments: integer('segments'),
     providerReceipt: text('provider_receipt'),
     checkoutRequestId: text('checkout_request_id'),

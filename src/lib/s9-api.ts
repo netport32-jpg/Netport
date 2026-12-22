@@ -267,6 +267,11 @@ export const creditsToKes = (credits: number) => credits / 100;
 
 // ---------------------------------------------------------------- WhatsApp (§19.1)
 
+export type WhatsappProvider = "meta" | "dialog360" | "twilio";
+export type WhatsappProviderConnect =
+  | { provider: "dialog360"; apiKey: string; displayPhone: string }
+  | { provider: "twilio"; accountSid: string; authToken: string; fromNumber: string };
+
 export type WhatsappStatus =
   | { connected: false; available: boolean; appId: string | null; configId: string | null; graphVersion: string }
   | {
@@ -276,9 +281,12 @@ export type WhatsappStatus =
       configId: string | null;
       graphVersion: string;
       status: "connected" | "error" | "disconnected";
+      provider: WhatsappProvider;
+      /** 360dialog / Twilio: where the provider sends messages (Twilio needs it pasted in). */
+      webhookUrl: string | null;
       displayPhone: string | null;
       verifiedName: string | null;
-      wabaId: string;
+      wabaId: string | null;
       phoneNumberId: string;
       lastError: string | null;
       connectedAt: string;
@@ -288,6 +296,7 @@ export type WhatsappStatus =
 export const whatsappApi = {
   status: () => api.get<WhatsappStatus>("/whatsapp"),
   connect: (body: { code: string; wabaId: string; phoneNumberId: string; businessId?: string }) => api.post<WhatsappStatus>("/whatsapp/connect", body),
+  connectProvider: (body: WhatsappProviderConnect) => api.post<WhatsappStatus>("/whatsapp/connect-provider", body),
   disconnect: () => api.del<WhatsappStatus>("/whatsapp"),
 };
 

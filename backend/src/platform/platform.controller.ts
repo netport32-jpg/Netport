@@ -162,12 +162,12 @@ export class PlatformController {
           .object({
             tenantId: z.uuid().optional(),
             status: z.enum(['pending_approval', 'processing', 'success', 'failed', 'rejected']).optional(),
-            kind: z.enum(['saas_invoice', 'sms_credits', 'plan_start']).optional(),
+            kind: z.enum(['saas_invoice', 'sms_credits', 'plan_start', 'ai_credits']).optional(),
           })
           .strict(),
       ),
     )
-    q: { tenantId?: string; status?: 'pending_approval' | 'processing' | 'success' | 'failed' | 'rejected'; kind?: 'saas_invoice' | 'sms_credits' | 'plan_start' },
+    q: { tenantId?: string; status?: 'pending_approval' | 'processing' | 'success' | 'failed' | 'rejected'; kind?: 'saas_invoice' | 'sms_credits' | 'plan_start' | 'ai_credits' },
   ) {
     return listOf(await this.payments.list(q));
   }
@@ -495,7 +495,7 @@ export class PlatformController {
       zBody(
         z
           .object({
-            priceKesPerSegment: z.coerce.number().int().min(0).max(100).optional(),
+            priceKesPerSegment: z.coerce.number().min(0.05).max(100).transform((v) => Math.round(v * 100) / 100).optional(),
             lowThreshold: z.coerce.number().int().min(0).max(1_000_000).optional(),
           })
           .strict(),

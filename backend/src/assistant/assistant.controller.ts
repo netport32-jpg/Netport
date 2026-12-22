@@ -43,6 +43,11 @@ const inboxQuery = zPageQuery
   })
   .strict();
 
+const waPhone = z.string().trim().regex(/^\+?\d{9,15}$/, 'Use the full number, e.g. +254712345678');
+const providerConnectSchema = z.discriminatedUnion('provider', [
+  z.object({ provider: z.literal('dialog360'), apiKey: z.string().trim().min(10).max(300), displayPhone: waPhone }).strict(),
+  z.object({ provider: z.literal('twilio'), accountSid: z.string().trim().regex(/^AC[0-9a-fA-F]{32}$/, 'Account SID starts with AC'), authToken: z.string().trim().min(16).max(100), fromNumber: waPhone }).strict(),
+]);
 const connectSchema = z
   .object({
     code: z.string().min(10).max(2000),
@@ -121,6 +126,16 @@ export class WhatsappController {
   @Post('connect')
   connect(@CurrentStaff() s: StaffPrincipal, @Body(zBody(connectSchema)) b: z.infer<typeof connectSchema>) {
     return this.whatsapp.connect(s.tenantId, s.id, b);
+  }
+
+  /** A number the ISP already has at 360dialog or Twilio (instead of Meta's Embedded Signup). */
+  @RequirePermissions('assistant.manage')
+  @RequireStepUp()
+  @Audit('whatsapp.connect_provider', 'whatsapp_connection')
+  @Throttle({ default: { limit: 10, ttl: 3_600_000 } })
+  @Post('connect-provider')
+  connectProvider(@CurrentStaff() s: StaffPrincipal, @Body(zBody(providerConnectSchema)) b: z.infer<typeof providerConnectSchema>) {
+    return this.whatsapp.connectProvider(s.tenantId, s.id, b);
   }
 
   @RequirePermissions('assistant.manage')

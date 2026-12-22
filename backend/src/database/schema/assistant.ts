@@ -21,13 +21,18 @@ export type WhatsappStatus = 'connected' | 'error' | 'disconnected';
  * `phone_number_id` is globally unique: the inbound webhook names it, and that alone
  * routes the message to exactly one tenant (§19.3 point 1).
  */
+export type WhatsappProvider = 'meta' | 'dialog360' | 'twilio';
+
 export const whatsappConnections = pgTable(
   'whatsapp_connections',
   {
     tenantId: uuid('tenant_id')
       .primaryKey()
       .references(() => tenants.id, { onDelete: 'cascade' }),
-    wabaId: text('waba_id').notNull(),
+    /** meta = Cloud API through Embedded Signup; dialog360 / twilio = the ISP's account there. */
+    provider: text('provider').$type<WhatsappProvider>().notNull().default('meta'),
+    /** Meta only. */
+    wabaId: text('waba_id'),
     phoneNumberId: text('phone_number_id').notNull(),
     businessId: text('business_id'),
     displayPhone: text('display_phone'),
@@ -36,6 +41,10 @@ export const whatsappConnections = pgTable(
     tokenEnc: text('token_enc').notNull(),
     /** Two-step verification PIN we set when registering the number (encrypted). */
     pinEnc: text('pin_enc'),
+    /** Per-connection webhook path for 360dialog and Twilio (Meta uses one signed URL). */
+    webhookToken: text('webhook_token'),
+    /** Non-secret provider settings, e.g. Twilio account SID and sender number. */
+    config: jsonb('config').$type<Record<string, string>>().notNull().default({}),
     status: text('status').$type<WhatsappStatus>().notNull().default('connected'),
     lastError: text('last_error'),
     connectedById: uuid('connected_by_id'),

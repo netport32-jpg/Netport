@@ -11,6 +11,7 @@ import { MessagingService } from './messaging/messaging.service';
 import { TemplatesService } from './messaging/templates.service';
 import { SmsGatewayClient } from './messaging/gateways/gateway.client';
 import { SmsRouter } from './messaging/gateways/sms-router.service';
+import { PlatformSmsService } from './messaging/gateways/platform-sms.service';
 import { ConsentService } from './messaging/consent.service';
 import { EmailSender, SmsSender, emailSenderFromEnv, smsSenderFromEnv } from './messaging/senders';
 import { BullQueueService, InMemoryQueueService, QueueService } from './queues/queue.service';
@@ -29,6 +30,7 @@ import { BullQueueService, InMemoryQueueService, QueueService } from './queues/q
     MessagingCreditsService,
     SmsGatewayClient,
     SmsRouter,
+    PlatformSmsService,
     ConsentService,
     MessagingService,
     { provide: SmsSender, useFactory: smsSenderFromEnv },
@@ -46,6 +48,7 @@ import { BullQueueService, InMemoryQueueService, QueueService } from './queues/q
     MessagingCreditsService,
     SmsGatewayClient,
     SmsRouter,
+    PlatformSmsService,
     ConsentService,
     MessagingService,
     SmsSender,

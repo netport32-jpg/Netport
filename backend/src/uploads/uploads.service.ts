@@ -1,9 +1,12 @@
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
-import { createReadStream, existsSync, mkdirSync, readFileSync, writeFileSync, type ReadStream } from 'node:fs';
+import { eq } from 'drizzle-orm';
+import { existsSync, readFileSync } from 'node:fs';
 import { join, extname } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { env } from '../config/env';
 import { badRequest } from '../common/errors';
+import { DatabaseService } from '../database/database.service';
+import { storedFiles } from '../database/schema';
 
 const ALLOWED_MIME: Record<string, string> = {
   'image/png': '.png',
@@ -37,12 +40,29 @@ export class UploadsService implements OnModuleInit {
   private readonly log = new Logger(UploadsService.name);
   private localRoot = '';
 
+  constructor(private readonly db: DatabaseService) {}
+
   onModuleInit() {
     this.localRoot = env.UPLOAD_DIR || join(process.cwd(), 'uploads');
-    if (!env.S3_BUCKET) {
-      mkdirSync(this.localRoot, { recursive: true });
-      this.log.log(`Local uploads dir: ${this.localRoot}`);
-    }
+    if (!this.s3Enabled()) this.log.log('No S3 bucket: uploads are kept in the database');
+  }
+
+  /**
+   * Without S3, files live in Postgres: the server's own disk is wiped on every deploy, which
+   * made logos and job photos disappear. Logos are small, so this is cheap.
+   */
+  private async putDb(tenantId: string, key: string, body: Buffer, contentType: string) {
+    await this.db.asSystem((tx) => tx.insert(storedFiles).values({ key, tenantId, contentType, size: body.length, body }).onConflictDoNothing());
+  }
+
+  private async getStored(key: string): Promise<{ body: Buffer; contentType: string } | null> {
+    const [row] = await this.db.asSystem((tx) => tx.select({ body: storedFiles.body, contentType: storedFiles.contentType }).from(storedFiles).where(eq(storedFiles.key, key)));
+    if (row) return { body: row.body, contentType: row.contentType };
+    // Files written to disk before uploads moved into the database (development machines).
+    const abs = join(this.localRoot, ...key.split('/'));
+    if (!abs.startsWith(this.localRoot) || !existsSync(abs)) return null;
+    const ext = extname(abs).toLowerCase();
+    return { body: readFileSync(abs), contentType: Object.entries(ALLOWED_MIME).find(([, e]) => e === ext)?.[0] ?? 'application/octet-stream' };
   }
 
   publicUrlFor(key: string): string {
@@ -63,26 +83,16 @@ export class UploadsService implements OnModuleInit {
     const token = randomBytes(12).toString('hex');
     const key = `tenants/${tenantId}/logo-${token}${ALLOWED_MIME[type]}`;
 
-    if (this.s3Enabled()) {
-      await this.putS3(key, file.buffer, type);
-    } else {
-      const abs = join(this.localRoot, ...key.split('/'));
-      mkdirSync(join(abs, '..'), { recursive: true });
-      writeFileSync(abs, file.buffer);
-    }
+    if (this.s3Enabled()) await this.putS3(key, file.buffer, type);
+    else await this.putDb(tenantId, key, file.buffer, type);
 
     return { key, publicUrl: this.publicUrlFor(key), contentType: type, size: file.size };
   }
 
-  /** Resolve a stored key to a readable stream (local only). S3 keys are served via public URL. */
-  openLocal(key: string): { stream: ReadStream; contentType: string } | null {
-    if (!/^[a-zA-Z0-9/._-]+$/.test(key) || key.includes('..')) return null;
-    const abs = join(this.localRoot, ...key.split('/'));
-    if (!abs.startsWith(this.localRoot) || !existsSync(abs)) return null;
-    const ext = extname(abs).toLowerCase();
-    const contentType =
-      Object.entries(ALLOWED_MIME).find(([, e]) => e === ext)?.[0] ?? 'application/octet-stream';
-    return { stream: createReadStream(abs), contentType };
+  /** A public upload (logos only: `tenants/{id}/logo-{random}.{ext}`). S3 files are served from the bucket. */
+  async openPublic(key: string): Promise<{ body: Buffer; contentType: string } | null> {
+    if (!/^tenants\/[0-9a-f-]{36}\/logo-[0-9a-f]{24}\.(png|jpg|webp)$/.test(key)) return null;
+    return this.getStored(key);
   }
 
   private s3Enabled() {
@@ -147,11 +157,7 @@ export class UploadsService implements OnModuleInit {
     if (!/^[a-z0-9/-]+$/.test(folder)) throw badRequest('UPLOAD_FOLDER', 'Invalid folder');
     const key = `private/${tenantId}/${folder}/${randomBytes(12).toString('hex')}${ALLOWED_MIME[type]}`;
     if (this.s3Enabled()) await this.putS3(key, file.buffer, type);
-    else {
-      const abs = join(this.localRoot, ...key.split('/'));
-      mkdirSync(join(abs, '..'), { recursive: true });
-      writeFileSync(abs, file.buffer);
-    }
+    else await this.putDb(tenantId, key, file.buffer, type);
     return { key, contentType: type, size: file.size };
   }
 
@@ -164,8 +170,7 @@ export class UploadsService implements OnModuleInit {
       const res = await this.s3('GET', key);
       return res.ok ? { body: Buffer.from(await res.arrayBuffer()), contentType } : null;
     }
-    const abs = join(this.localRoot, ...key.split('/'));
-    if (!abs.startsWith(this.localRoot) || !existsSync(abs)) return null;
-    return { body: readFileSync(abs), contentType };
+    const stored = await this.getStored(key);
+    return stored ? { body: stored.body, contentType } : null;
   }
 }

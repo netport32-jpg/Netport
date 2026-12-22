@@ -363,7 +363,7 @@ function SmsBalanceField({ tenantId }: { tenantId: string }) {
           {data?.lowBalance ? (
             <p className="mt-0.5 text-xs text-warning">Below threshold ({data.lowThreshold})</p>
           ) : (
-            <p className="mt-0.5 text-xs text-muted-foreground">KES {data?.priceKesPerSegment ?? "—"} / segment</p>
+            <p className="mt-0.5 text-xs text-muted-foreground">KES {data?.priceKesPerSegment?.toFixed(2) ?? "—"} / segment</p>
           )}
         </>
       )}

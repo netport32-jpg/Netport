@@ -20,7 +20,8 @@ import { countSmsSegments, estimateSmsSegments, maskDestination } from './sms-se
 
 export { countSmsSegments, estimateSmsSegments, maskDestination };
 
-const DEFAULT_PRICE_KES = 1;
+/** What ISPs pay per SMS segment unless the platform owner sets their own price. */
+const DEFAULT_PRICE_KES = 0.6;
 const DEFAULT_LOW_THRESHOLD = 100;
 /** Debounce low-balance emails (6 hours). */
 const LOW_ALERT_COOLDOWN_MS = 6 * 60 * 60 * 1000;
@@ -72,6 +73,8 @@ export interface DeliveryLogInput {
   gatewayId?: string | null;
   messageKey?: string | null;
   attempt?: number;
+  /** What NetPort paid the provider for this message, KES. */
+  costKes?: number | null;
 }
 
 /**
@@ -387,6 +390,7 @@ export class MessagingCreditsService {
           gatewayId: input.gatewayId ?? null,
           messageKey: input.messageKey ?? null,
           attempt: input.attempt ?? 1,
+          costKes: input.costKes ?? null,
         })
         // A second 'sent' row for the same message key loses the race: the first one stands.
         .onConflictDoNothing(),
@@ -480,7 +484,7 @@ export class MessagingCreditsService {
         .select({
           tenantId: tenantMessageLedger.tenantId,
           segments: sql<number>`coalesce(sum(${tenantMessageLedger.segments}), 0)::int`,
-          kesAmount: sql<number>`coalesce(sum(${tenantMessageLedger.kesAmount}), 0)::int`,
+          kesAmount: sql<number>`coalesce(sum(${tenantMessageLedger.kesAmount}), 0)::float8`,
           entries: count(),
         })
         .from(tenantMessageLedger)

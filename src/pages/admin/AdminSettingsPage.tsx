@@ -95,6 +95,9 @@ import { toast } from "@/hooks/use-toast";
 import { useAuth } from "@/stores/auth";
 import { OnlineGatewaysSection, OtherWaysToPaySection } from "@/components/settings/PaymentMethodsSections";
 
+/** Logos uploaded here are served by our API; their address is not something to show or edit. */
+const isUploadedLogo = (url: string | null | undefined) => !!url && url.includes("/public/uploads/");
+
 export default function AdminSettingsPage() {
   const qc = useQueryClient();
   const { data, isLoading } = useQuery({
@@ -292,9 +295,25 @@ export default function AdminSettingsPage() {
             </Field>
             <Field label="Logo">
               <div className="flex flex-col gap-2">
+                {previewLogo && (
+                  <div className="flex items-center gap-3 rounded-lg border border-border bg-surface-sunken p-2">
+                    <img src={previewLogo} alt="Your logo" className="h-10 w-10 rounded object-contain" />
+                    <span className="min-w-0 flex-1 text-sm text-muted-foreground">
+                      {isUploadedLogo(previewLogo) ? "Uploaded logo" : "Logo from your link"}
+                    </span>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => form.setValue("logoUrl", "", { shouldDirty: true })}
+                    >
+                      Remove
+                    </Button>
+                  </div>
+                )}
                 <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-dashed border-border bg-surface-sunken px-3 py-2 text-sm hover:border-primary/50">
                   <Upload className="h-4 w-4 text-primary" />
-                  {uploadLogo.isPending ? "Uploading…" : "Upload logo file"}
+                  {uploadLogo.isPending ? "Uploading…" : previewLogo ? "Replace logo file" : "Upload logo file"}
                   <input
                     type="file"
                     accept="image/png,image/jpeg,image/webp"
@@ -307,11 +326,14 @@ export default function AdminSettingsPage() {
                     }}
                   />
                 </label>
-                <Input
-                  {...form.register("logoUrl")}
-                  placeholder="Or paste https://cdn…/logo.svg"
-                  className="font-mono text-xs"
-                />
+                {/* Uploaded logos show as a picture; the address field is only for a logo hosted elsewhere. */}
+                {!isUploadedLogo(previewLogo) && (
+                  <Input
+                    {...form.register("logoUrl")}
+                    placeholder="Or paste a link to your logo (https://…)"
+                    className="text-xs"
+                  />
+                )}
               </div>
             </Field>
             <div className="md:col-span-2">
@@ -687,7 +709,7 @@ function MessagingCreditsSection() {
         <div className="rounded-lg border border-border bg-surface-sunken p-3">
           <p className="text-xs text-muted-foreground">Price</p>
           <p className="text-2xl font-semibold tabular-nums">
-            KES {bal?.priceKesPerSegment ?? "—"}
+            KES {bal?.priceKesPerSegment?.toFixed(2) ?? "—"}
           </p>
           <p className="text-[11px] text-muted-foreground">per segment</p>
         </div>

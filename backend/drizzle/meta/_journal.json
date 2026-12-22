@@ -288,6 +288,13 @@
       "when": 1798202734417,
       "tag": "0040_web_push",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1798216000000,
+      "tag": "0041_resale_and_channels",
+      "breakpoints": true
     }
   ]
 }

@@ -9,10 +9,12 @@ import { RetentionService } from './retention.service';
 import { SaasOpsService } from './saas-ops.service';
 import { SaasBillingController } from './saas-billing.controller';
 import { PlatformPaystackWebhookController } from './platform-paystack-webhook.controller';
+import { AssistantCreditsService } from '../assistant/credits.service';
+import { PlatformResaleController } from './platform-resale.controller';
 
 @Module({
-  controllers: [PlatformController, SaasBillingController, PlatformPaystackWebhookController],
-  providers: [RetentionService, SaasInvoicingService, SaasOpsService, PlatformService, PlatformReceivingService, PlatformPaymentsService, PlatformLifecycleService],
+  controllers: [PlatformController, SaasBillingController, PlatformPaystackWebhookController, PlatformResaleController],
+  providers: [RetentionService, SaasInvoicingService, SaasOpsService, PlatformService, PlatformReceivingService, PlatformPaymentsService, PlatformLifecycleService, AssistantCreditsService],
   exports: [RetentionService, SaasInvoicingService, SaasOpsService, PlatformService, PlatformReceivingService, PlatformPaymentsService, PlatformLifecycleService],
 })
 export class PlatformModule {}

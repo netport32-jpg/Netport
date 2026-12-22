@@ -1,7 +1,7 @@
 import { createHash, randomInt, timingSafeEqual } from 'node:crypto';
 import type Anthropic from '@anthropic-ai/sdk';
 import { Injectable, Logger } from '@nestjs/common';
-import { and, desc, eq, gte, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { AuditService } from '../audit/audit.service';
 import { decryptSecret } from '../common/crypto';
@@ -83,6 +83,13 @@ const INPUTS = {
   request_technician: z.object({ ticket_id: z.uuid() }).strict(),
   handoff_to_human: z.object({ reason: z.enum(HANDOFF_REASONS), note: z.string().trim().max(500) }).strict(),
   search_knowledge: z.object({ query: z.string().trim().min(2).max(300) }).strict(),
+  report_payment_problem: z
+    .object({
+      mpesa_code: z.string().trim().toUpperCase().regex(/^[A-Z0-9]{8,12}$/, 'An M-Pesa code is 10 letters and numbers').nullable(),
+      amount: z.number().int().min(1).max(1_000_000).nullable(),
+      details: z.string().trim().max(500),
+    })
+    .strict(),
 } as const;
 
 export type ToolName = keyof typeof INPUTS;
@@ -208,6 +215,22 @@ export const TOOL_DEFINITIONS: Anthropic.Beta.BetaTool[] = [
       additionalProperties: false,
     },
   },
+  {
+    name: 'report_payment_problem',
+    description:
+      "For a verified customer who says they paid but it did not reflect, paid to the wrong account number, or was charged twice. Checks the payment by its M-Pesa code, re-asks M-Pesa about prompts still waiting, matches a payment that came in under a wrong account number, and otherwise files it for the team to confirm with a ticket. Ask for the M-Pesa code from their confirmation SMS first; call with mpesa_code null only if they cannot find it. Tell the customer exactly what the result says; never promise a refund or credit yourself.",
+    strict: true,
+    input_schema: {
+      type: 'object',
+      properties: {
+        mpesa_code: nullableString('The code from the M-Pesa SMS, e.g. "SLK4H7XYZ1", or null if they cannot find it.'),
+        amount: { type: ['integer', 'null'], description: 'KES they say they paid, or null.' },
+        details: { type: 'string', description: 'What the customer said: when, which number they paid to, which account number they used.' },
+      },
+      required: ['mpesa_code', 'amount', 'details'],
+      additionalProperties: false,
+    },
+  },
 ];
 
 const hashCode = (conversationId: string, code: string) => createHash('sha256').update(`${conversationId}:${code}`).digest('hex');
@@ -275,6 +298,8 @@ export class AssistantTools {
           return this.handoff(ctx, input);
         case 'search_knowledge':
           return await this.searchKnowledge(ctx, input);
+        case 'report_payment_problem':
+          return await this.paymentProblem(ctx, input);
       }
     } catch (err) {
       if (err instanceof AppError) {
@@ -622,6 +647,78 @@ export class AssistantTools {
       { job_reference: job.ref, technician_first_name: job.technician?.split(' ')[0] ?? null, tell_customer: job.technician ? 'The technician will call before coming.' : 'A technician will be assigned and will call before coming.' },
       `Requested technician ${job.ref}${job.technician ? ` (${job.technician})` : ''}`,
     );
+  }
+
+  /**
+   * "I paid but it didn't reflect": the most common complaint an ISP gets. Resolve what can be
+   * resolved now (a prompt M-Pesa never reported, a payment under a wrong account number), and file
+   * the rest for staff with a high-priority ticket. The customer is texted when it is credited
+   * (the payment ledger does that), so nobody has to remember to follow up.
+   */
+  private async paymentProblem(ctx: ToolContext, input: z.infer<(typeof INPUTS)['report_payment_problem']>): Promise<ToolOutcome> {
+    if ((await this.countActions(ctx, 'report_payment_problem')) >= 3) {
+      return fail('LIMIT_REACHED', 'This was already checked several times in this chat. Hand the chat to a person.', 'Payment check refused: limit');
+    }
+    const ticket = async (subject: string, why: string) => {
+      const t = await this.ticketsSvc.createFromAssistant(ctx.tenantId, ctx.customerId!, {
+        categorySlug: 'payment_issue',
+        subject,
+        description: [input.details, '', `M-Pesa code: ${input.mpesa_code ?? 'not given'}`, `Amount: ${input.amount != null ? fmtKes(input.amount) : 'not given'}`, `Assistant check: ${why}`].join('\n'),
+      });
+      return { ticket_id: t.id, reference: ticketRef(t.id), respond_by: t.slaDueAt ? fmtDateTime(t.slaDueAt) : null };
+    };
+
+    if (!input.mpesa_code) {
+      // No code: re-ask M-Pesa about this customer's prompts from the last day that never got an answer.
+      const waiting = await this.db.withTenant(ctx.tenantId, (tx) =>
+        tx
+          .select({ id: payments.id })
+          .from(payments)
+          .where(and(eq(payments.customerId, ctx.customerId!), sql`${payments.status} in ('pending', 'processing')`, gte(payments.createdAt, new Date(Date.now() - 86_400_000))))
+          .limit(3),
+      );
+      for (const p of waiting) await this.payments.queryStk(ctx.tenantId, p.id, true).catch(() => 'pending');
+      const [credited] = waiting.length
+        ? await this.db.withTenant(ctx.tenantId, (tx) =>
+            tx.select({ amount: payments.amountReceived }).from(payments).where(and(inArray(payments.id, waiting.map((w) => w.id)), eq(payments.status, 'success'))).limit(1),
+          )
+        : [];
+      if (credited) return ok({ result: 'credited_now', amount_kes: credited.amount, tell_customer: 'M-Pesa has now confirmed it and the account is updated. Ask them to reconnect if the internet is still off.' }, `Payment confirmed on re-check (${fmtKes(credited.amount ?? 0)})`);
+      return ok({ result: 'need_code', tell_customer: 'Ask for the M-Pesa code from their confirmation SMS (10 letters and numbers). If they truly cannot find it, open a ticket with create_ticket (category payment_issue).' }, 'Asked for the M-Pesa code');
+    }
+
+    const code = input.mpesa_code;
+    const [p] = await this.db.withTenant(ctx.tenantId, (tx) => tx.select().from(payments).where(and(eq(payments.tenantId, ctx.tenantId), eq(payments.providerReceipt, code))).limit(1));
+    if (p && p.customerId === ctx.customerId) {
+      if (p.status === 'success') {
+        return ok({ result: 'already_credited', amount_kes: p.amountReceived ?? p.amount, credited_at: fmtDateTime(p.paidAt ?? p.createdAt), tell_customer: 'This payment is already on their account. If the internet is still off, run diagnostics.' }, `Payment ${code} already credited`);
+      }
+      if (p.status === 'pending' || p.status === 'processing') {
+        await this.payments.queryStk(ctx.tenantId, p.id, true).catch(() => 'pending');
+        const [now] = await this.db.withTenant(ctx.tenantId, (tx) => tx.select({ status: payments.status }).from(payments).where(eq(payments.id, p.id)));
+        if (now?.status === 'success') return ok({ result: 'credited_now', amount_kes: p.amount, tell_customer: 'M-Pesa has now confirmed it and the account is updated.' }, `Payment ${code} confirmed on re-check`);
+      }
+      const t = await ticket(`Payment ${code} not yet credited`, `payment found with status ${p.status}`);
+      return ok({ result: 'with_the_team', ...t, tell_customer: `The team is confirming it (reference ${t.reference}). They get an SMS the moment it is credited.` }, `Payment ${code} filed for the team (${t.reference})`);
+    }
+    if (p && !p.customerId) {
+      // Came in under a wrong account number: attach it to this customer for staff to approve.
+      await this.db.withTenant(ctx.tenantId, (tx) => tx.update(payments).set({ raw: { ...(p.raw ?? {}), claimedByCustomerId: ctx.customerId, claimVia: 'assistant' } }).where(eq(payments.id, p.id)));
+      const t = await ticket(`Payment ${code} came in under a wrong account number`, 'unmatched payment found; matched to this customer for approval');
+      return ok({ result: 'matched_for_approval', amount_kes: p.amountReceived ?? p.amount, ...t, tell_customer: `We found the payment and linked it to their account for the team to approve (reference ${t.reference}). They get an SMS when it is credited.` }, `Matched unmatched payment ${code} (${t.reference})`);
+    }
+    if (p) {
+      // Recorded on someone else's account: never say whose. A person sorts it out.
+      const t = await ticket(`Payment ${code} is recorded on another account`, 'code already used on a different customer');
+      ctx.handoff = 'Payment code recorded on another account';
+      return ok({ result: 'needs_a_person', ...t, tell_customer: `That code is already recorded on our side, so a person on the team will check it (reference ${t.reference}). Do not say whose account.` }, `Payment ${code} on another account: handed to a person`);
+    }
+    // Not seen at all yet: file a claim staff can approve against the M-Pesa statement.
+    if (input.amount == null) return ok({ result: 'need_amount', tell_customer: 'Ask how much they paid, then check again.' }, 'Asked for the amount paid');
+    const c = await this.db.withTenant(ctx.tenantId, async (tx) => (await tx.select().from(customers).where(eq(customers.id, ctx.customerId!)))[0]);
+    await this.payments.claim(this.subscriber(ctx, c), { provider: 'mpesa', reference: code, amount: input.amount, note: `Reported to the support assistant: ${input.details.slice(0, 100)}` });
+    const t = await ticket(`Payment ${code} not received`, 'no payment with this code yet; claim filed for approval');
+    return ok({ result: 'claim_filed', ...t, tell_customer: `It is filed for the team to confirm against the M-Pesa statement (reference ${t.reference}). They get an SMS when it is credited. If the code was mistyped, ask them to check it.` }, `Filed payment claim ${code} (${t.reference})`);
   }
 
   /** General questions (prices, coverage, hours): no identity needed, nothing personal returned. */

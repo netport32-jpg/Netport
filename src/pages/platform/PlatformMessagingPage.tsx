@@ -11,6 +11,7 @@ import {
 import { platformApi } from "@/lib/platform-api";
 import { errorMessage } from "@/lib/api";
 import { toast } from "@/hooks/use-toast";
+import { ResaleProfitCard, SmsProvidersCard } from "@/components/platform/ResaleSection";
 
 export default function PlatformMessagingPage() {
   const qc = useQueryClient();
@@ -22,7 +23,7 @@ export default function PlatformMessagingPage() {
   const [segments, setSegments] = useState("500");
   const [kes, setKes] = useState("");
   const [note, setNote] = useState("");
-  const [price, setPrice] = useState("1");
+  const [price, setPrice] = useState("0.6");
   const [threshold, setThreshold] = useState("100");
 
   const { data: bal, isFetching: balLoading } = useQuery({
@@ -82,9 +83,12 @@ export default function PlatformMessagingPage() {
       <header>
         <h1 className="font-display text-2xl font-bold tracking-tight md:text-3xl">SMS credits</h1>
         <p className="text-sm text-muted-foreground">
-          Grant prepaid segments to ISP wallets (manual v1). M-Pesa STK top-up is stubbed.
+          ISPs buy SMS and assistant credit themselves (M-Pesa, card or bank) and it is added automatically. Here: the providers you buy from, your profit, and manual adjustments.
         </p>
       </header>
+
+      <ResaleProfitCard />
+      <SmsProvidersCard />
 
       <article className="rounded-2xl border border-border/60 bg-card p-5">
         <div className="mb-4 flex items-center gap-2">
@@ -126,7 +130,7 @@ export default function PlatformMessagingPage() {
                 ) : (
                   <p>
                     Balance: <span className="font-semibold tabular-nums">{bal?.balanceSegments ?? 0}</span> segments
-                    · KES {bal?.priceKesPerSegment}/seg · low at {bal?.lowThreshold}
+                    · KES {bal?.priceKesPerSegment?.toFixed(2)}/seg · low at {bal?.lowThreshold}
                     {bal?.lowBalance ? " · low" : ""}
                   </p>
                 )}
@@ -163,7 +167,7 @@ export default function PlatformMessagingPage() {
 
             <div className="space-y-1.5">
               <Label>KES / segment</Label>
-              <Input type="number" min={0} value={price} onChange={(e) => setPrice(e.target.value)} />
+              <Input type="number" min={0.05} step="0.01" value={price} onChange={(e) => setPrice(e.target.value)} />
             </div>
             <div className="space-y-1.5">
               <Label>Low threshold</Label>

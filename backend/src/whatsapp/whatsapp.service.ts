@@ -3,11 +3,13 @@ import { randomInt } from 'node:crypto';
 import { Injectable, Logger } from '@nestjs/common';
 import { and, eq, ne } from 'drizzle-orm';
 import { conflict, unprocessable } from '../common/errors';
-import { decryptSecret, encryptSecret } from '../common/crypto';
+import { decryptSecret, encryptSecret, randomAlnum } from '../common/crypto';
 import { env } from '../config/env';
 import { DatabaseService } from '../database/database.service';
 import { whatsappConnections } from '../database/schema';
 import { GraphClient, GraphError } from './graph.client';
+import { dialog360, twilioWa } from './providers';
+import type { WhatsappProvider } from '../database/schema';
 
 export interface ConnectInput {
   code: string;
@@ -15,6 +17,14 @@ export interface ConnectInput {
   phoneNumberId: string;
   businessId?: string;
 }
+
+export type ProviderConnectInput =
+  | { provider: 'dialog360'; apiKey: string; displayPhone: string }
+  | { provider: 'twilio'; accountSid: string; authToken: string; fromNumber: string };
+
+/** Where each provider's webhook comes in (per connection: 360dialog and Twilio don't sign like Meta). */
+export const providerWebhookUrl = (provider: 'dialog360' | 'twilio', token: string) =>
+  `${env.API_PUBLIC_URL.replace(/\/$/, '')}/webhooks/whatsapp/${provider === 'dialog360' ? 'd360' : 'twilio'}/${token}`;
 
 /** The ISP's own WhatsApp Business number on Cloud API (§19.1). We hold only the token. */
 @Injectable()
@@ -43,6 +53,8 @@ export class WhatsappService {
     return {
       ...this.config(),
       connected: true as const,
+      provider: c.provider,
+      webhookUrl: c.provider !== 'meta' && c.webhookToken ? providerWebhookUrl(c.provider, c.webhookToken) : null,
       status: c.status,
       displayPhone: c.displayPhone,
       verifiedName: c.verifiedName,
@@ -85,6 +97,9 @@ export class WhatsappService {
     }
     const values = {
       tenantId,
+      provider: 'meta' as const,
+      webhookToken: null,
+      config: {},
       wabaId: input.wabaId,
       phoneNumberId: input.phoneNumberId,
       businessId: input.businessId ?? null,
@@ -101,6 +116,66 @@ export class WhatsappService {
       tx.insert(whatsappConnections).values(values).onConflictDoUpdate({ target: whatsappConnections.tenantId, set: values }),
     );
     return this.status(tenantId);
+  }
+
+  /**
+   * Connects a number the ISP already has at 360dialog or Twilio. The credentials are checked with
+   * the provider before anything is saved; 360dialog is pointed at our webhook automatically,
+   * Twilio needs the URL pasted into the sender's "A message comes in" setting.
+   */
+  async connectProvider(tenantId: string, staffId: string, input: ProviderConnectInput) {
+    await this.entitlements.assertFeature(tenantId, 'whatsapp');
+    const token = randomAlnum(32);
+    const digits = (input.provider === 'dialog360' ? input.displayPhone : input.fromNumber).replace(/\D/g, '');
+    const routeId = `${input.provider}:${digits}`;
+    const taken = await this.db.asSystem((tx) =>
+      tx.select({ tenantId: whatsappConnections.tenantId }).from(whatsappConnections).where(and(eq(whatsappConnections.phoneNumberId, routeId), ne(whatsappConnections.tenantId, tenantId))),
+    );
+    if (taken.length) throw conflict('WHATSAPP_NUMBER_IN_USE', 'This WhatsApp number is already connected to another workspace');
+    let secret: string;
+    let config: Record<string, string>;
+    let verifiedName: string | null = null;
+    try {
+      if (input.provider === 'dialog360') {
+        secret = input.apiKey.trim();
+        await dialog360.setWebhook(secret, providerWebhookUrl('dialog360', token));
+        config = {};
+      } else {
+        secret = input.authToken.trim();
+        verifiedName = (await twilioWa.check(input.accountSid.trim(), secret)).friendlyName;
+        config = { accountSid: input.accountSid.trim(), fromNumber: `+${digits}` };
+      }
+    } catch (err) {
+      const msg = err instanceof GraphError ? err.message : 'the provider did not accept these details';
+      throw unprocessable('WHATSAPP_CONNECT_FAILED', `Could not connect: ${msg}`);
+    }
+    const values = {
+      tenantId,
+      provider: input.provider as WhatsappProvider,
+      wabaId: null,
+      phoneNumberId: routeId,
+      businessId: null,
+      displayPhone: `+${digits}`,
+      verifiedName,
+      tokenEnc: encryptSecret(secret, tenantId),
+      pinEnc: null,
+      webhookToken: token,
+      config,
+      status: 'connected' as const,
+      lastError: null,
+      connectedById: staffId,
+      connectedAt: new Date(),
+    };
+    await this.db.withTenant(tenantId, (tx) => tx.insert(whatsappConnections).values(values).onConflictDoUpdate({ target: whatsappConnections.tenantId, set: values }));
+    return this.status(tenantId);
+  }
+
+  /** A 360dialog or Twilio webhook: the random token in the URL names exactly one connection. */
+  async byWebhookToken(provider: 'dialog360' | 'twilio', token: string) {
+    if (!/^[A-Za-z0-9]{32}$/.test(token)) return null;
+    const [c] = await this.db.asSystem((tx) => tx.select().from(whatsappConnections).where(eq(whatsappConnections.webhookToken, token)));
+    if (!c || c.provider !== provider) return null;
+    return { tenantId: c.tenantId, secret: decryptSecret(c.tokenEnc, c.tenantId), config: c.config, url: providerWebhookUrl(provider, token) };
   }
 
   async disconnect(tenantId: string) {
@@ -125,7 +200,13 @@ export class WhatsappService {
     const [c] = await this.db.withTenant(tenantId, (tx) => tx.select().from(whatsappConnections).where(eq(whatsappConnections.tenantId, tenantId)));
     if (!c) throw unprocessable('WHATSAPP_NOT_CONNECTED', 'WhatsApp is not connected');
     try {
-      const id = await this.graph().sendText(c.phoneNumberId, decryptSecret(c.tokenEnc, tenantId), to, body);
+      const secret = decryptSecret(c.tokenEnc, tenantId);
+      const id =
+        c.provider === 'dialog360'
+          ? await dialog360.sendText(secret, to, body)
+          : c.provider === 'twilio'
+            ? await twilioWa.sendText(c.config.accountSid, secret, c.config.fromNumber, to, body)
+            : await this.graph().sendText(c.phoneNumberId, secret, to, body);
       if (c.status !== 'connected') {
         await this.db.withTenant(tenantId, (tx) => tx.update(whatsappConnections).set({ status: 'connected', lastError: null }).where(eq(whatsappConnections.tenantId, tenantId)));
       }

@@ -270,13 +270,15 @@ export class TenantController {
     @Res() res: Response,
   ) {
     const key = `tenants/${tenantId}/${file}`;
-    const opened = this.uploads.openLocal(key);
+    const opened = await this.uploads.openPublic(key);
     if (!opened) throw notFound('File', 'UPLOAD_NOT_FOUND');
     res.setHeader('Content-Type', opened.contentType);
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
-    res.setHeader('Cache-Control', 'public, max-age=86400');
-    opened.stream.pipe(res);
+    // The name is random and never reused, so the file can be cached for a long time.
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    res.end(opened.body);
   }
 
   /** Branding of the caller's own tenant (staff, subscribers and resellers; nothing private). */

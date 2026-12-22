@@ -602,6 +602,10 @@ export const adminApi = {
   checkoutSaasInvoice: (invoiceId: string) =>
     api.post<SaasCheckout>(`/saas-billing/invoices/${invoiceId}/checkout`, {}),
   checkoutSmsCredits: (amountKes: number) => api.post<SaasCheckout>("/saas-billing/sms-credits/checkout", { amountKes }),
+  checkoutAiCredits: (amountKes: number) => api.post<SaasCheckout>("/saas-billing/ai-credits/checkout", { amountKes }),
+  stkAiCredits: (input: { amountKes: number; phone: string }) => api.post<SaasStkStarted>("/saas-billing/ai-credits/stk", input),
+  claimAiCredits: (input: { amountKes: number; provider: "mpesa" | "bank"; reference: string; note?: string }) =>
+    api.post<SaasPlatformPayment>("/saas-billing/ai-credits/claim", input),
   confirmSaasCheckout: (reference: string) =>
     api.post<{ status: "paid" | "pending" | "failed" }>(`/saas-billing/checkout/${encodeURIComponent(reference)}/confirm`, {}),
 };
@@ -704,7 +708,7 @@ export interface SaasBillingSummary {
 
 export interface SaasPlatformPayment {
   id: string;
-  kind: "saas_invoice" | "sms_credits" | "plan_start";
+  kind: "saas_invoice" | "sms_credits" | "plan_start" | "ai_credits";
   status: "pending_approval" | "processing" | "success" | "failed" | "rejected";
   method: string;
   provider: string;

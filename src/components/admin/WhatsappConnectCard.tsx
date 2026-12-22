@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { CheckCircle2, Loader2, MessageCircle, Unplug, AlertTriangle } from "lucide-react";
+import { CheckCircle2, Copy, Loader2, MessageCircle, Unplug, AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
@@ -11,7 +13,63 @@ import {
 } from "@/components/ui/alert-dialog";
 import { errorMessage } from "@/lib/api";
 import { relativeTime } from "@/lib/format";
-import { whatsappApi } from "@/lib/s9-api";
+import { whatsappApi, type WhatsappProviderConnect } from "@/lib/s9-api";
+
+const PROVIDER_NAME = { meta: "Meta (direct)", dialog360: "360dialog", twilio: "Twilio" } as const;
+
+/**
+ * For ISPs who already have WhatsApp at 360dialog or Twilio. Meta directly is cheapest (no middleman
+ * fee); 360dialog charges a flat monthly fee; Twilio adds about US$0.005 per message each way.
+ */
+function ProviderConnectForm({ onDone }: { onDone: () => void }) {
+  const qc = useQueryClient();
+  const [provider, setProvider] = useState<"dialog360" | "twilio">("dialog360");
+  const [f, setF] = useState({ apiKey: "", displayPhone: "", accountSid: "", authToken: "", fromNumber: "" });
+  const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF((v) => ({ ...v, [k]: e.target.value }));
+  const save = useMutation({
+    mutationFn: (body: WhatsappProviderConnect) => whatsappApi.connectProvider(body),
+    onSuccess: (data) => {
+      qc.setQueryData(["whatsapp"], data);
+      toast.success("WhatsApp connected");
+      onDone();
+    },
+    onError: (err) => toast.error(errorMessage(err)),
+  });
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault();
+    save.mutate(
+      provider === "dialog360"
+        ? { provider, apiKey: f.apiKey, displayPhone: f.displayPhone }
+        : { provider, accountSid: f.accountSid, authToken: f.authToken, fromNumber: f.fromNumber },
+    );
+  };
+  return (
+    <form onSubmit={submit} className="space-y-3 rounded-lg border border-border p-3">
+      <div className="flex gap-2" role="radiogroup" aria-label="Provider">
+        {(["dialog360", "twilio"] as const).map((p) => (
+          <Button key={p} type="button" size="sm" variant={provider === p ? "default" : "outline"} role="radio" aria-checked={provider === p} onClick={() => setProvider(p)}>
+            {PROVIDER_NAME[p]}
+          </Button>
+        ))}
+      </div>
+      {provider === "dialog360" ? (
+        <>
+          <p className="text-xs text-muted-foreground">360dialog Hub → your number → API key. We point the number's messages at NetPort for you.</p>
+          <div className="space-y-1"><Label htmlFor="wa-d360-key">API key</Label><Input id="wa-d360-key" type="password" autoComplete="off" value={f.apiKey} onChange={set("apiKey")} required /></div>
+          <div className="space-y-1"><Label htmlFor="wa-d360-phone">WhatsApp number</Label><Input id="wa-d360-phone" inputMode="tel" placeholder="+254712345678" value={f.displayPhone} onChange={set("displayPhone")} required /></div>
+        </>
+      ) : (
+        <>
+          <p className="text-xs text-muted-foreground">Twilio Console → Account info. After connecting, paste the link we show into your WhatsApp sender's "A message comes in" setting.</p>
+          <div className="space-y-1"><Label htmlFor="wa-tw-sid">Account SID</Label><Input id="wa-tw-sid" autoComplete="off" placeholder="AC…" value={f.accountSid} onChange={set("accountSid")} required /></div>
+          <div className="space-y-1"><Label htmlFor="wa-tw-token">Auth token</Label><Input id="wa-tw-token" type="password" autoComplete="off" value={f.authToken} onChange={set("authToken")} required /></div>
+          <div className="space-y-1"><Label htmlFor="wa-tw-from">WhatsApp sender number</Label><Input id="wa-tw-from" inputMode="tel" placeholder="+254712345678" value={f.fromNumber} onChange={set("fromNumber")} required /></div>
+        </>
+      )}
+      <Button type="submit" disabled={save.isPending}>{save.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}Check and connect</Button>
+    </form>
+  );
+}
 
 interface FbLoginResponse {
   authResponse?: { code?: string } | null;
@@ -70,6 +128,7 @@ export function WhatsappConnectCard({ canManage }: { canManage: boolean }) {
   const status = useQuery({ queryKey: ["whatsapp"], queryFn: whatsappApi.status });
   const [busy, setBusy] = useState(false);
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
+  const [showProviderForm, setShowProviderForm] = useState(false);
   const signup = useRef<SignupData | null>(null);
 
   // Meta posts the chosen WABA / phone number to the opener window.
@@ -169,7 +228,7 @@ export function WhatsappConnectCard({ canManage }: { canManage: boolean }) {
                   {s.verifiedName ? <span className="text-muted-foreground">· {s.verifiedName}</span> : null}
                 </p>
                 <p className="mt-0.5 text-xs text-muted-foreground">
-                  Connected {relativeTime(s.connectedAt)}
+                  {PROVIDER_NAME[s.provider ?? "meta"]} · Connected {relativeTime(s.connectedAt)}
                   {s.lastInboundAt ? ` · last message ${relativeTime(s.lastInboundAt)}` : " · no messages yet"}
                 </p>
               </div>
@@ -179,33 +238,55 @@ export function WhatsappConnectCard({ canManage }: { canManage: boolean }) {
                 </Button>
               )}
             </div>
+            {canManage && s.provider === "twilio" && s.webhookUrl && (
+              <div className="space-y-1 rounded-lg border border-border bg-surface-sunken p-3 text-sm">
+                <p>In Twilio, open your WhatsApp sender and set <strong>A message comes in</strong> to this link (HTTP POST). Keep it private.</p>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => navigator.clipboard.writeText(s.webhookUrl!).then(() => toast.success("Link copied"))}
+                >
+                  <Copy className="mr-1.5 h-4 w-4" />Copy link
+                </Button>
+              </div>
+            )}
             {s.status !== "connected" && (
               <Alert variant="destructive">
                 <AlertTitle>Messages are not going out</AlertTitle>
-                <AlertDescription>{s.lastError ?? "Meta rejected our last message."} Reconnect the number to fix it.</AlertDescription>
+                <AlertDescription>{s.lastError ?? "WhatsApp rejected our last message."} Reconnect the number to fix it.</AlertDescription>
               </Alert>
             )}
-            {canManage && s.status !== "connected" && s.available && (
+            {canManage && s.status !== "connected" && s.provider !== "meta" && (
+              showProviderForm ? <ProviderConnectForm onDone={() => setShowProviderForm(false)} /> : <Button onClick={() => setShowProviderForm(true)}>Reconnect</Button>
+            )}
+            {canManage && s.status !== "connected" && s.provider === "meta" && s.available && (
               <Button onClick={start} disabled={busy || connect.isPending}>{busy || connect.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}Reconnect</Button>
             )}
           </div>
-        ) : !s?.available ? (
-          <p className="text-sm text-muted-foreground">WhatsApp connection isn't switched on for this platform yet. Your in-app chat still works.</p>
         ) : (
           <div className="space-y-3">
             <ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
-              <li>Use a number that isn't on the WhatsApp app (or move it over in Meta's window).</li>
-              <li>You'll sign in with Facebook and pick or create your business there.</li>
-              <li>Meta bills conversations to your business; replies within 24 hours of a customer message are free.</li>
+              <li>Use a number that isn't on the WhatsApp app (or move it over during setup).</li>
+              <li>WhatsApp bills your business directly: each number gets 1,000 replies a month free, then about KSh 0.52 per reply in Kenya. Messages you start (reminders, promotions) cost more.</li>
+              <li>Connecting through Meta directly is cheapest. Use 360dialog or Twilio only if your number is already there.</li>
             </ul>
-            {canManage ? (
-              <Button onClick={start} disabled={busy || connect.isPending}>
-                {busy || connect.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <MessageCircle className="mr-2 h-4 w-4" />}
-                {connect.isPending ? "Finishing setup…" : "Connect WhatsApp"}
-              </Button>
-            ) : (
+            {!canManage ? (
               <p className="text-sm text-muted-foreground">Ask an administrator to connect your number.</p>
+            ) : (
+              <div className="flex flex-wrap gap-2">
+                {s?.available && (
+                  <Button onClick={start} disabled={busy || connect.isPending}>
+                    {busy || connect.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <MessageCircle className="mr-2 h-4 w-4" />}
+                    {connect.isPending ? "Finishing setup…" : "Connect with Meta"}
+                  </Button>
+                )}
+                <Button variant={s?.available ? "outline" : "default"} onClick={() => setShowProviderForm((v) => !v)}>
+                  I use 360dialog or Twilio
+                </Button>
+              </div>
             )}
+            {canManage && showProviderForm && <ProviderConnectForm onDone={() => setShowProviderForm(false)} />}
           </div>
         )}
       </div>

@@ -24,6 +24,7 @@ import type { PlatformOwnerPrincipal, StaffPrincipal } from '../common/principal
 import { PlatformReceivingService } from './platform-receiving.service';
 import { PlatformLifecycleService } from './platform-lifecycle.service';
 import { SaasInvoicingService } from './saas-invoicing.service';
+import { AssistantCreditsService } from '../assistant/credits.service';
 import { computePlatformFeeKes, currentNairobiMonthStart, resolveTenantBilling } from './saas-billing.rules';
 
 type PaymentRow = typeof platformPayments.$inferSelect;
@@ -32,7 +33,8 @@ type PaymentRow = typeof platformPayments.$inferSelect;
 export type PayFor =
   | { kind: 'saas_invoice'; invoiceId: string }
   | { kind: 'sms_credits'; segments?: number; amountKes?: number }
-  | { kind: 'plan_start'; planTier: TenantPlanTier };
+  | { kind: 'plan_start'; planTier: TenantPlanTier }
+  | { kind: 'ai_credits'; amountKes: number };
 
 interface Quote {
   kind: PlatformPaymentKind;
@@ -46,11 +48,21 @@ interface Quote {
 }
 
 export const MIN_SMS_TOPUP_KES = 50;
+export const MIN_AI_TOPUP_KES = 100;
+
+/**
+ * Extra credit for buying more at once: ISPs feel the reward, and NetPort gets the cash up front.
+ * SMS has the wider margin (we buy around KES 0.25-0.35 and sell from 0.60), so its bonus is bigger.
+ */
+const SMS_BONUS: readonly [number, number][] = [[10_000, 0.1], [5_000, 0.06], [1_000, 0.03]];
+const AI_BONUS: readonly [number, number][] = [[10_000, 0.08], [5_000, 0.05], [2_000, 0.02]];
+export const bonusRate = (table: readonly [number, number][], kes: number) => table.find(([min]) => kes >= min)?.[1] ?? 0;
+export const BONUS_TABLES = { sms: SMS_BONUS, ai: AI_BONUS };
 /** M-Pesa usually calls back within a minute; after this, ask it directly. */
 const STK_QUERY_AFTER_MS = 25_000;
-const REF_PREFIX: Record<PlatformPaymentKind, string> = { saas_invoice: 'inv', sms_credits: 'sms', plan_start: 'pln' };
+const REF_PREFIX: Record<PlatformPaymentKind, string> = { saas_invoice: 'inv', sms_credits: 'sms', plan_start: 'pln', ai_credits: 'ai' };
 /** Paystack references NetPort creates for its own invoices, SMS credits and plan starts. */
-export const CHECKOUT_REFERENCE = /^np_(inv|sms|pln)_[0-9a-f]{18}$/;
+export const CHECKOUT_REFERENCE = /^np_(inv|sms|pln|ai)_[0-9a-f]{18}$/;
 
 const invoiceMethodOf = (provider: PlatformPaymentProvider) =>
   provider === 'bank' ? ('bank' as const) : provider === 'mpesa' ? ('mpesa' as const) : provider === 'paystack' ? ('card' as const) : ('manual' as const);
@@ -90,6 +102,7 @@ export class PlatformPaymentsService {
     private readonly audit: AuditService,
     private readonly paystack: PaystackClient,
     private readonly invoicing: SaasInvoicingService,
+    private readonly aiCredits: AssistantCreditsService,
   ) {}
 
   /**
@@ -107,15 +120,27 @@ export class PlatformPaymentsService {
     }
     if (f.kind === 'sms_credits') {
       const { priceKesPerSegment } = await this.credits.getBalance(tenantId);
-      const price = Math.max(1, priceKesPerSegment);
+      const price = Math.max(0.01, priceKesPerSegment);
+      // Bonus SMS on bigger top-ups; the price the ISP sees per SMS never changes.
+      const withBonus = (base: number, kes: number) => base + Math.floor(base * bonusRate(SMS_BONUS, kes));
       if (f.amountKes !== undefined) {
         const amountKes = Math.floor(f.amountKes);
         if (amountKes < MIN_SMS_TOPUP_KES) throw badRequest('TOPUP_TOO_SMALL', `The smallest top-up is KES ${MIN_SMS_TOPUP_KES}`);
-        return { kind: 'sms_credits', invoiceId: null, segments: Math.floor(amountKes / price), amountKes, label: `SMS credits (KES ${amountKes})`, accountRef: 'SMSCREDITS', description: 'SMS credits' };
+        const segments = withBonus(Math.floor(amountKes / price + 1e-9), amountKes);
+        return { kind: 'sms_credits', invoiceId: null, segments, amountKes, label: `${segments} SMS credits (KES ${amountKes})`, accountRef: 'SMSCREDITS', description: 'SMS credits' };
       }
-      const segments = Math.floor(f.segments ?? 0);
-      if (segments < 1) throw badRequest('INVALID_SEGMENTS', 'Segments must be at least 1');
-      return { kind: 'sms_credits', invoiceId: null, segments, amountKes: segments * price, label: `${segments} SMS credits`, accountRef: 'SMSCREDITS', description: 'SMS credits' };
+      const wanted = Math.floor(f.segments ?? 0);
+      if (wanted < 1) throw badRequest('INVALID_SEGMENTS', 'Segments must be at least 1');
+      const amountKes = Math.max(MIN_SMS_TOPUP_KES, Math.ceil(wanted * price - 1e-9));
+      const segments = withBonus(Math.floor(amountKes / price + 1e-9), amountKes);
+      return { kind: 'sms_credits', invoiceId: null, segments, amountKes, label: `${segments} SMS credits`, accountRef: 'SMSCREDITS', description: 'SMS credits' };
+    }
+    if (f.kind === 'ai_credits') {
+      const amountKes = Math.floor(f.amountKes);
+      if (amountKes < MIN_AI_TOPUP_KES) throw badRequest('TOPUP_TOO_SMALL', `The smallest top-up is KES ${MIN_AI_TOPUP_KES}`);
+      // 1 credit = KES 0.01, plus the bonus for bigger top-ups.
+      const credits = amountKes * 100 + Math.floor(amountKes * 100 * bonusRate(AI_BONUS, amountKes));
+      return { kind: 'ai_credits', invoiceId: null, segments: credits, amountKes, label: `Assistant credits (KES ${amountKes})`, accountRef: 'AICREDITS', description: 'Assistant credits' };
     }
     const advance = await this.planAdvance(tenantId, f.planTier);
     return {
@@ -187,7 +212,7 @@ export class PlatformPaymentsService {
         })
         .returning(),
     );
-    const page = q.kind === 'sms_credits' ? '/admin/billing/sms' : '/admin/billing';
+    const page = q.kind === 'sms_credits' ? '/admin/billing/sms' : q.kind === 'ai_credits' ? '/admin/assistant' : '/admin/billing';
     try {
       const res = await this.paystack.initialize({
         secretKey,
@@ -421,6 +446,14 @@ export class PlatformPaymentsService {
 
   stkPayInvoice(staff: StaffPrincipal, input: { invoiceId: string; phone: string }) {
     return this.stk(staff, { kind: 'saas_invoice', invoiceId: input.invoiceId }, input.phone);
+  }
+
+  stkBuyAi(staff: StaffPrincipal, input: { amountKes: number; phone: string }) {
+    return this.stk(staff, { kind: 'ai_credits', amountKes: input.amountKes }, input.phone);
+  }
+
+  claimAiCredits(staff: StaffPrincipal, input: { amountKes: number; provider: PlatformPaymentProvider; reference: string; note?: string }) {
+    return this.claim(staff, { kind: 'ai_credits', amountKes: input.amountKes }, input);
   }
 
   stkBuySms(staff: StaffPrincipal, input: { segments?: number; amountKes?: number; phone: string }) {
@@ -679,6 +712,8 @@ export class PlatformPaymentsService {
         await this.lifecycle.activateOnSaasPayment(p.row.tenantId);
       } else if (p.row.kind === 'plan_start') {
         await this.startPlanFromPayment(p.row);
+      } else if (p.row.kind === 'ai_credits' && p.row.segments) {
+        await this.aiCredits.adjust(p.row.tenantId, p.row.segments, 'topup', null, `Bought for KES ${p.row.amountKes} (payment ${p.row.id.slice(0, 8)})`);
       } else if (p.row.kind === 'sms_credits' && p.row.segments) {
         await this.credits.credit(p.row.tenantId, p.row.segments, {
           reason: 'mpesa_topup',

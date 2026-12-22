@@ -17,6 +17,7 @@ import { errorMessage } from "@/lib/api";
 import { formatDate } from "@/lib/format";
 import { useAuth } from "@/stores/auth";
 import { cn } from "@/lib/utils";
+import { smsForKes } from "@/lib/topup-bonus";
 
 const QUICK = [500, 1000, 2500, 5000];
 const PAYMENT_STATUS: Record<string, { label: string; tone: "success" | "info" | "danger" | "warning" }> = {
@@ -44,7 +45,7 @@ export default function AdminSmsCreditsPage() {
   const { sms, receiving } = billing.data;
   const kes = Math.floor(Number(amount) || 0);
   const valid = kes >= sms.minTopUpKes;
-  const smsCount = Math.floor(kes / Math.max(1, sms.priceKesPerSegment));
+  const smsCount = smsForKes(kes, sms.priceKesPerSegment);
   const topUps = (history.data?.data ?? []).filter((p) => p.kind === "sms_credits").slice(0, 10);
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: ["admin", "saas-billing"] });
@@ -66,7 +67,7 @@ export default function AdminSmsCreditsPage() {
         <div className="rounded-xl border border-border bg-card p-4">
           <p className="text-xs text-muted-foreground">Price</p>
           <p className="mt-1 text-2xl font-semibold tabular-nums">
-            <Money amount={sms.priceKesPerSegment} />
+            <Money amount={sms.priceKesPerSegment} decimals />
           </p>
           <p className="text-xs text-muted-foreground">per SMS of up to 160 characters</p>
         </div>
@@ -106,7 +107,8 @@ export default function AdminSmsCreditsPage() {
         <p className="mt-2 text-sm text-muted-foreground" aria-live="polite">
           {valid ? (
             <>
-              You get <b className="text-foreground">{smsCount.toLocaleString("en-KE")} SMS</b>.
+              You get <b className="text-foreground">{smsCount.total.toLocaleString("en-KE")} SMS</b>
+              {smsCount.bonus > 0 ? ` (includes ${smsCount.bonus.toLocaleString("en-KE")} bonus, ${smsCount.bonusPct}% extra)` : kes < 1_000 ? ". Top up KES 1,000 or more for 3% extra, 5,000 for 6%, 10,000 for 10%" : ""}.
             </>
           ) : (
             `The smallest top-up is KES ${sms.minTopUpKes}.`

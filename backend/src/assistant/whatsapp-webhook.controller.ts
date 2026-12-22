@@ -1,5 +1,5 @@
 import { timingSafeEqual } from 'node:crypto';
-import { Controller, Get, Headers, HttpCode, Logger, Post, Query, Req, Res, UnauthorizedException } from '@nestjs/common';
+import { Controller, Get, Headers, HttpCode, Logger, NotFoundException, Param, Post, Query, Req, Res, UnauthorizedException } from '@nestjs/common';
 import { SkipThrottle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
 import { eq } from 'drizzle-orm';
@@ -8,6 +8,7 @@ import { env } from '../config/env';
 import { DatabaseService } from '../database/database.service';
 import { assistantMessages } from '../database/schema';
 import { verifyMetaSignature } from '../whatsapp/graph.client';
+import { verifyTwilioSignature } from '../whatsapp/providers';
 import { WhatsappService } from '../whatsapp/whatsapp.service';
 import { AssistantService } from './assistant.service';
 
@@ -98,6 +99,41 @@ export class WhatsappWebhookController {
       }
     }
     return { received: true };
+  }
+
+  /** 360dialog: Meta's payload format, delivered to a per-connection secret URL (360dialog doesn't sign). */
+  @Post('d360/:token')
+  @HttpCode(200)
+  async receive360(@Param('token') token: string, @Req() req: Request) {
+    const conn = await this.whatsapp.byWebhookToken('dialog360', token);
+    if (!conn) throw new NotFoundException();
+    const payload = req.body as WaPayload;
+    for (const entry of payload?.entry ?? []) {
+      for (const change of entry.changes ?? []) {
+        if (change.field === 'messages' && change.value) await this.handle(conn.tenantId, change.value);
+      }
+    }
+    return { received: true };
+  }
+
+  /** Twilio: form fields, signed with the ISP's auth token. Answers empty TwiML (the reply goes out separately). */
+  @Post('twilio/:token')
+  async receiveTwilio(@Param('token') token: string, @Req() req: Request, @Res() res: Response, @Headers('x-twilio-signature') signature?: string) {
+    const conn = await this.whatsapp.byWebhookToken('twilio', token);
+    if (!conn) throw new NotFoundException();
+    const f = (req.body ?? {}) as Record<string, string>;
+    if (!verifyTwilioSignature(conn.url, f, conn.secret, signature)) throw new UnauthorizedException();
+    const from = (f.WaId || (f.From ?? '').replace(/^whatsapp:\+?/, '')).replace(/\D/g, '');
+    if (f.MessageSid && /^\d{8,15}$/.test(from)) {
+      const media = Number(f.NumMedia ?? 0) > 0;
+      const text = f.Body?.trim() || (media ? "[The customer sent a photo or file that can't be read here; ask them to type it.]" : '');
+      if (text) await this.assistant.intake({ tenantId: conn.tenantId, channel: 'whatsapp', waPhone: from, waName: f.ProfileName || null, text, externalId: f.MessageSid });
+      await this.whatsapp.touchInbound(conn.tenantId);
+    } else if (f.MessageSid && f.MessageStatus && ['sent', 'delivered', 'read', 'failed', 'undelivered'].includes(f.MessageStatus)) {
+      const status = f.MessageStatus === 'undelivered' ? 'failed' : f.MessageStatus;
+      await this.db.withTenant(conn.tenantId, (tx) => tx.update(assistantMessages).set({ deliveryStatus: status }).where(eq(assistantMessages.externalId, f.MessageSid)));
+    }
+    res.status(200).type('text/xml').send('<Response></Response>');
   }
 
   private async handle(tenantId: string, v: WaChangeValue) {
