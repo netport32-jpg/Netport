@@ -327,7 +327,7 @@ export class ReportsService {
       const r = await this.range(tx, tenantId, q);
       const people = (
         await tx.execute(sql`
-          select su.id, su.full_name, su.department, su.review_code,
+          select su.id, su.full_name, su.department, su.review_code, su.staff_number, (su.email is null) as field_only,
             (select count(*) from tickets t where t.assigned_to_id = su.id and t.resolved_at >= ${r.from} and t.resolved_at < ${r.to})::int as tickets_resolved,
             (select round(avg(extract(epoch from t.resolved_at - t.created_at) / 3600)::numeric, 1)::float from tickets t
               where t.assigned_to_id = su.id and t.resolved_at >= ${r.from} and t.resolved_at < ${r.to}) as avg_hours,
@@ -371,6 +371,8 @@ export class ReportsService {
           name: String(p.full_name),
           department: (p.department as string | null) ?? null,
           reviewCode: String(p.review_code),
+          staffNumber: num(p.staff_number),
+          fieldOnly: !!p.field_only,
           ticketsResolved,
           avgResolutionHours: p.avg_hours === null ? null : Number(p.avg_hours),
           withinSla: pct(num(p.within_sla), num(p.with_sla)),

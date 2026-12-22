@@ -104,7 +104,7 @@ export class InfrastructureService {
   // ---------------------------------------------------------------- map
 
   /** Everything the map draws in one call: sites with routers, nodes, routes, customer pins. */
-  map() {
+  map(o: { withNames: boolean } = { withNames: false }) {
     return this.db.tx(async (tx) => {
       const siteRows = await tx
         .select({
@@ -119,21 +119,44 @@ export class InfrastructureService {
         .orderBy(asc(sites.name));
       const nodes = await tx.select().from(mapNodes).orderBy(asc(mapNodes.name));
       const routes = await tx.select().from(mapRoutes).orderBy(asc(mapRoutes.name));
-      // Customers placed where a technician last checked in at their home (field jobs), capped for the browser.
+      // Located customers (install check-in, their own phone, or a staff pin), with live status, capped for the browser.
       const pins = (
         await tx.execute(sql`
-          select distinct on (j.customer_id) c.id, c.full_name as name, (j.check_in ->> 'lat')::float8 as latitude, (j.check_in ->> 'lng')::float8 as longitude, c.status
-          from jobs j join customers c on c.id = j.customer_id
-          where j.check_in is not null and c.deleted_at is null
-          order by j.customer_id, j.created_at desc
+          select c.id, c.full_name as name, c.account_number, c.latitude, c.longitude, c.status, c.map_node_id, c.location_source,
+            exists(select 1 from radius_sessions s where s.customer_id = c.id and s.stopped_at is null
+              and s.updated_at > now() - interval '15 minutes') as online
+          from customers c
+          where c.latitude is not null and c.deleted_at is null
+          order by c.located_at desc nulls last
           limit 5000
         `)
-      ).rows as { id: string; name: string; latitude: number; longitude: number; status: string }[];
+      ).rows as {
+        id: string;
+        name: string;
+        account_number: string;
+        latitude: number;
+        longitude: number;
+        status: string;
+        map_node_id: string | null;
+        location_source: string | null;
+        online: boolean;
+      }[];
       return {
         sites: siteRows,
         nodes: nodes.map(nodeDto),
         routes: routes.map(routeDto),
-        customers: pins,
+        // Names only for staff who may find customers; network-only staff see anonymous dots.
+        customers: pins.map((p) => ({
+          id: p.id,
+          name: o.withNames ? p.name : null,
+          accountNumber: o.withNames ? p.account_number : null,
+          latitude: Number(p.latitude),
+          longitude: Number(p.longitude),
+          status: p.status,
+          online: !!p.online,
+          mapNodeId: p.map_node_id,
+          source: p.location_source,
+        })),
         totals: {
           fibreM: routes.filter((r) => r.kind !== 'wireless').reduce((n, r) => n + r.lengthM, 0),
           splitterPortsFree: nodes.filter((n) => n.kind === 'splitter' && n.ports !== null).reduce((n, x) => n + (x.ports! - (x.portsUsed ?? 0)), 0),

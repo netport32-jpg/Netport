@@ -626,7 +626,7 @@ export class AuthService {
         .where(and(sql`lower(${staffUsers.email}) = ${email.toLowerCase()}`, isNull(staffUsers.emailVerifiedAt)))
         .limit(1),
     );
-    if (u) await this.sendEmailVerification(tenant.id, u.id, u.email, tenant.name);
+    if (u?.email) await this.sendEmailVerification(tenant.id, u.id, u.email, tenant.name);
   }
 
   async verifyEmail(token: string): Promise<{ verified: true; tenantSlug: string | null }> {
@@ -672,7 +672,7 @@ export class AuthService {
           .where(and(sql`lower(${staffUsers.email}) = ${email}`, eq(staffUsers.status, 'active')))
           .limit(1),
       );
-      if (u) target = { ...u, tenantId: input.tenant.id };
+      if (u?.email) target = { id: u.id, email: u.email, tenantId: input.tenant.id };
     }
     if (!target) return;
     const token = await this.newLinkToken({ tenantId: target.tenantId, purpose: 'password_reset', principalType: input.principal, principalId: target.id, ttlMs: RESET_TTL_MINUTES * 60_000 });

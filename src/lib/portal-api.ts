@@ -76,6 +76,18 @@ export const submitFeedback = (input: { requestId?: string; staffCode?: string; 
 /** First name and team of the person behind a review code (from their badge or job card). */
 export const lookupStaffCode = (code: string) => api.get<{ code: string; name: string; department: string | null }>(`/me/staff/${encodeURIComponent(code)}`);
 
+/** A team member as customers see them: "Peter K.", team and staff number. */
+export interface StaffCard {
+  code: string;
+  name: string;
+  department: string | null;
+  staffNumber: number;
+}
+/** Search by name, staff number ("12", "No. 12") or badge code. */
+export const searchStaff = (q: string) => api.get<{ data: StaffCard[] }>("/me/staff/search", { q });
+/** People who installed, repaired or answered for me lately. */
+export const staffWhoHelpedMe = () => api.get<{ data: (StaffCard & { what: string; at: string })[] }>("/me/staff/recent");
+
 // ---------------------------------------------------------------- campaigns
 
 export interface MyCampaign {

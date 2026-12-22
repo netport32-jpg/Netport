@@ -11,13 +11,15 @@ import { StaffService } from './staff.service';
 const staffSchema = z
   .object({
     fullName: z.string().trim().min(2).max(120),
-    email: zEmail,
+    /** Leave out for a field member who never signs in (installer, rigger). */
+    email: zEmail.nullable().optional(),
     phone: zPhone.nullable().optional(),
     department: z.string().trim().max(60).nullable().optional(),
     roleIds: z.array(z.uuid()).max(10).default([]),
   })
   .strict();
 const staffPatchSchema = zPatch(staffSchema.omit({ email: true }));
+const grantSchema = z.object({ email: zEmail, roleIds: z.array(z.uuid()).max(10).default([]) }).strict();
 const statusSchema = z.object({ status: z.enum(['active', 'suspended']) }).strict();
 const cloneSchema = z
   .object({ sourceRoleId: z.uuid(), name: z.string().trim().min(2).max(60), description: z.string().trim().max(200).optional() })
@@ -25,8 +27,16 @@ const cloneSchema = z
 const permissionsSchema = z.object({ permissions: z.array(z.string().max(60)).max(100) }).strict();
 const limitsSchema = z.object({ extendDays: z.number().int().min(0).max(366).nullable() }).strict();
 const auditQuery = zPageQuery
-  .extend({ actorId: z.uuid().optional(), action: z.string().trim().max(60).optional(), targetType: z.string().trim().max(60).optional() })
-  .strict();
+  .extend({
+    actorId: z.uuid().optional(),
+    action: z.string().trim().max(60).optional(),
+    targetType: z.string().trim().max(60).optional(),
+    /** Time window (ISO 8601); `from` inclusive, `to` exclusive. */
+    from: z.iso.datetime({ offset: true }).optional(),
+    to: z.iso.datetime({ offset: true }).optional(),
+  })
+  .strict()
+  .refine((q) => !q.from || !q.to || new Date(q.from) < new Date(q.to), { message: '"from" must be before "to"', path: ['to'] });
 
 @Controller()
 export class StaffController {
@@ -45,6 +55,15 @@ export class StaffController {
   @Post('staff/invite')
   invite(@CurrentStaff() s: StaffPrincipal, @Body(zBody(staffSchema)) b: z.infer<typeof staffSchema>) {
     return this.staff.invite(s, b);
+  }
+
+  @RequirePermissions('staff.manage')
+  @RequireStepUp()
+  @Throttle({ default: { limit: 20, ttl: 3_600_000 } })
+  @Audit('staff.grant_access', 'staff_user')
+  @Post('staff/:id/grant-access')
+  grantAccess(@CurrentStaff() s: StaffPrincipal, @Param('id', ParseUUIDPipe) id: string, @Body(zBody(grantSchema)) b: z.infer<typeof grantSchema>) {
+    return this.staff.grantAccess(s, id, b);
   }
 
   @RequirePermissions('staff.manage')

@@ -35,7 +35,7 @@ export class EntitlementsService {
       select
         (select count(distinct customer_id)::int from subscriptions where tenant_id = ${tenantId} and status = 'active' and expires_at > now()) as customers,
         (select count(*)::int from nas_devices where tenant_id = ${tenantId}) as routers,
-        (select count(*)::int from staff_users where tenant_id = ${tenantId} and status <> 'suspended') as staff,
+        (select count(*)::int from staff_users where tenant_id = ${tenantId} and status <> 'suspended' and email is not null) as staff,
         (select count(*)::int from sites where tenant_id = ${tenantId}) as sites`);
     return res.rows[0];
   }

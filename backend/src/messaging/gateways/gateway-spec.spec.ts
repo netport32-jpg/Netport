@@ -104,3 +104,34 @@ describe('SMS connector spec (§18)', () => {
     expect(keywordOf('')).toBe('');
   });
 });
+
+describe('Kenyan presets added 2026-12-22', () => {
+  it('Texin sends the key in the JSON body and treats success:true as accepted', () => {
+    const r = renderRequest(presetByKey('texin')!.spec, vars());
+    expect(JSON.parse(r.body!)).toEqual({ api_key: 's3cret-key', recipient: '254712345678', message: 'Hello & welcome', sender_id: 'ACME' });
+    expect(judge(presetByKey('texin')!.spec, 200, { success: true, message_id: 'API-1' }).ok).toBe(true);
+    expect(judge(presetByKey('texin')!.spec, 200, { success: false }).ok).toBe(false);
+  });
+
+  it('TalkSasa uses a bearer token and rejects status "error" on HTTP 200', () => {
+    const spec = presetByKey('talksasa')!.spec;
+    const r = renderRequest(spec, vars({ secrets: { apiToken: 'tok' } }));
+    expect(r.headers.Authorization).toBe('Bearer tok');
+    expect(judge(spec, 200, { status: 'error', message: 'Unauthenticated' }).ok).toBe(false);
+    expect(judge(spec, 200, { status: 'success', data: { uid: 'u1' } })).toMatchObject({ ok: true, providerMessageId: 'u1' });
+  });
+
+  it('SMS Leopard sends recipients as an array and reads the first id', () => {
+    const spec = presetByKey('smsleopard')!.spec;
+    const r = renderRequest(spec, vars({ config: { apiKey: 'k' }, secrets: { apiSecret: 's' } }));
+    expect(JSON.parse(r.body!).destination).toEqual([{ number: '254712345678' }]);
+    expect(judge(spec, 201, { success: true, recipients: [{ id: 'abc', status: 'queued' }] })).toMatchObject({ ok: true, providerMessageId: 'abc' });
+  });
+
+  it('Mobile Sasa and Mobitech match their documented success codes', () => {
+    expect(judge(presetByKey('mobilesasa')!.spec, 200, { status: true, responseCode: '0200', messageId: 'm1' })).toMatchObject({ ok: true, providerMessageId: 'm1' });
+    expect(judge(presetByKey('mobilesasa')!.spec, 200, { status: false, responseCode: '0422' }).ok).toBe(false);
+    expect(judge(presetByKey('mobitech')!.spec, 200, { status_code: '1000', message_id: '28451977' })).toMatchObject({ ok: true, providerMessageId: '28451977' });
+    expect(judge(presetByKey('mobitech')!.spec, 200, { status_code: '1001' }).ok).toBe(false);
+  });
+});

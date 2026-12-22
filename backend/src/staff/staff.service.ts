@@ -1,6 +1,6 @@
 import { EntitlementsService } from '../entitlements/entitlements.service';
 import { Injectable } from '@nestjs/common';
-import { and, asc, desc, eq, inArray, isNotNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, isNotNull, lt, sql } from 'drizzle-orm';
 import { currentStore } from '../common/context';
 import { DatabaseService, type Tx } from '../database/database.service';
 import { auditLogs, mfaFactors, permissions, staffRoleAssignments, staffRolePermissions, staffRoles, staffUsers, tenants } from '../database/schema';
@@ -25,6 +25,10 @@ export function toStaffDto(s: StaffRow, roleIds: string[], mfaEnrolled?: boolean
     department: s.department ?? undefined,
     /** Short code customers type in the app to rate this person (Reports → Team performance). */
     reviewCode: s.reviewCode,
+    /** Per-ISP number customers can also find them by ("No. 12"). */
+    staffNumber: s.staffNumber,
+    /** False for field staff added without an email: they are rated and assigned jobs but never sign in. */
+    canSignIn: s.email !== null,
     status: s.status,
     isOwner: s.isOwner,
     roleIds,
@@ -55,7 +59,8 @@ export function toRoleDto(r: RoleRow, perms: string[]) {
 
 export interface StaffInput {
   fullName: string;
-  email: string;
+  /** Null/absent: a field member who never signs in (no invitation, no seat). */
+  email?: string | null;
   phone?: string | null;
   department?: string | null;
   roleIds: string[];
@@ -125,24 +130,29 @@ export class StaffService {
   }
 
   async invite(actor: StaffPrincipal, input: StaffInput) {
+    const email = input.email?.trim() || null;
     const created = await this.db.tx(async (tx) => {
-      await this.assertGrantable(tx, actor, input.roleIds);
-      await this.entitlements.assertCanAdd(tx, actor.tenantId, 'staff');
+      if (email) {
+        await this.assertGrantable(tx, actor, input.roleIds);
+        await this.entitlements.assertCanAdd(tx, actor.tenantId, 'staff');
+      }
       const [s] = await tx
         .insert(staffUsers)
         .values({
           tenantId: actor.tenantId,
-          email: input.email,
+          email,
           fullName: input.fullName,
           phone: input.phone ?? null,
           department: input.department ?? null,
-          status: 'invited',
+          // Field members can't sign in, so there is nothing to accept: they are active at once.
+          status: email ? 'invited' : 'active',
         })
         .returning();
-      await this.setRoles(tx, actor.tenantId, s.id, input.roleIds);
+      if (email) await this.setRoles(tx, actor.tenantId, s.id, input.roleIds);
       const [t] = await tx.select({ name: tenants.name }).from(tenants).where(eq(tenants.id, actor.tenantId));
       return { s, workspaceName: t?.name ?? 'your ISP' };
     });
+    if (!created.s.email) return toStaffDto(created.s, []);
     await this.auth.createInvite({
       principalType: 'staff',
       principalId: created.s.id,
@@ -160,6 +170,7 @@ export class StaffService {
     const { s, workspaceName } = await this.db.tx(async (tx) => {
       const [row] = await tx.select().from(staffUsers).where(eq(staffUsers.id, id));
       if (!row) throw notFound('Staff member', 'STAFF_NOT_FOUND');
+      if (!row.email) throw conflict('STAFF_NO_EMAIL', 'Add an email address first to give this person sign-in access');
       if (row.status !== 'invited') throw conflict('STAFF_NOT_INVITED', 'This person has already accepted their invitation');
       const [t] = await tx.select({ name: tenants.name }).from(tenants).where(eq(tenants.id, actor.tenantId));
       return { s: row, workspaceName: t?.name ?? 'your ISP' };
@@ -168,13 +179,41 @@ export class StaffService {
       principalType: 'staff',
       principalId: s.id,
       tenantId: actor.tenantId,
-      email: s.email,
+      email: s.email!,
       inviterName: actor.name,
       workspaceName,
       invitedByType: 'staff',
       invitedById: actor.id,
     });
     return { success: true };
+  }
+
+  /** A field member (no email) gets an email and roles, and an invitation to sign in. */
+  async grantAccess(actor: StaffPrincipal, id: string, input: { email: string; roleIds: string[] }) {
+    const { s, workspaceName } = await this.db.tx(async (tx) => {
+      const [row] = await tx.select().from(staffUsers).where(eq(staffUsers.id, id)).for('update');
+      if (!row) throw notFound('Staff member', 'STAFF_NOT_FOUND');
+      if (row.email) throw conflict('STAFF_HAS_ACCESS', 'This person already has sign-in access');
+      await this.assertGrantable(tx, actor, input.roleIds);
+      await this.entitlements.assertCanAdd(tx, actor.tenantId, 'staff');
+      const [taken] = await tx.select({ id: staffUsers.id }).from(staffUsers).where(sql`lower(${staffUsers.email}) = ${input.email.toLowerCase()}`);
+      if (taken) throw conflict('STAFF_EMAIL_TAKEN', 'Someone on your team already uses that email');
+      const [u] = await tx.update(staffUsers).set({ email: input.email, status: 'invited' }).where(eq(staffUsers.id, id)).returning();
+      await this.setRoles(tx, actor.tenantId, id, input.roleIds);
+      const [t] = await tx.select({ name: tenants.name }).from(tenants).where(eq(tenants.id, actor.tenantId));
+      return { s: u, workspaceName: t?.name ?? 'your ISP' };
+    });
+    await this.auth.createInvite({
+      principalType: 'staff',
+      principalId: s.id,
+      tenantId: actor.tenantId,
+      email: input.email,
+      inviterName: actor.name,
+      workspaceName,
+      invitedByType: 'staff',
+      invitedById: actor.id,
+    });
+    return toStaffDto(s, input.roleIds);
   }
 
   async update(actor: StaffPrincipal, id: string, input: Partial<Omit<StaffInput, 'email'>>) {
@@ -344,7 +383,7 @@ export class StaffService {
 
   // ---------------- Audit ----------------
 
-  async audit(q: { page: number; limit: number; actorId?: string; action?: string; targetType?: string }) {
+  async audit(q: { page: number; limit: number; actorId?: string; action?: string; targetType?: string; from?: string; to?: string }) {
     return this.db.tx(async (tx) => {
       const tenantId = currentStore()?.tenantId;
       const where = and(
@@ -353,6 +392,9 @@ export class StaffService {
         q.actorId ? eq(auditLogs.actorId, q.actorId) : undefined,
         q.action ? sql`${auditLogs.action} like ${`${q.action}%`}` : undefined,
         q.targetType ? eq(auditLogs.targetType, q.targetType) : undefined,
+        // Range on created_at uses audit_logs_tenant_idx (tenant_id, created_at).
+        q.from ? gte(auditLogs.createdAt, new Date(q.from)) : undefined,
+        q.to ? lt(auditLogs.createdAt, new Date(q.to)) : undefined,
       );
       const [{ total }] = await tx.select({ total: sql<number>`count(*)::int` }).from(auditLogs).where(where);
       const rows = await tx.select().from(auditLogs).where(where).orderBy(desc(auditLogs.createdAt)).limit(q.limit).offset(offsetOf(q));

@@ -4,10 +4,12 @@ import { MeController } from './me.controller';
 import { CustomersService } from './customers.service';
 import { CustomerControlController } from './control/customer-control.controller';
 import { CustomerControlService } from './control/customer-control.service';
+import { CustomerLocationController } from './customer-location.controller';
+import { CustomerLocationService } from './customer-location.service';
 
 @Module({
-  controllers: [CustomersController, MeController, CustomerControlController],
-  providers: [CustomersService, CustomerControlService],
-  exports: [CustomersService, CustomerControlService],
+  controllers: [CustomersController, MeController, CustomerControlController, CustomerLocationController],
+  providers: [CustomersService, CustomerControlService, CustomerLocationService],
+  exports: [CustomersService, CustomerControlService, CustomerLocationService],
 })
 export class CustomersModule {}

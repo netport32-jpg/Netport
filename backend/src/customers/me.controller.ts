@@ -17,6 +17,8 @@ import { PaymentRoutingService } from '../payments/payment-routing.service';
 import { CustomersService } from './customers.service';
 import { ConsentService } from '../messaging/consent.service';
 import { toSelfDto } from './customer.dto';
+import { CustomerLocationService } from './customer-location.service';
+import { pointSchema } from './customer-location.controller';
 
 const profileSchema = z
   .object({
@@ -60,6 +62,7 @@ export class MeController {
     private readonly settings: TenantSettingsService,
     private readonly routing: PaymentRoutingService,
     private readonly consent: ConsentService,
+    private readonly locations: CustomerLocationService,
   ) {}
 
   @Get()
@@ -80,6 +83,17 @@ export class MeController {
       return row;
     });
     return toSelfDto(c);
+  }
+
+  /**
+   * "Share my home location" in the app: helps the ISP find the home and group outage reports by
+   * area. A point set by the technician or staff is kept (saved: false).
+   */
+  @Throttle({ default: { limit: 5, ttl: 3_600_000 } })
+  @Audit('subscriber.location_shared', 'customer')
+  @Post('location')
+  shareLocation(@CurrentSubscriber() sub: SubscriberPrincipal, @Body(zBody(pointSchema)) b: z.infer<typeof pointSchema>) {
+    return this.locations.setBySubscriber(sub.id, b);
   }
 
   /** `null` when the customer has never chosen a plan. */

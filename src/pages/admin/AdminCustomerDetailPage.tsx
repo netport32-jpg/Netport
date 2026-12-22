@@ -41,6 +41,7 @@ import { CustomerPackagesPanel } from "@/components/admin/customers/CustomerPack
 import { CustomerDevicesPanel } from "@/components/admin/customers/CustomerDevicesPanel";
 import { CustomerFieldsCard } from "@/components/admin/customers/CustomFields";
 import { MarketingConsentCard } from "@/components/admin/customers/MarketingConsentCard";
+import { CustomerLocationCard } from "@/components/admin/customers/CustomerLocationCard";
 import { CustomerUsageSection } from "@/components/admin/customers/CustomerUsageSection";
 import { CustomerFieldWorkPanel } from "@/components/admin/customers/CustomerFieldWorkPanel";
 import { ExtendButton } from "@/components/admin/customers/control/ExtendDialog";
@@ -505,6 +506,13 @@ export default function AdminCustomerDetailPage() {
       {(serviceAccounts?.length ?? 0) > 0 && <CustomerSessionsPanel customerId={customer.id} canKick={canManageNetwork} />}
       <CustomerUsageSection customerId={customer.id} accountNumber={customer.accountNumber} canSeeChats={can("inbox.view")} />
 
+      <CustomerLocationCard
+        customerId={customer.id}
+        location={customer.location}
+        mapNodeId={customer.mapNodeId}
+        canEdit={canEdit || canManageNetwork}
+        canSeeMap={can("network.view")}
+      />
       <MarketingConsentCard customerId={customer.id} canEdit={canEdit} />
       <CustomerFieldsCard customerId={customer.id} values={customer.customFields ?? {}} externalRef={customer.externalRef} sourceSystem={customer.sourceSystem} canEdit={canEdit} />
 

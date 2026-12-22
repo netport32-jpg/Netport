@@ -161,6 +161,10 @@ export interface Customer {
   marketingConsent?: boolean;
   marketingConsentAt?: ISODate | null;
   marketingConsentSource?: string | null;
+  /** Home location (staff views and the customer's own). */
+  location?: import("./infra-api").CustomerLocation | null;
+  /** Map point serving the home (staff views only). */
+  mapNodeId?: string | null;
   createdAt: ISODate;
 }
 

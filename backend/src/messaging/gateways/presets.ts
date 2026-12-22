@@ -42,7 +42,7 @@ const quickSmsFields: PresetField[] = [
 /**
  * Verified presets (§18). A provider is listed only after its request/response shape was checked
  * against its current API docs; every gateway must also pass a live test SMS before it is used.
- * Providers not listed here (e.g. Onfon, TextSMS, Mobitech) work through the generic HTTP connector.
+ * Providers not listed here (e.g. Onfon, Beem, Bongo Live) work through the generic HTTP connector.
  */
 export const SMS_PRESETS: readonly SmsPreset[] = [
   {
@@ -166,6 +166,117 @@ export const SMS_PRESETS: readonly SmsPreset[] = [
       messageIdPaths: ['messages.0.message-id'],
       inbound: { from: 'msisdn', text: 'text' },
       dlr: { id: 'messageId', status: 'status', delivered: ['delivered'], failed: ['failed', 'rejected', 'expired'] },
+    },
+  },
+  {
+    key: 'texin',
+    name: 'Texin',
+    docsUrl: 'https://sms.texin.co.ke/docs.php',
+    checkedOn: '2026-12-22',
+    fields: [{ key: 'apiKey', label: 'API key', secret: true, required: true, help: 'Texin dashboard → API.' }],
+    senderRequired: false,
+    webhookHelp: 'Texin has no delivery-report webhook; messages show as sent once Texin accepts them.',
+    spec: {
+      method: 'POST',
+      url: 'https://sms.texin.co.ke/api/send_sms',
+      bodyFormat: 'json',
+      body: { api_key: '{{secret.apiKey}}', recipient: '{{to}}', message: '{{message}}', sender_id: '{{sender}}' },
+      success: { paths: ['success'], equals: ['true'] },
+      messageIdPaths: ['message_id'],
+    },
+  },
+  {
+    // Public docs are only in the TalkSasa dashboard; shape from their v3 API as used by maintained clients.
+    // The live test SMS when the gateway is added confirms it for each ISP's account.
+    key: 'talksasa',
+    name: 'TalkSasa',
+    docsUrl: 'https://bulksms.talksasa.com/developers',
+    checkedOn: '2026-12-22',
+    fields: [{ key: 'apiToken', label: 'API token', secret: true, required: true, help: 'TalkSasa SMS dashboard → Developers → API token.' }],
+    senderRequired: true,
+    spec: {
+      method: 'POST',
+      url: 'https://bulksms.talksasa.com/api/v3/sms/send',
+      auth: { type: 'bearer', token: '{{secret.apiToken}}' },
+      bodyFormat: 'json',
+      body: { recipient: '{{to}}', sender_id: '{{sender}}', type: 'plain', message: '{{message}}' },
+      // An unauthenticated or rejected request still answers HTTP 200 with status "error".
+      success: { paths: ['status'], equals: ['success'] },
+      messageIdPaths: ['data.uid', 'data.id', 'data.0.uid'],
+    },
+  },
+  {
+    key: 'mobilesasa',
+    name: 'Mobile Sasa',
+    docsUrl: 'https://docs.mobilesasa.com/sms/send',
+    checkedOn: '2026-12-22',
+    fields: [{ key: 'apiToken', label: 'API token', secret: true, required: true, help: 'Starts with mbs_.' }],
+    senderRequired: true,
+    spec: {
+      method: 'POST',
+      url: 'https://api.mobilesasa.com/v1/send/message',
+      auth: { type: 'bearer', token: '{{secret.apiToken}}' },
+      bodyFormat: 'json',
+      body: { senderID: '{{sender}}', phone: '{{to}}', message: '{{message}}' },
+      success: { paths: ['responseCode'], equals: ['0200'] },
+      messageIdPaths: ['messageId'],
+    },
+  },
+  {
+    key: 'smsleopard',
+    name: 'SMS Leopard',
+    docsUrl: 'https://developers.smsleopard.com/sms-api/how-to-send-sms/send-single-sms',
+    checkedOn: '2026-12-22',
+    fields: [
+      { key: 'apiKey', label: 'API key', secret: false, required: true, pattern: '^[A-Za-z0-9_-]{4,120}$' },
+      { key: 'apiSecret', label: 'API secret', secret: true, required: true },
+    ],
+    senderRequired: true,
+    spec: {
+      method: 'POST',
+      url: 'https://api.smsleopard.com/v1/sms/send',
+      auth: { type: 'basic', username: '{{config.apiKey}}', password: '{{secret.apiSecret}}' },
+      bodyFormat: 'json',
+      body: { source: '{{sender}}', message: '{{message}}', destination: [{ number: '{{to}}' }] },
+      success: { paths: ['recipients.0.status'], equals: ['queued', 'sent', 'delivered'] },
+      messageIdPaths: ['recipients.0.id'],
+    },
+  },
+  {
+    key: 'mobitech',
+    name: 'Mobitech Technologies',
+    docsUrl: 'https://mobitechtechnologies.com/developers/bulk-sms',
+    checkedOn: '2026-12-22',
+    fields: [{ key: 'apiKey', label: 'API key', secret: true, required: true }],
+    senderRequired: true,
+    spec: {
+      method: 'POST',
+      url: 'https://textapi.mobitechtechnologies.com/sms/sendsms',
+      bodyFormat: 'json',
+      // Their header is h_api_key; the docs allow it in the body too (header names with "_" are dropped by some proxies).
+      body: { h_api_key: '{{secret.apiKey}}', mobile: '{{to}}', message: '{{message}}', sender_name: '{{sender}}', service_id: 0, response_type: 'json' },
+      success: { paths: ['status_code'], equals: ['1000'] },
+      messageIdPaths: ['message_id'],
+    },
+  },
+  {
+    key: 'hostpinnacle',
+    name: 'HostPinnacle',
+    docsUrl: 'https://smsportal.hostpinnacle.co.ke/docs/api/?codeType=sample&apiType=rest&action=send-sms-batch',
+    checkedOn: '2026-12-22',
+    fields: [
+      { key: 'userId', label: 'User ID', secret: false, required: true, pattern: '^[A-Za-z0-9_.@-]{2,80}$' },
+      { key: 'apiKey', label: 'API key', secret: true, required: true },
+    ],
+    senderRequired: true,
+    spec: {
+      method: 'POST',
+      url: 'https://smsportal.hostpinnacle.co.ke/SMSApi/send',
+      headers: { apikey: '{{secret.apiKey}}' },
+      bodyFormat: 'form',
+      body: { userid: '{{config.userId}}', sendMethod: 'quick', mobile: '{{to}}', msg: '{{message}}', senderid: '{{sender}}', msgType: 'text', output: 'json' },
+      success: { paths: ['status'], equals: ['success'] },
+      messageIdPaths: ['transactionId'],
     },
   },
 ];

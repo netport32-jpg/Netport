@@ -232,6 +232,20 @@
       "when": 1797759934417,
       "tag": "0032_permissions_overview_search_split",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1797846334417,
+      "tag": "0033_customer_locations",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1797932734417,
+      "tag": "0034_staff_numbers_field_members",
+      "breakpoints": true
     }
   ]
 }

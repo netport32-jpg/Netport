@@ -95,6 +95,19 @@ export class FeedbackController {
   }
 
   @Principals('subscriber')
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  @Get('me/staff/search')
+  searchStaff(@Query(zBody(z.object({ q: z.string().trim().max(60) }).strict())) q: { q: string }) {
+    return this.feedback.searchStaff(q.q);
+  }
+
+  @Principals('subscriber')
+  @Get('me/staff/recent')
+  servedRecently(@CurrentSubscriber() s: SubscriberPrincipal) {
+    return this.feedback.servedRecently(s.id);
+  }
+
+  @Principals('subscriber')
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @Get('me/staff/:code')
   staffByCode(@Param('code') code: string) {

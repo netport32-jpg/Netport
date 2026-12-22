@@ -27,6 +27,18 @@ export function toCustomerDto(c: CustomerRow) {
     marketingConsentAt: c.marketingConsentAt?.toISOString() ?? null,
     marketingConsentSource: c.marketingConsentSource,
     lastLoginAt: c.lastLoginAt?.toISOString() ?? null,
+    location:
+      c.latitude == null || c.longitude == null
+        ? null
+        : {
+            latitude: c.latitude,
+            longitude: c.longitude,
+            accuracyM: c.locationAccuracyM,
+            source: c.locationSource,
+            at: c.locatedAt?.toISOString() ?? null,
+            area: c.geohash?.slice(0, 6) ?? null,
+          },
+    mapNodeId: c.mapNodeId,
     createdAt: c.createdAt.toISOString(),
   };
 }
@@ -36,7 +48,7 @@ export function toCustomerDto(c: CustomerRow) {
  * references, which are the ISP's internal records.
  */
 export function toSelfDto(c: CustomerRow) {
-  const { notes: _notes, tags: _tags, customFields: _custom, externalRef: _ref, sourceSystem: _source, ...self } = toCustomerDto(c);
+  const { notes: _notes, tags: _tags, customFields: _custom, externalRef: _ref, sourceSystem: _source, mapNodeId: _node, ...self } = toCustomerDto(c);
   return self;
 }
 

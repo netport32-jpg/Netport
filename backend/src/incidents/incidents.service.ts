@@ -522,7 +522,7 @@ export class IncidentsService {
 
   /** Who gets paged: the site's on-call, else the default on-call, else up to 3 network managers. */
   /** Who to send for this outage: the site's on-call, else the default on-call, else network managers. */
-  async onCallFor(tx: Tx, i: Pick<IncidentRow, 'tenantId' | 'siteId'>): Promise<{ id: string; fullName: string; phone: string | null; email: string }[]> {
+  async onCallFor(tx: Tx, i: Pick<IncidentRow, 'tenantId' | 'siteId'>): Promise<{ id: string; fullName: string; phone: string | null; email: string | null }[]> {
     const prefs = await this.prefs(tx, i.tenantId);
     const pick = async (id: string | null | undefined) => {
       if (!id) return [];
@@ -567,7 +567,8 @@ export class IncidentsService {
           .queueSms(s.phone, text, { jobId: `page:${i.id}:${occasion}:${s.id}`, tenantId, messageClass: 'staff', relatedType: 'incident', relatedId: i.id })
           .catch((err) => this.logger.error({ err, incident: i.id }, 'Failed to queue page SMS'));
       }
-      await this.messaging
+      if (s.email)
+        await this.messaging
         .queueEmail({ to: s.email, subject: `${ref}: ${resolved ? 'resolved' : i.title}`, text: `${text}\n\nThis was sent because you are on call.` }, `page-email:${i.id}:${occasion}:${s.id}`, { tenantId, messageClass: 'staff' })
         .catch((err) => this.logger.error({ err, incident: i.id }, 'Failed to queue page email'));
     }

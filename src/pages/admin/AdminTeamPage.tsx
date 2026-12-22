@@ -130,7 +130,7 @@ function Person({ m, rank }: { m: TeamMember; rank: number | null }) {
             {m.name}
           </p>
           <p className="text-sm text-muted-foreground">
-            {m.department ?? "Staff"} · review code <span className="font-mono font-semibold text-foreground">{m.reviewCode}</span>
+            {m.department ?? "Staff"} · No. <span className="tabular-nums">{m.staffNumber}</span> · review code <span className="font-mono font-semibold text-foreground">{m.reviewCode}</span>
           </p>
         </div>
         <div className="text-right">

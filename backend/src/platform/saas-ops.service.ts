@@ -59,7 +59,7 @@ export class SaasOpsService {
           b.collections, b.hotspot, b.sms, b.whatsapp, b.ai,
           (select count(*)::int from nas_devices n where n.tenant_id = b.tenant_id),
           (select count(*)::int from nas_devices n where n.tenant_id = b.tenant_id and n.last_heartbeat_at >= ${stale}),
-          (select count(*)::int from staff_users u where u.tenant_id = b.tenant_id and u.status <> 'suspended'),
+          (select count(*)::int from staff_users u where u.tenant_id = b.tenant_id and u.status <> 'suspended' and u.email is not null),
           (select count(*)::int from sites x where x.tenant_id = b.tenant_id)
         from base b
         on conflict (tenant_id, day) do update set

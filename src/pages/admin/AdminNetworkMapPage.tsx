@@ -3,7 +3,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { toast } from "sonner";
-import { Cable, Loader2, MapPin, MousePointerClick, Trash2, X } from "lucide-react";
+import { AlertTriangle, Cable, Loader2, MapPin, MousePointerClick, Trash2, X } from "lucide-react";
+import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -21,6 +22,7 @@ import {
   type MapRouteKind,
   type MapRouteStatus,
   type NetworkMap,
+  type OutageArea,
 } from "@/lib/infra-api";
 
 const TILE_URL = import.meta.env.VITE_MAP_TILE_URL || "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
@@ -47,7 +49,9 @@ export default function AdminNetworkMapPage() {
   const [tool, setTool] = useState<Tool>("look");
   const [draft, setDraft] = useState<Draft>(null);
   const [selected, setSelected] = useState<Selected>(null);
-  const [layers, setLayers] = useState({ sites: true, nodes: true, routes: true, customers: false });
+  const [layers, setLayers] = useState({ sites: true, nodes: true, routes: true, customers: false, areas: true });
+  const [focus, setFocus] = useState<{ at: [number, number]; n: number } | null>(null);
+  const areas = useQuery({ queryKey: ["network-outage-areas"], queryFn: infraApi.outageAreas, refetchInterval: 60_000 });
 
   const refresh = () => qc.invalidateQueries({ queryKey: ["network-map"] });
 
@@ -85,6 +89,7 @@ export default function AdminNetworkMapPage() {
               ["nodes", "Points"],
               ["routes", "Fibre runs"],
               ["customers", "Customers"],
+              ["areas", "Problem areas"],
             ] as const
           ).map(([k, label]) => (
             <label key={k} className="flex items-center gap-1.5">
@@ -114,6 +119,8 @@ export default function AdminNetworkMapPage() {
           <MapCanvas
             data={data}
             layers={layers}
+            areas={areas.data?.areas ?? []}
+            focus={focus}
             draft={draft}
             onMapClick={(at) => {
               if (tool === "point") setDraft({ type: "node", at });
@@ -128,6 +135,16 @@ export default function AdminNetworkMapPage() {
             <RouteForm path={draft.path} onDone={() => (setDraft({ type: "route", path: [] }), refresh())} onCancel={() => (setDraft(null), setTool("look"))} />
           )}
           {selected && !draft && <Details selected={selected} canEdit={canEdit} onClose={() => setSelected(null)} onChanged={refresh} />}
+          {!draft && !selected && (
+            <ProblemAreas
+              data={areas.data}
+              loading={areas.isLoading}
+              onFocus={(a) => {
+                setLayers((l) => ({ ...l, customers: true, areas: true }));
+                setFocus((f) => ({ at: [a.latitude, a.longitude], n: (f?.n ?? 0) + 1 }));
+              }}
+            />
+          )}
           {!draft && !selected && <Legend />}
         </aside>
       </div>
@@ -156,12 +173,16 @@ function Hint({ children }: { children: React.ReactNode }) {
 function MapCanvas({
   data,
   layers,
+  areas,
+  focus,
   draft,
   onMapClick,
   onSelect,
 }: {
   data: NetworkMap;
-  layers: { sites: boolean; nodes: boolean; routes: boolean; customers: boolean };
+  layers: { sites: boolean; nodes: boolean; routes: boolean; customers: boolean; areas: boolean };
+  areas: OutageArea[];
+  focus: { at: [number, number]; n: number } | null;
   draft: Draft;
   onMapClick: (at: [number, number]) => void;
   onSelect: (s: Selected) => void;
@@ -191,7 +212,7 @@ function MapCanvas({
   }, []);
 
   const colors = useMemo(
-    () => ({ live: token("--chart-1"), planned: token("--muted-foreground"), damaged: token("--danger"), node: token("--foreground"), site: token("--primary"), customer: token("--muted-foreground"), surface: token("--card") }),
+    () => ({ live: token("--chart-1"), planned: token("--muted-foreground"), damaged: token("--danger"), node: token("--foreground"), site: token("--primary"), customer: token("--muted-foreground"), online: token("--success"), surface: token("--card"), warn: token("--warning") }),
     [],
   );
 
@@ -201,9 +222,26 @@ function MapCanvas({
     if (!g || !m) return;
     g.clearLayers();
     const bounds: L.LatLngExpression[] = [];
+    if (layers.areas) {
+      for (const a of areas) {
+        if (a.likelihood === "normal") continue;
+        const c = a.likelihood === "likely" ? colors.damaged : colors.warn;
+        L.circle([a.latitude, a.longitude], { radius: a.kind === "node" ? 250 : 600, color: c, weight: 2, fillOpacity: 0.12 })
+          .bindTooltip(`${escapeHtml(a.label)} · ${a.offline} of ${a.total} offline${a.tickets24h ? ` · ${a.tickets24h} report${a.tickets24h === 1 ? "" : "s"} today` : ""}`, { sticky: true })
+          .addTo(g);
+      }
+    }
     if (layers.customers) {
       for (const c of data.customers) {
-        L.circleMarker([c.latitude, c.longitude], { radius: 3, color: colors.customer, weight: 1, fillOpacity: 0.6 }).bindTooltip(escapeHtml(c.name)).addTo(g);
+        const who = c.name ? `${escapeHtml(c.name)}${c.accountNumber ? ` (${escapeHtml(c.accountNumber)})` : ""}` : "Customer";
+        L.circleMarker([c.latitude, c.longitude], {
+          radius: 4,
+          color: c.status !== "active" ? colors.customer : c.online ? colors.online : colors.damaged,
+          weight: 1,
+          fillOpacity: 0.7,
+        })
+          .bindTooltip(`${who} · ${c.status !== "active" ? c.status : c.online ? "online" : "offline"}`)
+          .addTo(g);
       }
     }
     if (layers.routes) {
@@ -250,7 +288,11 @@ function MapCanvas({
       m.fitBounds(L.latLngBounds(bounds), { padding: [40, 40], maxZoom: 16 });
       fitted.current = true;
     }
-  }, [data, layers, colors]);
+  }, [data, layers, colors, areas]);
+
+  useEffect(() => {
+    if (focus && map.current) map.current.flyTo(focus.at, 16);
+  }, [focus]);
 
   useEffect(() => {
     const d = draftLayer.current;
@@ -375,6 +417,69 @@ function Details({ selected, canEdit, onClose, onChanged }: { selected: NonNulla
   );
 }
 
+function ProblemAreas({
+  data,
+  loading,
+  onFocus,
+}: {
+  data: { areas: OutageArea[]; located: number; unlocated: number } | undefined;
+  loading: boolean;
+  onFocus: (a: OutageArea) => void;
+}) {
+  const flagged = (data?.areas ?? []).filter((a) => a.likelihood !== "normal");
+  return (
+    <section className="rounded-xl border border-border bg-card p-4 text-sm" aria-labelledby="problem-areas">
+      <h2 id="problem-areas" className="flex items-center gap-2 font-semibold">
+        <AlertTriangle className="h-4 w-4 text-warning" aria-hidden />
+        Problem areas
+      </h2>
+      <p className="mt-1 text-xs text-muted-foreground">
+        Active customers grouped by the splitter or point that serves them, otherwise by neighbourhood. Updated every minute.
+      </p>
+      {loading ? (
+        <Skeleton className="mt-3 h-16 w-full" />
+      ) : flagged.length === 0 ? (
+        <p className="mt-3 text-muted-foreground">No area has several homes offline or more than one report today.</p>
+      ) : (
+        <ul className="mt-3 space-y-2">
+          {flagged.slice(0, 12).map((a) => (
+            <li key={a.key} className="rounded-lg border border-border p-2.5">
+              <button type="button" onClick={() => onFocus(a)} className="w-full text-left">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-medium">{a.label}</span>
+                  <span className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${a.likelihood === "likely" ? "bg-danger-soft text-danger" : "bg-warning-soft text-warning"}`}>
+                    {a.likelihood === "likely" ? "Likely outage" : "Watch"}
+                  </span>
+                </div>
+                <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">
+                  {a.offline} of {a.total} offline · {a.tickets24h} report{a.tickets24h === 1 ? "" : "s"} in 24 h
+                </p>
+              </button>
+              {a.offlineCustomers.some((c) => c.name) && (
+                <p className="mt-1 text-xs">
+                  {a.offlineCustomers.filter((c) => c.name).slice(0, 4).map((c, i) => (
+                    <span key={c.id}>
+                      {i > 0 && ", "}
+                      <Link to={`/admin/customers/${c.id}`} className="underline">{c.name}</Link>
+                    </span>
+                  ))}
+                  {a.offline > 4 && <> and {a.offline - 4} more</>}
+                </p>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {data && data.unlocated > 0 && (
+        <p className="mt-3 text-xs text-muted-foreground">
+          {data.unlocated} active customer{data.unlocated === 1 ? " has" : "s have"} no location yet. Locations come from the technician's check-in on an install,
+          the customer sharing it in their app, or a pin on the customer's page.
+        </p>
+      )}
+    </section>
+  );
+}
+
 function Legend() {
   return (
     <section className="rounded-xl border border-border bg-card p-4 text-sm">
@@ -386,7 +491,7 @@ function Legend() {
         <li className="flex items-center gap-2"><span className="grid h-5 w-5 place-items-center rounded-full border-2 border-foreground text-[10px] font-semibold" aria-hidden>S</span>Point: O OLT, C cabinet, S splitter, J closure, P pole, T mast, A access point</li>
         <li className="flex items-center gap-2"><span className="rounded bg-primary px-1.5 text-xs font-semibold text-primary-foreground" aria-hidden>Site</span>Site (red when a router is down)</li>
       </ul>
-      <p className="mt-3 text-xs text-muted-foreground">Sites appear once they have a location (Network → Routers & sites). Customers appear where a technician checked in on a job.</p>
+      <p className="mt-3 text-xs text-muted-foreground">Sites appear once they have a location (Network → Routers & sites). Customers: green online, red offline, grey not active.</p>
     </section>
   );
 }

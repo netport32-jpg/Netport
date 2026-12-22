@@ -34,6 +34,10 @@ export interface StaffUser {
   department?: string;
   /** Customers type this in the app to rate the person who helped them. */
   reviewCode?: string;
+  /** Per-ISP number customers can find them by ("No. 12"). */
+  staffNumber?: number;
+  /** False for field staff added without an email (never sign in, no seat). */
+  canSignIn?: boolean;
   status: StaffStatus;
   /** The workspace owner always keeps Super Admin and can't be suspended. */
   isOwner?: boolean;
@@ -49,7 +53,8 @@ export interface StaffUser {
 /** Body of POST /staff/invite. */
 export interface StaffInviteInput {
   fullName: string;
-  email: string;
+  /** null: field member who never signs in. */
+  email: string | null;
   phone?: string | null;
   department?: string | null;
   roleIds: UUID[];

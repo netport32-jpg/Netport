@@ -27,6 +27,8 @@ import {
   type JobType,
 } from '../database/schema';
 import { incidentRef } from '../incidents/incident-rules';
+import { plausiblePoint } from '../common/geo';
+import { MAX_ACCURACY_M } from '../customers/customer-location.service';
 import { IncidentsService, type IncidentRow } from '../incidents/incidents.service';
 import { MessagingService } from '../messaging/messaging.service';
 import { ispName } from '../tenancy/isp-name';
@@ -159,7 +161,8 @@ export class JobsService implements OnModuleInit {
         .queueSms(info.phone, `${text} ${link}`, { jobId: key, tenantId, messageClass: 'staff', relatedType: 'job', relatedId: j.id })
         .catch((err) => this.logger.error({ err, job: j.id }, 'Failed to queue job SMS'));
     }
-    await this.messaging
+    if (info.email)
+      await this.messaging
       .queueEmail({ to: info.email, subject: `${jobRef(j.number)} assigned to you: ${j.title}`, text: `${text}\n\nOpen the job: ${link}` }, `${key}:email`, { tenantId, messageClass: 'staff' })
       .catch((err) => this.logger.error({ err, job: j.id }, 'Failed to queue job email'));
   }
@@ -289,6 +292,20 @@ export class JobsService implements OnModuleInit {
         .where(eq(jobs.id, id))
         .returning();
       await this.event(tx, j, checkIn ? 'check_in' : 'status', { type: 'staff', id: s.id }, o.note ?? null, { from: j.status, to, ...(checkIn ? { at: checkIn } : {}) });
+      // The technician is standing at the home: that fix places the customer on the map (unless a
+      // staff pin is already there, or the phone could only guess).
+      if (checkIn && j.customerId && plausiblePoint(checkIn.lat, checkIn.lng) && (checkIn.accuracyM == null || checkIn.accuracyM <= MAX_ACCURACY_M)) {
+        await tx
+          .update(customers)
+          .set({
+            latitude: checkIn.lat,
+            longitude: checkIn.lng,
+            locationAccuracyM: checkIn.accuracyM == null ? null : Math.round(checkIn.accuracyM),
+            locationSource: 'install',
+            locatedAt: now,
+          })
+          .where(and(eq(customers.id, j.customerId), or(isNull(customers.locationSource), inArray(customers.locationSource, ['install', 'customer', 'import']))));
+      }
       return { job: next, tellCustomer: to === 'en_route' && !!j.customerId };
     });
     if (tellCustomer) await this.tellOnTheWay(job).catch((err) => this.logger.error({ err, job: id }, 'On-the-way notice failed'));

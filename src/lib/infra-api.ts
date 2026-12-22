@@ -36,8 +36,55 @@ export interface NetworkMap {
   sites: { id: string; name: string; latitude: number | null; longitude: number | null; routers: number; down: number }[];
   nodes: MapNode[];
   routes: MapRoute[];
-  customers: { id: string; name: string; latitude: number; longitude: number; status: string }[];
+  /** name/accountNumber are null for staff without "Find a customer". */
+  customers: MapCustomer[];
   totals: { fibreM: number; splitterPortsFree: number; damaged: number };
+}
+
+export type CustomerLocationSource = "install" | "customer" | "staff" | "import";
+
+export interface MapCustomer {
+  id: string;
+  name: string | null;
+  accountNumber: string | null;
+  latitude: number;
+  longitude: number;
+  status: string;
+  online: boolean;
+  mapNodeId: string | null;
+  source: CustomerLocationSource | null;
+}
+
+export interface CustomerLocation {
+  latitude: number;
+  longitude: number;
+  accuracyM: number | null;
+  source: CustomerLocationSource | null;
+  at: string | null;
+  /** Neighbourhood code (~1 km), shared by nearby homes. */
+  area: string | null;
+}
+
+export const LOCATION_SOURCE_LABELS: Record<CustomerLocationSource, string> = {
+  install: "Technician's check-in at the home",
+  customer: "Shared by the customer from their phone",
+  staff: "Pinned by staff",
+  import: "Imported",
+};
+
+export interface OutageArea {
+  key: string;
+  kind: "node" | "area";
+  label: string;
+  mapNodeId: string | null;
+  latitude: number;
+  longitude: number;
+  total: number;
+  online: number;
+  offline: number;
+  tickets24h: number;
+  likelihood: "likely" | "possible" | "normal";
+  offlineCustomers: { id: string; name: string | null; accountNumber: string | null }[];
 }
 
 export type EquipmentKind = "router" | "onu" | "cpe" | "switch" | "radio" | "olt" | "cable" | "other";
@@ -136,6 +183,12 @@ export const EQUIPMENT_STATUS_LABELS: Record<EquipmentStatus, string> = {
 
 export const infraApi = {
   map: () => api.get<NetworkMap>("/network/map"),
+  outageAreas: () => api.get<{ areas: OutageArea[]; located: number; unlocated: number }>("/network/outage-areas"),
+  setCustomerLocation: (customerId: string, b: { latitude: number; longitude: number; accuracyM?: number | null }) =>
+    api.put<{ location: CustomerLocation | null; mapNodeId: string | null }>(`/customers/${customerId}/location`, b),
+  clearCustomerLocation: (customerId: string) => api.del<{ location: null; mapNodeId: string | null }>(`/customers/${customerId}/location`),
+  setCustomerMapNode: (customerId: string, mapNodeId: string | null) =>
+    api.put<{ location: CustomerLocation | null; mapNodeId: string | null }>(`/customers/${customerId}/map-node`, { mapNodeId }),
   createNode: (b: Omit<MapNode, "id" | "updatedAt" | "siteId" | "notes"> & { notes?: string }) => api.post<MapNode>("/network/map/nodes", b),
   updateNode: (id: string, b: Partial<MapNode>) => api.patch<MapNode>(`/network/map/nodes/${id}`, b),
   deleteNode: (id: string) => api.del(`/network/map/nodes/${id}`),

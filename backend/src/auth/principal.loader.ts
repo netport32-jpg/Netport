@@ -96,7 +96,7 @@ export class PrincipalLoader {
           id: u.id,
           sessionId: s.id,
           tenantId,
-          email: u.email,
+          email: u.email ?? '',
           name: u.fullName,
           isOwner: u.isOwner,
           permissions: withImpliedPermissions(rows.map((r) => r.code)),

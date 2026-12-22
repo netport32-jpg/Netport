@@ -25,6 +25,9 @@ export interface AuditQuery {
   /** Prefix match, e.g. "payment." */
   action?: string;
   targetType?: string;
+  /** ISO 8601 window: from inclusive, to exclusive. */
+  from?: string;
+  to?: string;
 }
 
 export const advancedApi = {
@@ -40,6 +43,7 @@ export const advancedApi = {
   listStaff: () => api.list<StaffUser>("/staff"),
   inviteStaff: (input: StaffInviteInput) => api.post<StaffUser>("/staff/invite", input),
   resendInvite: (id: UUID) => api.post<{ success: true }>(`/staff/${id}/resend-invite`),
+  grantStaffAccess: (id: UUID, input: { email: string; roleIds: UUID[] }) => api.post<StaffUser>(`/staff/${id}/grant-access`, input),
   updateStaff: (id: UUID, patch: Partial<Omit<StaffInviteInput, "email">>) => api.patch<StaffUser>(`/staff/${id}`, patch),
   setStaffStatus: (id: UUID, status: "active" | "suspended") => api.post<StaffUser>(`/staff/${id}/status`, { status }),
 

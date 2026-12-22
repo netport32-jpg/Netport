@@ -37,6 +37,8 @@ export interface TeamMember {
   name: string;
   department: string | null;
   reviewCode: string;
+  staffNumber: number;
+  fieldOnly: boolean;
   ticketsResolved: number;
   avgResolutionHours: number | null;
   withinSla: number | null;

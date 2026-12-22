@@ -369,7 +369,7 @@ export class SessionService {
             id: u.id,
             ispId: t.id,
             fullName: u.fullName,
-            email: u.email,
+            email: u.email ?? '',
             phone: u.phone ?? '',
             accountNumber: '',
             status: u.status === 'active' ? 'active' : 'suspended',

@@ -336,8 +336,11 @@ export const staffUsers = pgTable(
   {
     id: pk(),
     tenantId: tenantRef(),
-    email: text('email').notNull(),
+    /** Null for field staff who never sign in (installers): no account, no seat, still rateable. */
+    email: text('email'),
     fullName: text('full_name').notNull(),
+    /** Per-ISP number customers can find them by ("No. 12"). A trigger assigns the next one on insert. */
+    staffNumber: integer('staff_number').notNull().default(0),
     phone: text('phone'),
     department: text('department'),
     passwordHash: text('password_hash'),
@@ -363,6 +366,9 @@ export const staffUsers = pgTable(
   (t) => [
     uniqueIndex('staff_users_tenant_email_uq').on(t.tenantId, sql`lower(${t.email})`),
     uniqueIndex('staff_users_review_code_uq').on(t.tenantId, t.reviewCode),
+    uniqueIndex('staff_users_number_uq').on(t.tenantId, t.staffNumber),
+    check('staff_users_number_ck', sql`staff_number > 0`),
+    check('staff_users_no_email_no_login_ck', sql`email is not null or (password_hash is null and is_owner = false)`),
     index('staff_users_email_idx').on(sql`lower(${t.email})`),
   ],
 );

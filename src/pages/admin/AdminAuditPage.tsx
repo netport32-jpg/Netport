@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery, keepPreviousData } from "@tanstack/react-query";
-import { Activity, ChevronLeft, ChevronRight, Download, Search } from "lucide-react";
+import { Activity, CalendarRange, ChevronLeft, ChevronRight, Download, Search } from "lucide-react";
 import { advancedApi } from "@/lib/advanced-api";
 import { errorMessage } from "@/lib/api";
 import { Badge } from "@/components/ui/badge";
@@ -16,6 +16,7 @@ import {
 } from "@/components/ui/table";
 import { formatDate, relativeTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { RANGE_PRESETS, rangeFor, type RangePreset } from "@/lib/time-range";
 
 const PAGE_SIZE = 25;
 
@@ -24,6 +25,9 @@ export default function AdminAuditPage() {
   const [action, setAction] = useState("");
   const [actorId, setActorId] = useState<string>("all");
   const [targetType, setTargetType] = useState("");
+  const [preset, setPreset] = useState<RangePreset>("all");
+  const [customFrom, setCustomFrom] = useState("");
+  const [customTo, setCustomTo] = useState("");
 
   const { data: staff } = useQuery({
     queryKey: ["adv", "staff"],
@@ -31,7 +35,8 @@ export default function AdminAuditPage() {
   });
 
   const { data, isLoading, error } = useQuery({
-    queryKey: ["adv", "audit", { page, action, actorId, targetType }],
+    queryKey: ["adv", "audit", { page, action, actorId, targetType, preset, customFrom, customTo }],
+    // The window is worked out when the query runs, so "Last hour" means the hour before this fetch.
     queryFn: () =>
       advancedApi.pageAudit({
         page,
@@ -39,6 +44,7 @@ export default function AdminAuditPage() {
         action: action.trim() || undefined,
         actorId: actorId === "all" ? undefined : actorId,
         targetType: targetType.trim() || undefined,
+        ...rangeFor(preset, { from: customFrom, to: customTo }),
       }),
     placeholderData: keepPreviousData,
   });
@@ -94,7 +100,7 @@ export default function AdminAuditPage() {
       </header>
 
       <section className="rounded-xl border border-border bg-card p-4 shadow-xs">
-        <div className="grid gap-3 md:grid-cols-3">
+        <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-4">
           <div className="relative">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <Input
@@ -135,7 +141,57 @@ export default function AdminAuditPage() {
             }}
             className="font-mono text-sm"
           />
+          <Select
+            value={preset}
+            onValueChange={(v) => {
+              setPreset(v as RangePreset);
+              setPage(1);
+            }}
+          >
+            <SelectTrigger aria-label="Time range">
+              <CalendarRange className="h-4 w-4 text-muted-foreground" />
+              <SelectValue placeholder="Time range" />
+            </SelectTrigger>
+            <SelectContent>
+              {RANGE_PRESETS.map((r) => (
+                <SelectItem key={r.value} value={r.value}>
+                  {r.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
+        {preset === "custom" && (
+          <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
+            <label className="flex items-center gap-2">
+              <span className="text-muted-foreground">From</span>
+              <Input
+                type="date"
+                value={customFrom}
+                max={customTo || undefined}
+                onChange={(e) => {
+                  setCustomFrom(e.target.value);
+                  setPage(1);
+                }}
+                className="w-auto"
+              />
+            </label>
+            <label className="flex items-center gap-2">
+              <span className="text-muted-foreground">To</span>
+              <Input
+                type="date"
+                value={customTo}
+                min={customFrom || undefined}
+                onChange={(e) => {
+                  setCustomTo(e.target.value);
+                  setPage(1);
+                }}
+                className="w-auto"
+              />
+            </label>
+            <span className="text-xs text-muted-foreground">Both days are included.</span>
+          </div>
+        )}
       </section>
 
       {error && (

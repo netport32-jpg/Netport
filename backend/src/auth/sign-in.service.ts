@@ -375,7 +375,7 @@ export class SignInService {
         .innerJoin(tenants, eq(tenants.id, staffUsers.tenantId))
         .where(eq(staffUsers.id, who.id)),
     );
-    return { account: u.email, name: u.name, issuer: `NetPort (${u.workspace})`, workspace: u.workspace };
+    return { account: u.email ?? u.name, name: u.name, issuer: `NetPort (${u.workspace})`, workspace: u.workspace };
   }
 
   private targetType(who: MfaSubject) {

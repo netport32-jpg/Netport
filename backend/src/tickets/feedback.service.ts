@@ -8,6 +8,21 @@ import { listOf, offsetOf, paged, type PageQuery } from '../common/pagination';
 import { chunk, segmentRecipients, type CustomerSegment } from '../marketing/segments';
 import { toFeedbackRequestDto, toFeedbackResponseDto, type FeedbackRequestRow } from './ticket.dto';
 
+export interface StaffCard {
+  code: string;
+  /** "Peter K." */
+  name: string;
+  department: string | null;
+  staffNumber: number;
+}
+
+/** What a customer may see of a team member: first name and last initial, never the full name or contact. */
+export function staffCard(r: { fullName: string; department: string | null; staffNumber: number; code: string }): StaffCard {
+  const parts = r.fullName.trim().split(/\s+/);
+  const name = parts.length > 1 ? `${parts[0]} ${parts[parts.length - 1][0].toUpperCase()}.` : parts[0];
+  return { code: r.code, name, department: r.department, staffNumber: r.staffNumber };
+}
+
 export const FEEDBACK_SUBJECTS = ['ticket', 'job', 'staff', 'service', 'app', 'billing'] as const;
 export const FEEDBACK_CATEGORIES = ['internet_quality', 'speed', 'billing', 'app', 'support'] as const;
 type SubjectType = (typeof FEEDBACK_SUBJECTS)[number];
@@ -189,7 +204,7 @@ export class FeedbackService {
     return listOf(rows.map((r) => toFeedbackRequestDto(r, null)));
   }
 
-  /** First name and role of the person behind a review code, so the customer knows who they're rating. */
+  /** First name and role of the person behind a review code (or staff number), so the customer knows who they're rating. */
   async staffByCode(code: string) {
     const c = code.trim().toUpperCase();
     if (!/^[0-9A-Z]{4,8}$/.test(c)) throw notFound('Staff member', 'STAFF_CODE_NOT_FOUND');
@@ -201,6 +216,69 @@ export class FeedbackService {
         .limit(1);
       if (!st) throw notFound('Staff member', 'STAFF_CODE_NOT_FOUND');
       return { code: c, name: st.fullName.trim().split(/\s+/)[0], department: st.department };
+    });
+  }
+
+  /**
+   * "Who helped you?": active team members matching a name, staff number or review code. Customers
+   * see first name, last initial, department and number, enough to tell two Peters apart.
+   */
+  async searchStaff(q: string) {
+    const term = q.trim();
+    if (term.length < 2) return { data: [] as StaffCard[] };
+    const digits = /^(no\.?\s*|#)?\d{1,6}$/i.test(term) ? Number(term.replace(/\D/g, '')) : null;
+    const code = /^[0-9A-Z]{4,8}$/i.test(term) ? term.toUpperCase() : null;
+    const like = `%${term.replace(/[%_\\]/g, (m) => `\\${m}`)}%`;
+    return this.db.tx(async (tx) => {
+      const rows = await tx
+        .select({ fullName: staffUsers.fullName, department: staffUsers.department, staffNumber: staffUsers.staffNumber, code: staffUsers.reviewCode })
+        .from(staffUsers)
+        .where(
+          and(
+            eq(staffUsers.status, 'active'),
+            or(
+              sql`${staffUsers.fullName} ilike ${like}`,
+              digits !== null ? eq(staffUsers.staffNumber, digits) : undefined,
+              code ? eq(staffUsers.reviewCode, code) : undefined,
+            ),
+          ),
+        )
+        .orderBy(staffUsers.fullName)
+        .limit(8);
+      return { data: rows.map(staffCard) };
+    });
+  }
+
+  /** People who installed, repaired or answered for this customer in the last 120 days: rate them in one tap. */
+  async servedRecently(customerId: string) {
+    return this.db.tx(async (tx) => {
+      const rows = (
+        await tx.execute(sql`
+          select su.full_name, su.department, su.staff_number, su.review_code as code, w.what, w.at
+          from (
+            select j.assignee_id as staff_id, j.type as what, j.completed_at as at from jobs j
+            where j.customer_id = ${customerId} and j.status = 'done' and j.assignee_id is not null and j.completed_at > now() - interval '120 days'
+            union all
+            select t.assigned_to_id, 'ticket', t.resolved_at from tickets t
+            where t.customer_id = ${customerId} and t.assigned_to_id is not null and t.resolved_at > now() - interval '120 days'
+          ) w
+          join staff_users su on su.id = w.staff_id and su.status = 'active'
+          order by w.at desc
+          limit 20
+        `)
+      ).rows as { full_name: string; department: string | null; staff_number: number; code: string; what: string; at: Date }[];
+      const seen = new Set<string>();
+      const out: (StaffCard & { what: string; at: string })[] = [];
+      for (const r of rows) {
+        if (seen.has(r.code)) continue;
+        seen.add(r.code);
+        out.push({
+          ...staffCard({ fullName: r.full_name, department: r.department, staffNumber: Number(r.staff_number), code: r.code }),
+          what: r.what,
+          at: new Date(r.at).toISOString(),
+        });
+      }
+      return { data: out.slice(0, 5) };
     });
   }
 

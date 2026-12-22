@@ -13,6 +13,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { MyVouchersCard } from "@/components/customer/MyVouchersCard";
 import { CampaignBanner } from "@/components/customer/CampaignBanner";
 import { FeedbackPrompt } from "@/components/customer/FeedbackPrompt";
+import { ShareLocationCard } from "@/components/customer/ShareLocationCard";
 import { expiryLabel, formatAppDate } from "@/components/customer/helpers";
 import { useAuth } from "@/stores/auth";
 import { useBranding } from "@/hooks/use-branding";
@@ -175,6 +176,7 @@ export default function DashboardPage() {
       )}
 
       <FeedbackPrompt />
+      <ShareLocationCard />
       <OutageFeed notifications={notifs} />
       <CampaignBanner />
       <MyVouchersCard />
