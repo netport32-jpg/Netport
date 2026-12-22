@@ -8,21 +8,45 @@ import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "@/hooks/use-toast";
+import { toast as notify } from "sonner";
+import { useNavigate } from "react-router-dom";
 import { errorMessage } from "@/lib/api";
 import { formatDate } from "@/lib/format";
 import { whatsNewApi, whatsNewQuery, type ReleaseNote } from "@/lib/s10-api";
 
 const IMPACT = { money: "Changes how money works", routers: "Changes how routers work" } as const;
 
-/** Header button with a dot while there are unread notes. */
+const TOASTED = "netport:whats-new:toasted";
+
+/** Header button with the unread count; a new release also pops a notice once per device. */
 export function WhatsNewButton({ to }: { to: string }) {
-  const { data } = useQuery(whatsNewQuery);
+  // Checks again every 15 minutes, so a release shipped while the console is open is announced.
+  const { data } = useQuery({ ...whatsNewQuery, refetchInterval: 15 * 60_000 });
+  const navigate = useNavigate();
   const n = data?.unread ?? 0;
+  const newest = data?.notes.find((x) => x.isNew);
+  useEffect(() => {
+    if (!newest) return;
+    try {
+      if (localStorage.getItem(TOASTED) === newest.id) return;
+      localStorage.setItem(TOASTED, newest.id);
+    } catch {
+      return; // storage blocked: the badge still shows
+    }
+    notify(`New in NetPort: ${newest.title}`, {
+      duration: 12_000,
+      action: { label: "See what's new", onClick: () => navigate(to) },
+    });
+  }, [newest, navigate, to]);
   return (
     <Button variant="ghost" size="icon" asChild className="relative">
       <Link to={to} aria-label={n ? `What's new: ${n} unread` : "What's new"} title="What's new">
         <Sparkles className="h-4 w-4" />
-        {n > 0 && <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-primary" aria-hidden />}
+        {n > 0 && (
+          <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold leading-none text-primary-foreground" aria-hidden>
+            {n > 9 ? "9+" : n}
+          </span>
+        )}
       </Link>
     </Button>
   );

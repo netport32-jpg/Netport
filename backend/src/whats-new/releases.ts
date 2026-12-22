@@ -15,6 +15,33 @@ export interface ReleaseNote {
 
 export const RELEASES: ReleaseNote[] = [
   {
+    id: '2026-12-invoices-vat-terms',
+    date: '2026-12-22T21:15:00+03:00',
+    title: 'Invoices and quotes, expenses, VAT, your fonts and your terms',
+    audience: 'isp',
+    items: [
+      { text: 'Write invoices and quotes for installations, equipment or corporate links, print or save them as PDF, and turn an accepted quote into an invoice.', link: '/admin/invoices' },
+      { text: 'Expenses & VAT: what you paid NetPort for your plan and SMS, plus the costs you record, by period and category, with CSV export for your accountant.', link: '/admin/expenses' },
+      { text: 'VAT-registered? Turn on VAT with your KRA PIN: invoices show it, and the page adds up VAT on sales against VAT on purchases.', link: '/admin/expenses' },
+      { text: 'Choose fonts for headings and text in your customer portal and app.', link: '/admin/settings?tab=brand' },
+      { text: 'Write your own terms of service and privacy policy, and ask customers to accept them before using the app.', link: '/admin/settings?tab=app' },
+      { text: 'Team performance is now a table you can search, sort (top performers, best rated, most installs and more) and export, with details for each person.', link: '/admin/analytics/team' },
+    ],
+  },
+  {
+    id: '2026-12-locations-staff-numbers',
+    date: '2026-12-22T20:35:00+03:00',
+    title: 'Customers on the map, problem areas, staff numbers and more SMS gateways',
+    audience: 'isp',
+    items: [
+      { text: "Customer homes on the fibre map, green when online and red when offline. The location is saved when a technician checks in at an install, or a customer shares it from the app.", link: '/admin/network-map' },
+      { text: 'Problem areas: customers offline together, grouped by splitter or neighbourhood, with recent tickets, so one outage is one job.', link: '/admin/network-map' },
+      { text: 'Every staff member has a staff number. Add field members by name only (no sign-in); customers find them by name or number to rate them.', link: '/admin/staff' },
+      { text: 'New SMS gateways: Texin, TalkSasa, MobileSasa, SMS Leopard, Mobitech and HostPinnacle.', link: '/admin/settings?tab=messages' },
+      { text: 'Activity log: filter by the last hour, today, yesterday, 7, 30 or 90 days, or your own dates.', link: '/admin/audit' },
+    ],
+  },
+  {
     id: '2026-12-billing-menu',
     date: '2026-12-18T21:00:00+03:00',
     title: 'Billing menu: start your plan, top up SMS by amount',
