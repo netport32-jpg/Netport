@@ -33,9 +33,16 @@ async function ensure() {
   await client.connect();
   try {
     const pw = client.escapeLiteral(password());
-    const { rows } = await client.query('select 1 from pg_roles where rolname = $1', [ROLE]);
+    const { rows } = await client.query('select rolsuper, rolbypassrls from pg_roles where rolname = $1', [ROLE]);
     const verb = rows.length ? 'ALTER' : 'CREATE';
-    await client.query(`${verb} ROLE ${ROLE} LOGIN PASSWORD ${pw} NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS`);
+    if (rows.length) {
+      // Postgres 16: a non-superuser owner may change the password of a role it created, but not its
+      // SUPERUSER/BYPASSRLS attributes (not even to false), so only check those here.
+      if (rows[0].rolsuper || rows[0].rolbypassrls) throw new Error(`${ROLE} bypasses row-level security`);
+      await client.query(`ALTER ROLE ${ROLE} LOGIN PASSWORD ${pw}`);
+    } else {
+      await client.query(`CREATE ROLE ${ROLE} LOGIN PASSWORD ${pw} NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS`);
+    }
     const db = client.escapeIdentifier((await client.query('select current_database() as d')).rows[0].d);
     for (const sql of [
       `GRANT CONNECT ON DATABASE ${db} TO ${ROLE}`,
