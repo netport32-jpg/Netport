@@ -48,10 +48,11 @@ export default function AcceptInvitePage() {
   // The account now exists: an expired step means signing in normally.
   if (next) return <SignInSteps initial={next} onSession={finish} onRestart={() => navigate("/auth/staff", { replace: true })} />;
 
-  if (!token || invite.isError) {
+  // Short tokens never reach the API (the query is disabled), so they must end here, not spin forever.
+  if (token.length < 20 || invite.isError) {
     return (
       <section className="space-y-4">
-        <AuthHeading title="Invitation not valid" subtitle={invite.error ? errorMessage(invite.error) : "This link is missing its token."} />
+        <AuthHeading title="Invitation not valid" subtitle={invite.error ? errorMessage(invite.error) : "This link is incomplete. Open it again from the email, or ask for a new invitation."} />
         <p className="text-sm text-muted-foreground">Ask the person who invited you to send a new invitation.</p>
         <Link to="/auth/staff" className="text-sm font-medium text-primary hover:underline">
           Go to sign in
