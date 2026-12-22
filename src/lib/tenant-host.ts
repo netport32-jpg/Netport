@@ -4,7 +4,8 @@
  * Subscribers never type an ISP slug on a branded surface. The tenant comes from:
  *   a) Custom domain (portal.acmeisp.co.ke) — resolved via API + X-Tenant-Host
  *   b) Subdomain ({slug}.{VITE_TENANT_BASE_DOMAIN})
- *   c) Localhost only: VITE_DEV_TENANT_SLUG or ?tenant= (engineers)
+ *   c) Localhost: VITE_DEV_TENANT_SLUG or ?tenant= (engineers)
+ *   d) VITE_TENANT_SUBDOMAINS=false: ?tenant= on the app host itself (no wildcard DNS yet)
  *
  * NetPort marketing lives on the apex / www host only.
  */
@@ -40,8 +41,13 @@ export function detectHostContext(hostname?: string): HostContext {
 
   if (!host) return { kind: "marketing" };
 
-  // Local engineers: never treat as ISP marketing or custom domain.
-  if (isLocalHost(host)) {
+  // No ISP subdomains (e.g. a default *.vercel.app address can't have them): the app host takes
+  // ?tenant=<slug> the same way localhost does, and the API sends links in that form.
+  const pathMode =
+    import.meta.env.VITE_TENANT_SUBDOMAINS === "false" && !!base && (host === base || host === `www.${base}`);
+
+  // Local engineers (and path mode): never treat as ISP marketing or custom domain.
+  if (isLocalHost(host) || pathMode) {
     if (typeof window !== "undefined") {
       const fromQuery = new URLSearchParams(window.location.search).get("tenant");
       if (fromQuery && /^[a-z0-9-]{2,40}$/.test(fromQuery)) {

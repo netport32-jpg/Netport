@@ -15,6 +15,9 @@ export const TENANT_BASE_DOMAIN = (
   (import.meta.env.VITE_TENANT_BASE_DOMAIN as string | undefined) ?? ""
 ).trim();
 
+/** False when ISPs can't have their own subdomain yet (e.g. a default *.vercel.app host): links use ?tenant=. */
+const SUBDOMAINS = TENANT_BASE_DOMAIN !== "" && TENANT_BASE_DOMAIN !== "localhost" && import.meta.env.VITE_TENANT_SUBDOMAINS !== "false";
+
 function appOriginFallback(): string {
   if (APP_ORIGIN) return APP_ORIGIN;
   if (typeof window !== "undefined") return window.location.origin;
@@ -23,7 +26,7 @@ function appOriginFallback(): string {
 
 /** Shareable subscriber portal URL for a tenant slug. */
 export function portalShareUrl(slug: string): string {
-  if (TENANT_BASE_DOMAIN && TENANT_BASE_DOMAIN !== "localhost") {
+  if (SUBDOMAINS) {
     return `https://${slug}.${TENANT_BASE_DOMAIN}`;
   }
   const origin = appOriginFallback();
@@ -32,7 +35,7 @@ export function portalShareUrl(slug: string): string {
 
 /** Staff sign-in deep link on the tenant host (or ?tenant= on marketing hosts). */
 export function staffSignInUrl(slug: string): string {
-  if (TENANT_BASE_DOMAIN && TENANT_BASE_DOMAIN !== "localhost") {
+  if (SUBDOMAINS) {
     return `https://${slug}.${TENANT_BASE_DOMAIN}/auth/staff`;
   }
   const origin = appOriginFallback();
@@ -41,7 +44,7 @@ export function staffSignInUrl(slug: string): string {
 
 /** Page that installs the ISP's app on this phone, or shows how. */
 export function installPageUrl(slug: string): string {
-  if (TENANT_BASE_DOMAIN && TENANT_BASE_DOMAIN !== "localhost") return `https://${slug}.${TENANT_BASE_DOMAIN}/install`;
+  if (SUBDOMAINS) return `https://${slug}.${TENANT_BASE_DOMAIN}/install`;
   return `${appOriginFallback()}/install?tenant=${encodeURIComponent(slug)}`;
 }
 

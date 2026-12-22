@@ -47,8 +47,13 @@ services:
         value: https://netport.vercel.app
       - key: API_PUBLIC_URL
         value: https://netport-api.onrender.com
+      # *.netport.vercel.app can't exist (no wildcard DNS on vercel.app), so ISP links must be
+      # https://netport.vercel.app/...?tenant=<slug>. "localhost" is the API's switch for that form
+      # (the SPA uses VITE_TENANT_SUBDOMAINS=false). Set the real domain once one is attached.
       - key: TENANT_BASE_DOMAIN
-        value: netport.vercel.app
+        value: localhost
+      - key: CORS_ALLOW_TENANT_SUBDOMAINS
+        value: "false"
       - key: CORS_ORIGINS
         value: https://netport.vercel.app
       - key: COOKIE_SECURE

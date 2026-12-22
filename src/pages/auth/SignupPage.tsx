@@ -39,7 +39,8 @@ export default function SignupPage() {
   useEffect(() => {
     if (!onTenantHost) return;
     const apex = (import.meta.env.VITE_TENANT_BASE_DOMAIN as string | undefined)?.trim();
-    if (apex) window.location.replace(`https://${apex}${SITE.routes.signup}`);
+    // In ?tenant= mode the apex is this very host: redirecting would reload forever.
+    if (apex && window.location.hostname.toLowerCase() !== apex.toLowerCase()) window.location.replace(`https://${apex}${SITE.routes.signup}`);
   }, [onTenantHost]);
 
   useEffect(() => {
