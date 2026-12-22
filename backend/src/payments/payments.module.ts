@@ -17,11 +17,13 @@ import { DarajaCredentialResolver } from './mpesa/credentials';
 import { DarajaService } from './mpesa/daraja.service';
 import { MpesaCallbacksService } from './mpesa/callbacks.service';
 import { MpesaWebhooksController } from './mpesa/webhooks.controller';
+import { GatewaysController } from './gateways/gateways.controller';
+import { GatewaysService } from './gateways/gateways.service';
 
 @Global()
 @Module({
   // Static paths (routes, collections) must register before PaymentsController's GET :id.
-  controllers: [PaymentRoutesController, PaymentsController, MpesaWebhooksController, PaystackWebhooksController],
+  controllers: [PaymentRoutesController, GatewaysController, PaymentsController, MpesaWebhooksController, PaystackWebhooksController],
   providers: [
     PaymentsService,
     PaymentLedger,
@@ -34,9 +36,10 @@ import { MpesaWebhooksController } from './mpesa/webhooks.controller';
     MpesaCallbacksService,
     PaymentRoutingService,
     PaystackSettlement,
+    GatewaysService,
     { provide: PaystackClient, useFactory: () => (env.PAYSTACK_DRIVER === 'mock' ? new MockPaystackClient() : new HttpPaystackClient()) },
     { provide: DarajaClient, useFactory: () => (env.MPESA_DRIVER === 'mock' ? new MockDarajaClient() : new HttpDarajaClient()) },
   ],
-  exports: [PaymentRoutingService, PaystackClient, PaymentsService, PaymentLedger, PaymentHooks, PaymentsProcessor, DarajaService, DarajaClient, MpesaCallbacksService],
+  exports: [GatewaysService, PaymentRoutingService, PaystackClient, PaymentsService, PaymentLedger, PaymentHooks, PaymentsProcessor, DarajaService, DarajaClient, MpesaCallbacksService],
 })
 export class PaymentsModule {}

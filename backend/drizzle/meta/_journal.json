@@ -267,6 +267,27 @@
       "when": 1798191934417,
       "tag": "0037_developer_api",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1798195534417,
+      "tag": "0038_payment_gateways",
+      "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1798199134417,
+      "tag": "0039_verified_reviews",
+      "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1798202734417,
+      "tag": "0040_web_push",
+      "breakpoints": true
     }
   ]
 }

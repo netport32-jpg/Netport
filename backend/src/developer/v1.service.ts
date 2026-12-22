@@ -6,6 +6,7 @@ import { customers, invoices, payments, plans, ticketCategories, tickets } from 
 import { BillingService } from '../billing/billing.service';
 import { CustomersService } from '../customers/customers.service';
 import { TicketsService } from '../tickets/tickets.service';
+import { PaymentsService } from '../payments/payments.service';
 
 export interface V1Page {
   page: number;
@@ -55,6 +56,7 @@ export class V1Service {
     private readonly customersSvc: CustomersService,
     private readonly ticketsSvc: TicketsService,
     private readonly billing: BillingService,
+    private readonly paymentsSvc: PaymentsService,
   ) {}
 
   listCustomers(q: V1Page & { search?: string; status?: string; updated_since?: string }) {
@@ -102,6 +104,45 @@ export class V1Service {
       ...(patch.area !== undefined ? { area: patch.area } : {}),
     });
     return this.getCustomer(id);
+  }
+
+  /** Same rules as the console: plan limits, unique phone and email, set-password SMS to the customer. */
+  async createCustomer(tenantId: string, b: { name: string; phone: string; email?: string | null; address?: string | null; area?: string | null; plan_id?: string; notes?: string | null }) {
+    const made = await this.customersSvc.create(
+      { tenantId },
+      { fullName: b.name, phone: b.phone, email: b.email ?? null, address: b.address ?? null, area: b.area ?? null, notes: b.notes ?? null, ...(b.plan_id ? { planId: b.plan_id } : {}) },
+    );
+    const out = await this.getCustomer(made.id);
+    return { ...out, invoice: made.invoice ? { id: made.invoice.id, number: made.invoice.number, amount: made.invoice.amount, status: made.invoice.status } : null };
+  }
+
+  async recordPayment(
+    tenantId: string,
+    key: { id: string; name: string },
+    b: { customer_id: string; amount: number; method: 'mpesa' | 'bank' | 'cash'; reference?: string; note?: string; paid_at?: string },
+    credit: boolean,
+    idempotencyKey?: string,
+  ) {
+    const customerId = await this.db.tx(async (tx) => (await this.findCustomer(tx, b.customer_id)).id);
+    const p = await this.paymentsSvc.recordFromApi(
+      tenantId,
+      key,
+      { customerId, amount: b.amount, provider: b.method === 'cash' ? 'manual' : b.method, reference: b.reference, note: b.note, paidAt: b.paid_at, idempotencyKey },
+      credit,
+    );
+    return {
+      id: p.id,
+      customer_id: p.customerId,
+      amount: p.amount,
+      status: p.status,
+      method: b.method,
+      receipt: p.providerRef ?? null,
+      credited: p.status === 'success',
+      needs_approval: p.status === 'pending_approval',
+      replayed: 'replayed' in p ? !!p.replayed : false,
+      paid_at: p.completedAt ?? null,
+      created_at: p.createdAt,
+    };
   }
 
   listPlans() {

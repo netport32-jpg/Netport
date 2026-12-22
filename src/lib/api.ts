@@ -433,7 +433,12 @@ export const getPaymentStatus = (id: string) => api.get<Payment>(`/payments/${id
 export const devSimulatePayment = (id: string, outcome: "success" | "cancelled" = "success", amount?: number) =>
   api.post<Payment>(`/payments/${id}/dev-simulate`, { outcome, ...(amount ? { amount } : {}) });
 /** "I paid but it hasn't reflected": submit an M-Pesa code or bank reference for staff approval. */
-export const claimPayment = (input: { provider: "mpesa" | "bank"; reference: string; amount: number; paidAt?: string; invoiceId?: string; note?: string }) =>
+/** Online checkout (card, PayPal...): returns the provider page to send the customer to. */
+export const startCheckout = (input: { provider: string; idempotencyKey: string; planId?: string; invoiceId?: string; amount?: number; voucherCode?: string; returnOrigin: string }) =>
+  api.post<Payment & { checkoutUrl?: string }>("/payments/checkout", input);
+export const verifyCheckout = (paymentId: string) => api.post<{ status: Payment["status"]; amount: number | null }>(`/public/checkout/${paymentId}/verify`);
+
+export const claimPayment = (input: { provider: "mpesa" | "bank" | "other"; methodId?: string; reference: string; amount: number; paidAt?: string; invoiceId?: string; note?: string }) =>
   api.post<Payment>("/me/payments/claim", input);
 
 export const listNotifications = async () => (await api.page<NotificationItem>("/me/notifications", { limit: 50 })).data;

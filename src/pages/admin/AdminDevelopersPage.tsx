@@ -314,10 +314,12 @@ function Reference() {
   const rows: [string, string, string][] = [
     ["GET", "/me", "Which ISP and scopes the key has"],
     ["GET", "/customers?search=&status=&updated_since=&page=&limit=", "customers:read"],
+    ["POST", "/customers", "customers:write · {name, phone, email?, address?, area?, plan_id?} · sends the set-password link"],
     ["GET", "/customers/{id or account number}", "customers:read · includes package and balance"],
     ["PATCH", "/customers/{id or account number}", "customers:write · name, email, address, area"],
     ["GET", "/plans", "plans:read"],
     ["GET", "/payments?from=&to=&status=&customer_id=", "payments:read"],
+    ["POST", "/payments", "payments:write · {customer_id, amount, method: mpesa|bank|cash, reference?, paid_at?} · waits for staff approval; add \"credit\": true with payments:credit to credit at once. Send an Idempotency-Key header."],
     ["GET", "/invoices?status=&customer_id=", "invoices:read"],
     ["GET", "/tickets?status=&customer_id=", "tickets:read"],
     ["POST", "/tickets", "tickets:write · {customer_id, subject, description, category?}"],

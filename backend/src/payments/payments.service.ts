@@ -4,7 +4,7 @@ import { PackageCatalogService } from '../plans/package-catalog.service';
 import { PaymentRoutingService, stkAccountOf } from './payment-routing.service';
 import { and, desc, eq, gt, gte, ilike, inArray, isNull, lte, ne, or, sql, type SQL } from 'drizzle-orm';
 import { DatabaseService, type Tx } from '../database/database.service';
-import { customers, invoices, payments, tenants, voucherRedemptions, type PaymentStatus } from '../database/schema';
+import { customers, invoices, offlinePayMethods, payments, tenants, voucherRedemptions, type PaymentStatus } from '../database/schema';
 import { AppError, badRequest, conflict, forbidden, notFound, tooMany } from '../common/errors';
 import type { Principal, StaffPrincipal, SubscriberPrincipal } from '../common/principal';
 import { offsetOf, paged } from '../common/pagination';
@@ -15,6 +15,9 @@ import { decryptSecret } from '../common/crypto';
 import { env } from '../config/env';
 import { PaystackClient, PaystackError } from './paystack/paystack.client';
 import { PaystackSettlement, paystackReference } from './paystack/paystack-settlement.service';
+import { GatewaysService } from './gateways/gateways.service';
+import { GatewayError } from './gateways/gateway-providers';
+import type { GatewayProvider } from '../database/schema';
 import type { CollectionAccountRow } from './payment-routing.service';
 import { QUEUES, QueueService } from '../queues/queue.service';
 import { DarajaClient, DarajaError } from './mpesa/daraja.client';
@@ -29,6 +32,9 @@ import { AlertsService } from '../alerts/alerts.service';
  */
 export const STK_QUERY_DELAYS_MS = [45_000, 120_000, 300_000, 900_000];
 export const STK_EXPIRY_MS = 16 * 60_000;
+/** Online checkout: time to fill in a card form, plus checks while the customer pays. */
+export const CHECKOUT_EXPIRY_MS = 2 * 3_600_000;
+const CHECKOUT_CHECK_DELAYS_MS = [60_000, 180_000, 480_000, 900_000, 1_800_000, 3_600_000, 6_000_000];
 /** How long the callback gets before "paid" from a status query is enough to credit. */
 const CALLBACK_WAIT_MS = 90_000;
 /** A prompt that expired while M-Pesa was down is asked about again, for a day. */
@@ -50,7 +56,8 @@ export interface InitiateInput {
 }
 
 export interface ClaimInput {
-  provider: 'mpesa' | 'bank';
+  provider: 'mpesa' | 'bank' | 'other';
+  methodId?: string;
   reference: string;
   amount: number;
   paidAt?: string;
@@ -102,6 +109,7 @@ export class PaymentsService {
     private readonly paystack: PaystackClient,
     private readonly catalog: PackageCatalogService,
     private readonly paystackSettlement: PaystackSettlement,
+    private readonly gateways: GatewaysService,
   ) {}
 
   async assertTenantCanCollect(tx: Tx, tenantId: string) {
@@ -114,8 +122,13 @@ export class PaymentsService {
   // ------------------------------------------------------------------ STK
 
   /** `channel`: where a subscriber is buying (app by default; the captive portal passes 'portal'). */
-  async initiate(principal: SubscriberPrincipal | StaffPrincipal, input: InitiateInput, opts: { channel?: PackageChannel; phoneVerified?: boolean } = {}): Promise<PaymentDto> {
+  async initiate(
+    principal: SubscriberPrincipal | StaffPrincipal,
+    input: InitiateInput,
+    opts: { channel?: PackageChannel; phoneVerified?: boolean; gateway?: { provider: GatewayProvider; returnOrigin: string } } = {},
+  ): Promise<PaymentDto> {
     const tenantId = principal.tenantId;
+    if (opts.gateway) await this.gateways.assertEnabled(tenantId, opts.gateway.provider);
     let customerId: string;
     if (principal.type === 'subscriber') {
       if (input.customerId && input.customerId !== principal.id) throw forbidden();
@@ -196,6 +209,38 @@ export class PaymentsService {
         amount = input.amount!;
       }
 
+      if (opts.gateway) {
+        const made = await tx
+          .insert(payments)
+          .values({
+            tenantId,
+            customerId,
+            invoiceId: invoice?.id ?? null,
+            nasId: input.nasId ?? null,
+            provider: opts.gateway.provider,
+            method: 'checkout',
+            status: 'pending',
+            amount,
+            phone: customer.phone,
+            accountReference: customer.accountNumber,
+            idempotencyKey,
+            description: invoice?.description ?? 'Account top-up',
+            expiresAt: new Date(Date.now() + CHECKOUT_EXPIRY_MS),
+            submittedByType: principal.type,
+            submittedById: principal.id,
+          })
+          .onConflictDoNothing()
+          .returning();
+        if (!made[0]) {
+          const [again] = await tx.select().from(payments).where(and(eq(payments.tenantId, tenantId), eq(payments.idempotencyKey, idempotencyKey)));
+          if (again) return { kind: 'existing' as const, payment: again };
+          throw conflict('PAYMENT_CONFLICT', 'Could not create payment');
+        }
+        await this.ledger.event(tx, made[0], 'created', 'pending', { amount, gateway: opts.gateway.provider });
+        const [t] = await tx.select({ name: tenants.name }).from(tenants).where(eq(tenants.id, tenantId));
+        return { kind: 'checkout' as const, payment: made[0], customer, ispName: t?.name ?? 'Internet' };
+      }
+
       const route = await this.routing.resolve(tx, tenantId, { customerId, nasId: input.nasId });
       const account = stkAccountOf(route);
 
@@ -237,7 +282,11 @@ export class PaymentsService {
       return { kind: 'stk' as const, payment: inserted[0], account, customer };
     });
 
-    if (prepared.kind !== 'stk') return toPaymentDto(prepared.payment);
+    if (prepared.kind === 'checkout') return this.openCheckout(tenantId, prepared, opts.gateway!);
+    if (prepared.kind !== 'stk') {
+      const url = (prepared.payment.raw as { checkoutUrl?: string } | null)?.checkoutUrl;
+      return toPaymentDto(prepared.payment, prepared.payment.status === 'processing' && url ? { checkoutUrl: url } : undefined);
+    }
     const { payment, account, customer } = prepared;
 
     try {
@@ -266,6 +315,61 @@ export class PaymentsService {
       await this.db.withTenant(tenantId, (tx) => this.ledger.fail(tx, payment.id, 'failed', message));
       throw new AppError(HttpStatus.BAD_GATEWAY, 'MPESA_REQUEST_FAILED', `M-Pesa request failed: ${message}`);
     }
+  }
+
+  private async openCheckout(
+    tenantId: string,
+    prepared: { payment: typeof payments.$inferSelect; customer: typeof customers.$inferSelect; ispName: string },
+    gateway: { provider: GatewayProvider; returnOrigin: string },
+  ): Promise<PaymentDto> {
+    const { payment, customer } = prepared;
+    const placeholder = env.PAYSTACK_PLACEHOLDER_EMAIL_DOMAIN
+      ? `${customer.accountNumber.toLowerCase().replace(/[^a-z0-9]/g, '')}@${env.PAYSTACK_PLACEHOLDER_EMAIL_DOMAIN}`
+      : '';
+    try {
+      const email = customer.email ?? placeholder;
+      if (!email && gateway.provider !== 'paypal' && gateway.provider !== 'stripe') {
+        throw new GatewayError('Add an email address to your profile to pay this way');
+      }
+      const res = await this.gateways.start(tenantId, gateway.provider, {
+        paymentId: payment.id,
+        amountKes: payment.amount,
+        email,
+        phone: customer.phone,
+        name: customer.fullName,
+        description: payment.description || 'Internet',
+        ispName: prepared.ispName,
+        returnOrigin: gateway.returnOrigin,
+      });
+      const updated = await this.db.withTenant(tenantId, async (tx) => {
+        const [u] = await tx
+          .update(payments)
+          .set({ status: 'processing', checkoutRequestId: res.providerRef, raw: { checkoutUrl: res.url, ...(res.charged ? { charged: res.charged } : {}) } })
+          .where(and(eq(payments.id, payment.id), eq(payments.status, 'pending')))
+          .returning();
+        if (u) await this.ledger.event(tx, payment, 'checkout_opened', 'processing', { gateway: gateway.provider, providerRef: res.providerRef });
+        return u;
+      });
+      try {
+        for (const [i, delay] of CHECKOUT_CHECK_DELAYS_MS.entries()) {
+          await this.queue.add(QUEUES.payments, 'stk-query', { tenantId, paymentId: payment.id, attempt: i + 1 }, { jobId: `ckq-${payment.id}-${i + 1}`, delay });
+        }
+        await this.queue.add(QUEUES.payments, 'stk-expire', { tenantId, paymentId: payment.id }, { jobId: `ckx-${payment.id}`, delay: CHECKOUT_EXPIRY_MS });
+      } catch (err) {
+        this.logger.error({ err, paymentId: payment.id }, 'Failed to schedule checkout checks');
+      }
+      return toPaymentDto(updated ?? payment, { checkoutUrl: res.url });
+    } catch (err) {
+      const message = err instanceof GatewayError || err instanceof AppError ? err.message : 'Could not reach the payment provider';
+      this.logger.warn({ paymentId: payment.id, gateway: gateway.provider, err: message }, 'Checkout start failed');
+      await this.db.withTenant(tenantId, (tx) => this.ledger.fail(tx, payment.id, 'failed', message));
+      throw new AppError(HttpStatus.BAD_GATEWAY, 'GATEWAY_REQUEST_FAILED', message);
+    }
+  }
+
+  /** Return page and status checks: ask the provider now (subscriber or public, by payment id). */
+  verifyCheckout(tenantId: string, paymentId: string) {
+    return this.gateways.verify(tenantId, paymentId);
   }
 
   /** Rail: the ISP's own Paybill/Till through Daraja. */
@@ -326,6 +430,7 @@ export class PaymentsService {
       const [p] = await tx.select().from(payments).where(eq(payments.id, paymentId));
       return p;
     });
+    if (payment?.method === 'checkout') return this.gateways.verify(tenantId, paymentId);
     const open = payment?.status === 'processing' || (recheck && payment?.status === 'expired');
     if (!payment || !open || !payment.checkoutRequestId || !payment.collectionAccountId) return 'final';
     const row = await this.settings.getCollectionRow(tenantId, payment.collectionAccountId);
@@ -397,7 +502,10 @@ export class PaymentsService {
 
   /** Worker: STK not completed in 10 minutes. A later success callback is still credited once. */
   async expireStk(tenantId: string, paymentId: string) {
-    await this.db.withTenant(tenantId, (tx) => this.ledger.fail(tx, paymentId, 'expired', 'No confirmation from M-Pesa within 10 minutes'));
+    await this.db.withTenant(tenantId, async (tx) => {
+      const [p] = await tx.select({ method: payments.method }).from(payments).where(eq(payments.id, paymentId));
+      await this.ledger.fail(tx, paymentId, 'expired', p?.method === 'checkout' ? 'Not paid within 2 hours' : 'No confirmation from M-Pesa within 10 minutes');
+    });
   }
 
   // ------------------------------------------------------------------ Claims & manual
@@ -405,12 +513,19 @@ export class PaymentsService {
   /** Subscriber reports a Paybill/Till or bank payment made outside the app. Staff approve it. */
   async claim(sub: SubscriberPrincipal, input: ClaimInput): Promise<PaymentDto> {
     const reference = input.reference.trim().toUpperCase();
+    const provider = input.provider === 'other' ? ('manual' as const) : input.provider;
     return this.db.tx(async (tx) => {
       await this.assertTenantCanCollect(tx, sub.tenantId);
+      let via: string | null = null;
+      if (input.provider === 'other') {
+        const [m] = input.methodId ? await tx.select({ label: offlinePayMethods.label }).from(offlinePayMethods).where(eq(offlinePayMethods.id, input.methodId)) : [];
+        if (!m) throw badRequest('PAY_METHOD_REQUIRED', 'Choose how you paid');
+        via = m.label;
+      }
       const [existing] = await tx
         .select()
         .from(payments)
-        .where(and(eq(payments.tenantId, sub.tenantId), eq(payments.provider, input.provider), eq(payments.providerReceipt, reference)))
+        .where(and(eq(payments.tenantId, sub.tenantId), eq(payments.provider, provider), eq(payments.providerReceipt, reference)))
         .for('update');
       if (existing) {
         if (existing.customerId === sub.id) return toPaymentDto(existing);
@@ -435,13 +550,13 @@ export class PaymentsService {
           tenantId: sub.tenantId,
           customerId: sub.id,
           invoiceId: input.invoiceId ?? null,
-          provider: input.provider,
+          provider,
           method: 'claim',
           status: 'pending_approval',
           amount: input.amount,
           providerReceipt: reference,
           accountReference: sub.accountNumber,
-          description: input.note ? `Customer claim: ${input.note.slice(0, 120)}` : 'Customer payment claim',
+          description: `${via ? `Paid via ${via}` : 'Customer payment claim'}${input.note ? `: ${input.note.slice(0, 120)}` : ''}`,
           paidAt: input.paidAt ? new Date(input.paidAt) : null,
           submittedByType: 'subscriber',
           submittedById: sub.id,
@@ -487,6 +602,64 @@ export class PaymentsService {
       await this.ledger.event(tx, p, 'manual_recorded', 'pending_approval', { by: staff.id });
       return toPaymentDto(p);
     });
+  }
+
+  /**
+   * A payment recorded by another system through the API. Without `credit` it waits for a staff
+   * member to approve it, like a manual payment; with `credit` (scope payments:credit) it is
+   * credited at once. `idempotencyKey` makes retries safe: the same key returns the same payment.
+   */
+  async recordFromApi(
+    tenantId: string,
+    key: { id: string; name: string },
+    input: { customerId: string; amount: number; provider: 'mpesa' | 'bank' | 'manual'; reference?: string; note?: string; paidAt?: string; idempotencyKey?: string },
+    credit: boolean,
+  ): Promise<PaymentDto & { replayed?: boolean }> {
+    const idem = input.idempotencyKey ? `api:${key.id}:${input.idempotencyKey}` : null;
+    const result = await this.db.tx(async (tx) => {
+      if (idem) {
+        const [prev] = await tx.select().from(payments).where(and(eq(payments.tenantId, tenantId), eq(payments.idempotencyKey, idem)));
+        if (prev) return { kind: 'replay' as const, p: prev };
+      }
+      const [c] = await tx.select({ id: customers.id }).from(customers).where(and(eq(customers.id, input.customerId), isNull(customers.deletedAt)));
+      if (!c) throw notFound('Customer', 'CUSTOMER_NOT_FOUND');
+      const reference = input.reference?.trim().toUpperCase() || null;
+      if (reference) {
+        const [dup] = await tx
+          .select({ id: payments.id })
+          .from(payments)
+          .where(and(eq(payments.tenantId, tenantId), eq(payments.provider, input.provider), eq(payments.providerReceipt, reference)));
+        if (dup) throw conflict('REFERENCE_ALREADY_USED', 'This transaction reference has already been recorded');
+      }
+      const [p] = await tx
+        .insert(payments)
+        .values({
+          tenantId,
+          customerId: input.customerId,
+          provider: input.provider,
+          method: 'manual',
+          status: 'pending_approval',
+          amount: input.amount,
+          providerReceipt: reference,
+          idempotencyKey: idem,
+          description: input.note?.slice(0, 200) || `Recorded through the API (${key.name})`,
+          paidAt: input.paidAt ? new Date(input.paidAt) : new Date(),
+          submittedByType: 'system',
+          raw: { apiKeyId: key.id, apiKeyName: key.name },
+        })
+        .returning();
+      await this.ledger.event(tx, p, 'manual_recorded', 'pending_approval', { by: `api:${key.name}` });
+      if (!credit) return { kind: 'recorded' as const, p };
+      const r = await this.ledger.confirm(tx, p.id, { amountReceived: input.amount, customerId: input.customerId });
+      if (r.outcome !== 'credited') throw conflict('PAYMENT_NOT_CREDITABLE', r.outcome === 'not_creditable' ? r.reason : 'Already credited');
+      return { kind: 'credited' as const, r };
+    });
+    if (result.kind === 'replay') return { ...toPaymentDto(result.p), replayed: true };
+    if (result.kind === 'credited') {
+      await this.ledger.notifyCredited(result.r);
+      return toPaymentDto(result.r.payment);
+    }
+    return toPaymentDto(result.p);
   }
 
   async approve(staff: StaffPrincipal, paymentId: string, input: { amount?: number; customerId?: string; note?: string }): Promise<PaymentDto> {

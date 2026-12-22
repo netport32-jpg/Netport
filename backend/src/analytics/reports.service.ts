@@ -187,7 +187,7 @@ export class ReportsService {
       `);
       const [ratings] = await rows<{ avg: number | null; n: number }>(sql`
         select round(avg(rating)::numeric, 2)::float as avg, count(rating)::int as n
-        from feedback_responses where created_at >= ${r.from} and created_at < ${r.to}
+        from feedback_responses where counted and created_at >= ${r.from} and created_at < ${r.to}
       `);
       const [outages] = await rows<{ n: number; minutes: number; customers: number }>(sql`
         select count(*)::int as n,
@@ -352,7 +352,11 @@ export class ReportsService {
             group by assignee_id
           ),
           f as (
-            select staff_id, round(avg(rating)::numeric, 2)::float as rating, count(rating)::int as ratings
+            select staff_id,
+              round(avg(rating) filter (where counted)::numeric, 2)::float as rating,
+              count(rating) filter (where counted)::int as ratings,
+              count(rating) filter (where not verified)::int as unverified,
+              count(rating) filter (where counted and on_spot)::int as on_spot
             from feedback_responses
             where staff_id is not null and created_at >= ${r.from} and created_at < ${r.to}
             group by staff_id
@@ -362,7 +366,7 @@ export class ReportsService {
             coalesce(t.with_sla, 0) as with_sla, coalesce(t.open_tickets, 0) as open_tickets,
             coalesce(j.jobs_done, 0) as jobs_done, coalesce(j.installs, 0) as installs, coalesce(j.repairs, 0) as repairs,
             coalesce(j.jobs_on_time, 0) as jobs_on_time, coalesce(j.jobs_with_due, 0) as jobs_with_due,
-            f.rating, coalesce(f.ratings, 0) as ratings
+            f.rating, coalesce(f.ratings, 0) as ratings, coalesce(f.unverified, 0) as unverified, coalesce(f.on_spot, 0) as on_spot
           from staff_users su
           left join t on t.staff_id = su.id
           left join j on j.staff_id = su.id
@@ -376,7 +380,7 @@ export class ReportsService {
         await tx.execute(sql`
           select f.staff_id, f.rating, f.comment, f.created_at as submitted_at
           from feedback_responses f
-          where f.staff_id is not null and f.comment is not null and f.created_at >= ${r.from} and f.created_at < ${r.to}
+          where f.staff_id is not null and f.counted and f.comment is not null and f.created_at >= ${r.from} and f.created_at < ${r.to}
           order by f.created_at desc limit 60
         `)
       ).rows as { staff_id: string; rating: number | null; comment: string; submitted_at: Date }[];
@@ -403,6 +407,10 @@ export class ReportsService {
           jobsOnTime: pct(num(p.jobs_on_time), num(p.jobs_with_due)),
           rating,
           ratings,
+          /** Ratings from customers this person never served: kept, not counted. */
+          unverifiedRatings: num(p.unverified),
+          /** Counted ratings given within 15 minutes of closing a visit. */
+          onSpotRatings: num(p.on_spot),
           score: teamScore({ ticketsResolved, jobsDone, rating, ratings }),
           comments: comments
             .filter((c) => c.staff_id === p.id)

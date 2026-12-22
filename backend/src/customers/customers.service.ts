@@ -138,7 +138,8 @@ export class CustomersService {
     });
   }
 
-  async create(staff: StaffPrincipal, input: CreateCustomerInput) {
+  /** Staff in the console, or an API key (only the tenant is used). */
+  async create(staff: Pick<StaffPrincipal, 'tenantId'>, input: CreateCustomerInput) {
     const result = await this.db.tx(async (tx) => {
       await this.entitlements.assertCanAdd(tx, staff.tenantId, 'customers');
       const custom = await this.customFields.validate(tx, 'customer', input.customFields ?? {});

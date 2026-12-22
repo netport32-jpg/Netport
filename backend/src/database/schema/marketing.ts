@@ -269,6 +269,12 @@ export const feedbackResponses = pgTable(
     npsScore: integer('nps_score'),
     category: text('category').$type<'internet_quality' | 'speed' | 'billing' | 'app' | 'support'>(),
     comment: text('comment'),
+    /** The rated person really served this customer (system-sent request, or a recent job/ticket). */
+    verified: boolean('verified').notNull().default(true),
+    /** Counts toward the score: verified, and this customer's latest rating of this person. */
+    counted: boolean('counted').notNull().default(true),
+    /** Given within 15 minutes of the technician closing a visit (possibly in front of them). */
+    onSpot: boolean('on_spot').notNull().default(false),
     submittedAt: createdAt(),
   },
   (t) => [

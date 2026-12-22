@@ -297,6 +297,23 @@ export class FeedbackService {
     return null;
   }
 
+  /**
+   * Whether a rating of `staffId` by this customer is backed by real service: the request came
+   * from us after a visit or ticket, or that person completed a job or handled a ticket for this
+   * customer in the last 30 days. A code alone (a friend, a stranger) is kept but not counted.
+   */
+  private async integrity(tx: Tx, customerId: string, staffId: string, fromRequest: boolean) {
+    const [r] = (
+      await tx.execute(sql`
+        select
+          exists (select 1 from jobs where assignee_id = ${staffId} and customer_id = ${customerId} and status = 'done' and completed_at > now() - interval '30 days') as served_job,
+          exists (select 1 from tickets where assigned_to_id = ${staffId} and customer_id = ${customerId} and updated_at > now() - interval '30 days') as served_ticket,
+          exists (select 1 from jobs where assignee_id = ${staffId} and customer_id = ${customerId} and status = 'done' and completed_at > now() - interval '15 minutes') as on_spot
+      `)
+    ).rows as { served_job: boolean; served_ticket: boolean; on_spot: boolean }[];
+    return { verified: fromRequest || !!r?.served_job || !!r?.served_ticket, onSpot: !!r?.on_spot };
+  }
+
   async submit(s: SubscriberPrincipal, input: SubmitFeedbackInput) {
     return this.db.tx(async (tx) => {
       let subjectType = input.subjectType;
@@ -340,6 +357,15 @@ export class FeedbackService {
             : await tx.select({ id: staffUsers.id }).from(staffUsers).where(eq(staffUsers.id, subjectId));
         if (!found) throw notFound(subjectType === 'ticket' ? 'Ticket' : 'Staff member');
       }
+      const staffId = await this.servedBy(tx, subjectType, subjectId);
+      const integrity = staffId ? await this.integrity(tx, s.id, staffId, !!input.requestId) : { verified: true, onSpot: false };
+      // One vote per customer per person: a new rating replaces the earlier ones.
+      if (staffId) {
+        await tx
+          .update(feedbackResponses)
+          .set({ counted: false })
+          .where(and(eq(feedbackResponses.customerId, s.id), eq(feedbackResponses.staffId, staffId), eq(feedbackResponses.counted, true)));
+      }
       const [row] = await tx
         .insert(feedbackResponses)
         .values({
@@ -348,7 +374,10 @@ export class FeedbackService {
           customerId: s.id,
           subjectType,
           subjectId,
-          staffId: await this.servedBy(tx, subjectType, subjectId),
+          staffId,
+          verified: integrity.verified,
+          counted: integrity.verified,
+          onSpot: integrity.onSpot,
           rating: input.rating ?? null,
           npsScore: input.npsScore ?? null,
           category: input.category ?? null,

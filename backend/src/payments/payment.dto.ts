@@ -27,9 +27,11 @@ export interface PaymentDto {
   expiresAt: string | null;
   /** Present only on the initiate response. */
   customerMessage?: string;
+  /** Online checkout: send the customer here to pay. */
+  checkoutUrl?: string;
 }
 
-export function toPaymentDto(p: PaymentRow, extra?: { customerMessage?: string }): PaymentDto {
+export function toPaymentDto(p: PaymentRow, extra?: { customerMessage?: string; checkoutUrl?: string }): PaymentDto {
   return {
     id: p.id,
     ispId: p.tenantId,
@@ -51,6 +53,7 @@ export function toPaymentDto(p: PaymentRow, extra?: { customerMessage?: string }
     completedAt: p.paidAt?.toISOString() ?? null,
     expiresAt: p.expiresAt?.toISOString() ?? null,
     ...(extra?.customerMessage ? { customerMessage: extra.customerMessage } : {}),
+    ...(extra?.checkoutUrl ? { checkoutUrl: extra.checkoutUrl } : {}),
   };
 }
 

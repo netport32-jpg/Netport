@@ -49,6 +49,10 @@ export interface TeamMember {
   jobsOnTime: number | null;
   rating: number | null;
   ratings: number;
+  /** Ratings from customers this person never served: kept, not counted. */
+  unverifiedRatings?: number;
+  /** Counted ratings given within 15 minutes of closing a visit. */
+  onSpotRatings?: number;
   score: number;
   comments: { rating: number | null; comment: string; at: string }[];
 }

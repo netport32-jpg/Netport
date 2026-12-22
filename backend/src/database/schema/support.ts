@@ -130,6 +130,8 @@ export const notifications = pgTable(
     /** Prevents duplicate system notifications, e.g. "expiry:<subId>:<date>". */
     dedupeKey: text('dedupe_key'),
     readAt: ts('read_at'),
+    /** Sent to the customer's phone (Web Push); null = not yet. */
+    pushedAt: ts('pushed_at'),
     createdAt: createdAt(),
   },
   (t) => [
@@ -199,4 +201,23 @@ export const messageTemplates = pgTable(
       .where(sql`event_key <> 'broadcast'`),
     index('message_templates_tenant_idx').on(t.tenantId),
   ],
+);
+
+/** A browser or installed app that may receive phone notifications for a customer. */
+export const pushSubscriptions = pgTable(
+  'push_subscriptions',
+  {
+    id: pk(),
+    tenantId: tenantRef(),
+    customerId: uuid('customer_id')
+      .notNull()
+      .references(() => customers.id, { onDelete: 'cascade' }),
+    endpoint: text('endpoint').notNull(),
+    p256dh: text('p256dh').notNull(),
+    auth: text('auth').notNull(),
+    userAgent: text('user_agent'),
+    lastSuccessAt: ts('last_success_at'),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('push_subscriptions_endpoint_uq').on(t.endpoint), index('push_subscriptions_customer_idx').on(t.customerId)],
 );

@@ -93,6 +93,7 @@ import { applyBranding } from "@/lib/branding";
 import { ThemePreferenceControl } from "@/components/theme/ThemeToggle";
 import { toast } from "@/hooks/use-toast";
 import { useAuth } from "@/stores/auth";
+import { OnlineGatewaysSection, OtherWaysToPaySection } from "@/components/settings/PaymentMethodsSections";
 
 export default function AdminSettingsPage() {
   const qc = useQueryClient();
@@ -543,6 +544,10 @@ export default function AdminSettingsPage() {
       )}
 
       <CollectionAccountsSection accounts={collections ?? []} />
+
+      <OnlineGatewaysSection />
+
+      <OtherWaysToPaySection />
 
       <article className="rounded-xl border border-border bg-card p-6 shadow-xs">
         <SectionHeader

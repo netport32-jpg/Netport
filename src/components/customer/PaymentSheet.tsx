@@ -5,7 +5,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
   Smartphone, Building2, Receipt, Loader2, CheckCircle2, XCircle,
-  ArrowLeft, Tag, X, Clock, Share2,
+  ArrowLeft, Tag, X, Clock, Share2, CreditCard, Wallet,
 } from "lucide-react";
 import {
   Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription,
@@ -24,7 +24,7 @@ import {
 import { mpesaPhoneSchema, type MpesaPhoneInput } from "@/lib/validators";
 import {
   claimPayment, devSimulatePayment, errorMessage, getMyPlanChangeQuote, getPaymentInstructions, getPaymentStatus,
-  initiatePayment, isApiError, newIdempotencyKey,
+  initiatePayment, isApiError, newIdempotencyKey, startCheckout,
 } from "@/lib/api";
 import { quoteMyVoucher, voucherLabel, type MyVoucher } from "@/lib/portal-api";
 import { cn } from "@/lib/utils";
@@ -43,8 +43,8 @@ interface Props {
   onClose: () => void;
 }
 
-type Step = "method" | "stk-form" | "processing" | "success" | "failed" | "timeout" | "instructions" | "claim" | "claimed";
-type MethodId = "stk" | "mpesa-manual" | "bank" | "claim";
+type Step = "method" | "stk-form" | "processing" | "success" | "failed" | "timeout" | "instructions" | "claim" | "claimed" | "other";
+type MethodId = "stk" | "mpesa-manual" | "bank" | "claim" | `gw:${string}` | `other:${string}`;
 
 const POLL_INTERVAL_MS = 3_000;
 const POLL_TIMEOUT_MS = 120_000;
@@ -57,6 +57,9 @@ export function PaymentSheet({ plan, onClose }: Props) {
   const qc = useQueryClient();
   const [step, setStep] = useState<Step>("method");
   const [instructionsFor, setInstructionsFor] = useState<"mpesa" | "bank">("mpesa");
+  const [otherId, setOtherId] = useState<string | null>(null);
+  const [claimVia, setClaimVia] = useState<{ id: string; label: string } | null>(null);
+  const [redirecting, setRedirecting] = useState<string | null>(null);
   const [paymentId, setPaymentId] = useState<string | null>(null);
   const [finalPayment, setFinalPayment] = useState<Payment | null>(null);
   const [voucher, setVoucher] = useState<MyVoucher | null>(null);
@@ -284,6 +287,25 @@ export function PaymentSheet({ plan, onClose }: Props) {
       tone: "bg-muted text-foreground",
     });
   }
+  for (const g of instr?.gateways ?? []) {
+    const usd = g.currency === "USD" && g.kesPerUsd ? Math.ceil((payableWithoutVoucher * 100) / g.kesPerUsd - 1e-9) / 100 : null;
+    methods.push({
+      id: `gw:${g.provider}`,
+      label: g.label,
+      sub: usd ? `${g.pays} · charged about US$${usd.toFixed(2)}` : g.pays,
+      icon: CreditCard,
+      tone: "bg-primary-soft text-primary",
+    });
+  }
+  for (const o of instr?.otherMethods ?? []) {
+    methods.push({
+      id: `other:${o.id}`,
+      label: o.label,
+      sub: [o.number, o.reference ? `ref ${o.reference}` : null].filter(Boolean).join(" · "),
+      icon: Wallet,
+      tone: "bg-muted text-foreground",
+    });
+  }
   methods.push({
     id: "claim",
     label: "I've already paid",
@@ -292,16 +314,46 @@ export function PaymentSheet({ plan, onClose }: Props) {
     tone: "bg-info-soft text-info",
   });
 
+  const openCheckout = async (provider: string) => {
+    setRedirecting(provider);
+    try {
+      const p = await startCheckout({
+        provider,
+        idempotencyKey: newIdempotencyKey(),
+        planId: plan.id,
+        voucherCode: voucher?.code,
+        returnOrigin: window.location.origin,
+      });
+      if (p.checkoutUrl) {
+        window.location.assign(p.checkoutUrl);
+        return;
+      }
+      settle(p);
+      setRedirecting(null);
+    } catch (err) {
+      toast({ title: "Couldn't open the payment page", description: errorMessage(err, "Try again or choose another way to pay."), variant: "destructive" });
+      setRedirecting(null);
+    }
+  };
+
   const handleMethodSelect = (id: MethodId) => {
-    if (id === "stk") setStep("stk-form");
-    else if (id === "claim") setStep("claim");
+    if (redirecting) return;
+    if (id.startsWith("gw:")) void openCheckout(id.slice(3));
+    else if (id.startsWith("other:")) {
+      setOtherId(id.slice(6));
+      setStep("other");
+    } else if (id === "stk") setStep("stk-form");
+    else if (id === "claim") {
+      setClaimVia(null);
+      setStep("claim");
+    }
     else {
       setInstructionsFor(id === "bank" ? "bank" : "mpesa");
       setStep("instructions");
     }
   };
 
-  const canGoBack = step === "stk-form" || step === "instructions" || step === "claim";
+  const canGoBack = step === "stk-form" || step === "instructions" || step === "claim" || step === "other";
   const partial =
     finalPayment?.amountReceived != null &&
     finalPayment.amountReceived > 0 &&
@@ -368,6 +420,7 @@ export function PaymentSheet({ plan, onClose }: Props) {
                   ? "Transfer to your ISP’s bank account, then submit your reference for approval."
                   : "Pay from your M-Pesa menu if the prompt fails.")}
                 {step === "claim" && "Tell us about a payment you've already made."}
+                {step === "other" && "Pay using these details, then send us your transaction code."}
                 {step === "claimed" && "Our team will verify it shortly."}
               </SheetDescription>
             </SheetHeader>
@@ -515,6 +568,7 @@ export function PaymentSheet({ plan, onClose }: Props) {
                               <p className="font-semibold">{m.label}</p>
                               <p className="text-sm text-muted-foreground line-clamp-2">{m.sub}</p>
                             </div>
+                            {redirecting && m.id === `gw:${redirecting}` && <Loader2 className="h-5 w-5 animate-spin text-primary" aria-label="Opening payment page" />}
                           </button>
                         </li>
                       );
@@ -584,8 +638,29 @@ export function PaymentSheet({ plan, onClose }: Props) {
               />
             )}
 
+            {step === "other" && (() => {
+              const o = instr?.otherMethods?.find((x) => x.id === otherId);
+              if (!o) return null;
+              return (
+                <div className="space-y-3">
+                  <div className="rounded-xl border border-border bg-card p-4">
+                    <p className="mb-2 font-semibold">{o.label}</p>
+                    <CopyRow label="Pay to" value={o.number} />
+                    {o.accountName && <CopyRow label="Name" value={o.accountName} mono={false} />}
+                    {o.reference && <CopyRow label="Reference" value={o.reference} />}
+                    <CopyRow label="Amount (KES)" value={String(payableWithoutVoucher)} />
+                    {o.instructions && <p className="mt-3 whitespace-pre-line text-sm text-muted-foreground">{o.instructions}</p>}
+                  </div>
+                  <Button size="xl" className="w-full" onClick={() => { setClaimVia({ id: o.id, label: o.label }); setStep("claim"); }}>
+                    I've paid: send my transaction code
+                  </Button>
+                </div>
+              );
+            })()}
+
             {step === "claim" && (
               <ClaimForm
+                via={claimVia}
                 defaultAmount={payableWithoutVoucher}
                 defaultProvider={instr?.mpesa || !instr?.banks?.length ? "mpesa" : "bank"}
                 onSubmitted={(p) => {
@@ -874,8 +949,10 @@ const MPESA_CODE = /^[A-Z0-9]{10}$/i;
 const BANK_REF = /^[A-Za-z0-9-]{6,40}$/;
 
 function ClaimForm({
-  defaultAmount, defaultProvider, onSubmitted,
+  via, defaultAmount, defaultProvider, onSubmitted,
 }: {
+  /** Paid through one of the ISP's other ways to pay. */
+  via?: { id: string; label: string } | null;
   defaultAmount: number;
   defaultProvider: "mpesa" | "bank";
   onSubmitted: (p: Payment) => void;
@@ -891,7 +968,9 @@ function ClaimForm({
   const amt = Number(amount);
   const refError = !ref
     ? null
-    : provider === "mpesa"
+    : via
+      ? (BANK_REF.test(ref) ? null : "Use 6–40 letters, numbers or dashes, exactly as on your receipt")
+      : provider === "mpesa"
       ? (MPESA_CODE.test(ref) ? null : "M-Pesa codes are 10 letters and numbers, e.g. TKL3ABC12X")
       : (BANK_REF.test(ref) ? null : "Use 6–40 letters, numbers or dashes, exactly as on your receipt");
   const amountError = amount && (!Number.isInteger(amt) || amt < 1) ? "Enter a whole amount in KES" : null;
@@ -904,8 +983,9 @@ function ClaimForm({
     setError(null);
     try {
       const p = await claimPayment({
-        provider,
-        reference: provider === "mpesa" ? ref.toUpperCase() : ref,
+        provider: via ? "other" : provider,
+        methodId: via?.id,
+        reference: provider === "mpesa" && !via ? ref.toUpperCase() : ref,
         amount: amt,
         note: note.trim() || undefined,
       });
@@ -919,6 +999,9 @@ function ClaimForm({
 
   return (
     <form onSubmit={submit} className="space-y-4" noValidate>
+      {via ? (
+        <p className="rounded-xl border border-border bg-card p-3 text-sm">Paid via <strong>{via.label}</strong></p>
+      ) : (
       <div className="grid grid-cols-2 gap-2">
         {(["mpesa", "bank"] as const).map((p) => (
           <button
@@ -935,8 +1018,9 @@ function ClaimForm({
           </button>
         ))}
       </div>
+      )}
       <div className="space-y-2">
-        <Label htmlFor="claim-ref">{provider === "mpesa" ? "M-Pesa transaction code" : "Bank reference"}</Label>
+        <Label htmlFor="claim-ref">{via ? "Transaction code or reference" : provider === "mpesa" ? "M-Pesa transaction code" : "Bank reference"}</Label>
         <Input
           id="claim-ref"
           className="h-12 font-mono text-base uppercase"

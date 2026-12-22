@@ -342,8 +342,8 @@ export const invoices = pgTable(
   ],
 );
 
-export type PaymentProvider = 'mpesa' | 'paystack' | 'bank' | 'manual' | 'voucher' | 'credit';
-export type PaymentMethod = 'stk' | 'c2b' | 'claim' | 'statement' | 'manual' | 'voucher' | 'credit';
+export type PaymentProvider = 'mpesa' | 'paystack' | 'bank' | 'manual' | 'voucher' | 'credit' | 'flutterwave' | 'paypal' | 'pesapal' | 'stripe' | 'dpo';
+export type PaymentMethod = 'stk' | 'c2b' | 'claim' | 'statement' | 'manual' | 'voucher' | 'credit' | 'checkout';
 export type PaymentStatus =
   | 'pending'
   | 'processing'

@@ -17,3 +17,4 @@ export * from './saas';
 export * from './infrastructure';
 export * from './finance';
 export * from './developer';
+export * from './payment-gateways';

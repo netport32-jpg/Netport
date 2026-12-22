@@ -5,9 +5,11 @@ import { randomAlnum } from '../common/crypto';
 /** What an API key may do. Keys get only the scopes ticked when they are created. */
 export const API_SCOPES = {
   'customers:read': 'Read customers, their package and balance',
-  'customers:write': 'Update customer contact details',
+  'customers:write': 'Add customers and update their details',
   'plans:read': 'Read packages and prices',
   'payments:read': 'Read payments',
+  'payments:write': 'Record payments for staff to approve',
+  'payments:credit': 'Record payments that are credited at once (no approval)',
   'invoices:read': 'Read customer invoices',
   'tickets:read': 'Read support tickets',
   'tickets:write': 'Open support tickets for customers',

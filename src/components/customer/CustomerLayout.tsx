@@ -2,8 +2,9 @@ import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import { OutageBanner } from "./OutageBanner";
 import { TechnicianVisitCard } from "./TechnicianVisitCard";
 import { TermsGate } from "./TermsGate";
+import { NotificationBell, PushPrompt } from "./NotificationBell";
 import {
-  LayoutDashboard, CreditCard, Receipt, LifeBuoy, User, Bell, LogOut, Wifi, Gift, Activity,
+  LayoutDashboard, CreditCard, Receipt, LifeBuoy, User, LogOut, Wifi, Gift, Activity,
 } from "lucide-react";
 import { BottomNav } from "@/components/customer/BottomNav";
 import { BrandLogo } from "@/components/shared/BrandLogo";
@@ -41,8 +42,9 @@ export function CustomerLayout() {
   return (
     <div className="min-h-screen bg-background">
       <aside className="fixed inset-y-0 left-0 z-30 hidden w-60 flex-col border-r border-border bg-card md:flex">
-        <div className="flex h-14 items-center px-5">
+        <div className="flex h-14 items-center justify-between pl-5 pr-2">
           {ispLogo}
+          <NotificationBell />
         </div>
         <nav className="flex-1 space-y-0.5 px-3" aria-label="Account">
           {visible.map(({ to, label, icon: Icon, end }) => (
@@ -88,9 +90,7 @@ export function CustomerLayout() {
           {ispLogo}
           <div className="flex items-center gap-0.5">
             <ThemeToggle className="h-11 w-11" />
-            <Button variant="ghost" size="icon" className="h-11 w-11" onClick={() => navigate("/app/notifications")} aria-label="Notifications">
-              <Bell className="h-5 w-5" />
-            </Button>
+            <NotificationBell />
             <Button variant="ghost" size="icon" className="h-11 w-11" onClick={handleLogout} aria-label="Log out">
               <LogOut className="h-5 w-5" />
             </Button>
@@ -101,6 +101,7 @@ export function CustomerLayout() {
       <main className="md:pl-60">
         <div className="mx-auto max-w-3xl px-4 pb-28 pt-4 md:max-w-4xl md:px-8 md:pb-12 md:pt-8">
           <OutageBanner />
+          <PushPrompt />
           <TechnicianVisitCard />
           <Outlet />
         </div>

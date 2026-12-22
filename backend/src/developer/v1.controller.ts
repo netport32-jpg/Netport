@@ -2,7 +2,8 @@ import { Body, Controller, Get, Param, Patch, Post, Query, Req, UseGuards } from
 import { SkipThrottle } from '@nestjs/throttler';
 import { z } from 'zod';
 import { Public } from '../common/decorators';
-import { zBody, zEmail } from '../common/zod.pipe';
+import { zBody, zEmail, zKes, zPhone } from '../common/zod.pipe';
+import { forbidden } from '../common/errors';
 import { AuditService } from '../audit/audit.service';
 import { ApiKeyGuard, RequireScopes, type ApiRequest } from './api-key.guard';
 import { V1Service } from './v1.service';
@@ -22,6 +23,29 @@ const customerPatch = z
   })
   .strict()
   .refine((b) => Object.keys(b).length > 0, 'Send at least one field');
+const customerBody = z
+  .object({
+    name: z.string().trim().min(2).max(120),
+    phone: zPhone,
+    email: zEmail.nullable().optional(),
+    address: z.string().trim().max(300).nullable().optional(),
+    area: z.string().trim().max(120).nullable().optional(),
+    notes: z.string().trim().max(1000).nullable().optional(),
+    plan_id: z.uuid().optional(),
+  })
+  .strict();
+const paymentBody = z
+  .object({
+    customer_id: z.string().trim().min(1).max(64),
+    amount: zKes.refine((v) => v >= 1, 'At least KES 1'),
+    method: z.enum(['mpesa', 'bank', 'cash']),
+    reference: z.string().trim().max(60).optional(),
+    note: z.string().trim().max(200).optional(),
+    paid_at: zWhen.optional(),
+    /** true: credit at once (needs payments:credit). false: staff approve it first. */
+    credit: z.boolean().default(false),
+  })
+  .strict();
 const ticketBody = z
   .object({
     customer_id: z.string().trim().min(1).max(64),
@@ -57,6 +81,14 @@ export class V1Controller {
     return this.v1.listCustomers(q);
   }
 
+  @RequireScopes('customers:write')
+  @Post('customers')
+  async createCustomer(@Req() req: ApiRequest, @Body(zBody(customerBody)) b: z.infer<typeof customerBody>) {
+    const out = await this.v1.createCustomer(req.apiKey!.tenantId, b);
+    await this.audit.record({ action: 'api.customer_create', targetType: 'customer', targetId: out.id, tenantId: req.apiKey!.tenantId, metadata: { apiKey: req.apiKey!.name } });
+    return out;
+  }
+
   @RequireScopes('customers:read')
   @Get('customers/:id')
   customer(@Param('id') id: string) {
@@ -81,6 +113,20 @@ export class V1Controller {
   @Get('payments')
   payments(@Query(zBody(paymentsQ)) q: z.infer<typeof paymentsQ>) {
     return this.v1.listPayments(q);
+  }
+
+  /** Records a payment. Send an Idempotency-Key header so a retried request can't record it twice. */
+  @RequireScopes('payments:write')
+  @Post('payments')
+  async recordPayment(@Req() req: ApiRequest, @Body(zBody(paymentBody)) b: z.infer<typeof paymentBody>) {
+    const k = req.apiKey!;
+    if (b.credit && !k.scopes.has('payments:credit')) throw forbidden('Crediting at once needs the payments:credit scope; leave "credit" false for staff to approve it', 'API_SCOPE_MISSING');
+    const idem = req.header('idempotency-key')?.trim().slice(0, 100) || undefined;
+    const out = await this.v1.recordPayment(k.tenantId, { id: k.id, name: k.name }, b, b.credit, idem);
+    if (!out.replayed) {
+      await this.audit.record({ action: b.credit ? 'api.payment_credit' : 'api.payment_record', targetType: 'payment', targetId: out.id, tenantId: k.tenantId, metadata: { apiKey: k.name, amount: b.amount, method: b.method } });
+    }
+    return out;
   }
 
   @RequireScopes('invoices:read')

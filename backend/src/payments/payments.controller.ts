@@ -32,7 +32,7 @@ const initiateSchema = z
 const listSchema = zPageQuery
   .extend({
     status: z.enum(['pending', 'processing', 'pending_approval', 'success', 'failed', 'cancelled', 'expired', 'reversed']).optional(),
-    method: z.enum(['stk', 'c2b', 'claim', 'statement', 'manual', 'voucher', 'credit']).optional(),
+    method: z.enum(['stk', 'c2b', 'claim', 'statement', 'manual', 'voucher', 'credit', 'checkout']).optional(),
     customerId: z.uuid().optional(),
     search: z.string().trim().max(60).optional(),
     from: z.iso.datetime({ offset: true }).or(z.iso.date()).optional(),

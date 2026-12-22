@@ -24,6 +24,7 @@ import { RetentionService } from '../platform/retention.service';
 import { SaasOpsService } from '../platform/saas-ops.service';
 import { WhatsNewService } from '../whats-new/whats-new.service';
 import { WebhookSender } from '../developer/webhook-sender.service';
+import { PushService } from '../notifications/push.service';
 
 type Handler = (job: Job) => Promise<unknown>;
 
@@ -50,6 +51,7 @@ const SCHEDULES: { queue: QueueName; name: string; everyMs: number }[] = [
   { queue: QUEUES.billing, name: 'retention', everyMs: 24 * 60 * 60_000 },
   { queue: QUEUES.billing, name: 'whats-new-digest', everyMs: 60 * 60_000 },
   { queue: QUEUES.notifications, name: 'webhooks-deliver', everyMs: 10_000 },
+  { queue: QUEUES.notifications, name: 'push-send', everyMs: 5_000 },
   { queue: QUEUES.notifications, name: 'webhooks-purge', everyMs: 24 * 60 * 60_000 },
 ];
 
@@ -80,6 +82,7 @@ export class WorkerHost implements OnApplicationShutdown {
     private readonly whatsNew: WhatsNewService,
     private readonly retention: RetentionService,
     private readonly webhooks: WebhookSender,
+    private readonly push: PushService,
   ) {}
 
   private handlers(): Record<QueueName, Handler> {
@@ -107,6 +110,7 @@ export class WorkerHost implements OnApplicationShutdown {
         if (job.name === 'sms') return this.messaging.processSmsJob(job.data as Parameters<MessagingService['processSmsJob']>[0]);
         if (job.name === 'email') return this.messaging.processEmailJob(job.data as Parameters<MessagingService['processEmailJob']>[0]);
         if (job.name === 'webhooks-deliver') return this.webhooks.deliverDue();
+        if (job.name === 'push-send') return this.push.sendDue();
         if (job.name === 'webhooks-purge') return this.webhooks.purgeOld();
         return Promise.resolve(null);
       },

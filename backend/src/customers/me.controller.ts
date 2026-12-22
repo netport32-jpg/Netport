@@ -20,6 +20,7 @@ import { toSelfDto } from './customer.dto';
 import { CustomerLocationService } from './customer-location.service';
 import { pointSchema } from './customer-location.controller';
 import { LegalService } from '../tenancy/legal.service';
+import { GatewaysService } from '../payments/gateways/gateways.service';
 
 const profileSchema = z
   .object({
@@ -32,7 +33,9 @@ const profileSchema = z
 
 const claimSchema = z
   .object({
-    provider: z.enum(['mpesa', 'bank']),
+    provider: z.enum(['mpesa', 'bank', 'other']),
+    /** For 'other': which way to pay (offline method id). */
+    methodId: z.uuid().optional(),
     reference: z
       .string()
       .trim()
@@ -65,6 +68,7 @@ export class MeController {
     private readonly consent: ConsentService,
     private readonly locations: CustomerLocationService,
     private readonly legal: LegalService,
+    private readonly gateways: GatewaysService,
   ) {}
 
   @Get()
@@ -196,6 +200,8 @@ export class MeController {
           }
         : null,
       banks,
+      gateways: await this.gateways.enabledFor(sub.tenantId),
+      otherMethods: await this.gateways.offlineFor(sub.tenantId, sub.accountNumber),
     };
   }
 

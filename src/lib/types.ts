@@ -343,6 +343,10 @@ export interface PaymentInstructions {
     bankPaybill: string | null;
     instructions: string | null;
   }[];
+  /** Online checkout methods the ISP turned on (card, PayPal…). */
+  gateways?: { provider: string; name: string; label: string; pays: string; currency: "KES" | "USD"; kesPerUsd: number | null }[];
+  /** Ways to pay outside the app; the customer then submits their reference. */
+  otherMethods?: { id: UUID; kind: string; label: string; group: string; number: string; accountName: string | null; reference: string | null; instructions: string | null }[];
 }
 
 export interface NotificationItem {

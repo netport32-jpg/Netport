@@ -27,6 +27,7 @@ const Index = lazy(() => import("@/pages/Index"));
 const PrivacyPage = lazy(() => import("@/pages/legal/PrivacyPage"));
 const TermsPage = lazy(() => import("@/pages/legal/TermsPage"));
 const IspLegalPage = lazy(() => import("@/pages/IspLegalPage"));
+const PayReturnPage = lazy(() => import("@/pages/PayReturnPage"));
 const LoginPage = lazy(() => import("@/pages/auth/LoginPage"));
 const VerifyOtpPage = lazy(() => import("@/pages/auth/VerifyOtpPage"));
 const StaffLoginPage = lazy(() => import("@/pages/auth/StaffLoginPage"));
@@ -178,6 +179,7 @@ const App = () => (
               <Route path="/status/netport" element={<Suspense fallback={<RouteFallback />}><StatusPage /></Suspense>} />
               <Route path="/legal/privacy" element={<PrivacyPage />} />
               <Route path="/legal/terms" element={<TermsPage />} />
+              <Route path="/pay/return" element={<PayReturnPage />} />
               <Route path="/terms" element={<IspLegalPage doc="terms" />} />
               <Route path="/privacy" element={<IspLegalPage doc="privacy" />} />
               <Route path="/signup" element={<Navigate to="/auth/signup" replace />} />

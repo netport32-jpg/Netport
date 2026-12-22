@@ -97,6 +97,10 @@ const schema = z
     MPESA_ENV: z.enum(['sandbox', 'production']).default('sandbox'),
     MPESA_DRIVER: z.enum(['daraja', 'mock']).default('daraja'),
     /** Paystack rail (ISP-owned Paystack accounts). */
+    /** Web Push (phone notifications). Generate once with `npx web-push generate-vapid-keys`. */
+    VAPID_PUBLIC_KEY: z.string().optional(),
+    VAPID_PRIVATE_KEY: z.string().optional(),
+    VAPID_SUBJECT: z.string().default('mailto:support@netport.app'),
     PAYSTACK_DRIVER: z.enum(['http', 'mock']).default('http'),
     PAYSTACK_API_URL: z.string().url().default('https://api.paystack.co'),
     /** Paystack needs an email per charge; customers without one get <account>@<this domain>. */

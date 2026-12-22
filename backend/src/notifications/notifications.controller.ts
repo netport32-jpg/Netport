@@ -1,9 +1,10 @@
-import { Controller, Get, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Headers, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
 import { and, count, desc, eq, isNull } from 'drizzle-orm';
 import { z } from 'zod';
 import { DatabaseService } from '../database/database.service';
 import { notifications } from '../database/schema';
-import { CurrentSubscriber, Principals } from '../common/decorators';
+import { CurrentSubscriber, Principals, Public } from '../common/decorators';
+import { PushService } from './push.service';
 import type { SubscriberPrincipal } from '../common/principal';
 import { offsetOf, paged, zPageQuery } from '../common/pagination';
 import { notFound } from '../common/errors';
@@ -35,9 +36,39 @@ const listSchema = zPageQuery
   })
   .strict();
 
+const pushSchema = z
+  .object({
+    endpoint: z.string().url().max(1000).startsWith('https://'),
+    keys: z.object({ p256dh: z.string().min(20).max(200), auth: z.string().min(8).max(100) }),
+    expirationTime: z.number().nullable().optional(),
+  })
+  .strict();
+
 @Controller('me/notifications')
 export class NotificationsController {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(
+    private readonly db: DatabaseService,
+    private readonly push: PushService,
+  ) {}
+
+  /** The app needs this key to ask the browser for a push subscription (null: not set up). */
+  @Public()
+  @Get('push-key')
+  pushKey() {
+    return this.push.publicKey();
+  }
+
+  @Principals('subscriber')
+  @Post('push')
+  subscribe(@CurrentSubscriber() s: SubscriberPrincipal, @Body(zBody(pushSchema)) b: z.infer<typeof pushSchema>, @Headers('user-agent') ua?: string) {
+    return this.push.subscribe(s.tenantId, s.id, b, ua ?? null);
+  }
+
+  @Principals('subscriber')
+  @Delete('push')
+  unsubscribe(@CurrentSubscriber() s: SubscriberPrincipal, @Body(zBody(z.object({ endpoint: z.string().max(1000) }).strict())) b: { endpoint: string }) {
+    return this.push.unsubscribe(s.id, s.tenantId, b.endpoint);
+  }
 
   /** Paged inbox; `unread` is the total unread count regardless of filters. */
   @Principals('subscriber')

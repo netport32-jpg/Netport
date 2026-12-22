@@ -93,7 +93,9 @@ export default function AdminTeamPage() {
                 Every staff member has a <b>staff number</b> and a short <b>review code</b>. Put them on their ID badge or job card; customers search
                 by name, number or code under <b>Support → Rate someone who helped you</b> in the app, and people who served them recently are listed there.
               </li>
-              <li>A customer can rate the same person once a week, so ratings can't be stuffed.</li>
+              <li>Each customer has one vote per person: rating someone again replaces the earlier rating, so asking a customer to rate five times changes nothing.</li>
+              <li>A rating only counts if that person really served the customer: the app asked after a finished visit or ticket, or they handled a job or ticket for that customer in the last 30 days. Ratings by review code from anyone else are kept but not counted.</li>
+              <li>Ratings given within 15 minutes of a technician closing the visit are marked “on the spot”. A high share of these is worth a look: the customer may have been asked to rate in front of them.</li>
             </ul>
           </section>
         </>
@@ -312,7 +314,17 @@ function PersonDetails({ m, rank }: { m: TeamMember; rank: number | null }) {
         ) : (
           <p className="flex items-center gap-2 text-lg font-semibold" aria-label={`Rated ${m.rating} out of 5`}>
             <Star className="h-5 w-5 fill-signal text-signal" aria-hidden /> {m.rating.toFixed(1)}
-            <span className="text-sm font-normal text-muted-foreground">from {nf(m.ratings)} rating{m.ratings === 1 ? "" : "s"}</span>
+            <span className="text-sm font-normal text-muted-foreground">from {nf(m.ratings)} customer{m.ratings === 1 ? "" : "s"}</span>
+          </p>
+        )}
+        {(m.onSpotRatings ?? 0) > 0 && m.ratings > 0 && (
+          <p className={`mt-1 text-xs ${(m.onSpotRatings ?? 0) / m.ratings >= 0.6 && m.ratings >= 5 ? "font-medium text-warning" : "text-muted-foreground"}`}>
+            {Math.round(((m.onSpotRatings ?? 0) / m.ratings) * 100)}% given on the spot (within 15 minutes of closing a visit)
+          </p>
+        )}
+        {(m.unverifiedRatings ?? 0) > 0 && (
+          <p className="mt-1 text-xs text-muted-foreground">
+            {nf(m.unverifiedRatings ?? 0)} not counted: from customers they had not served
           </p>
         )}
       </div>
