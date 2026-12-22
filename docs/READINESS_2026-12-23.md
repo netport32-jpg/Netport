@@ -80,6 +80,7 @@ This report replaces [READINESS_2026-12-22.md](READINESS_2026-12-22.md). It cove
 - **QuickBooks / Xero sync and KRA eTIMS:** not built (CSV exports work).
 
 ## Operations notes
+- **⚠ Database expiry:** the production Postgres (netport-db) is on Render's free plan, which **expires on 21 January 2027**. Render deletes free databases soon after they expire, taking every ISP's data with them. Upgrade it to a paid plan (from about US$6 a month) before then; the upgrade keeps the data and the connection settings.
 - **Redis:** fixed (see above). The free Key Value plan is enough at 7 connections per server.
 - **Uploads:** stored in Postgres while there is no S3 bucket. Logos and job photos are small. If photo volume grows, add an S3-compatible bucket (`S3_BUCKET`, keys and `S3_PUBLIC_BASE_URL`) and new files go there.
 - **Logos uploaded before this deploy** were on the temporary disk and are gone; ISPs need to upload them once more.
