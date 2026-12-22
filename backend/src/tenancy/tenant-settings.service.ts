@@ -251,7 +251,7 @@ export class TenantSettingsService {
       description:
         app === 'staff'
           ? `${profile.tenant.name} staff console. Powered by NetPort.`
-          : `${b.supportBanner || `Pay, renew and get help from ${profile.tenant.name}.`} Powered by NetPort.`,
+          : `${(b.supportBanner.trim() || `Pay, renew and get help from ${profile.tenant.name}`).replace(/[.!?]?$/, (m) => m || '.')} Powered by NetPort.`,
       start_url: startUrl,
       scope: '/',
       display: 'standalone',
