@@ -1,0 +1,109 @@
+# Render Blueprint: low-cost PILOT / demo stack on default URLs (no custom domain).
+# Production uses render.yaml. Differences here:
+# - Free Postgres (expires 30 days after creation) and free Key Value. Not for real payments.
+# - One Starter web service runs the queue workers too (RUN_WORKERS_IN_WEB); no separate worker or backup cron.
+# - netport_app (NOBYPASSRLS) is created by scripts/app-db-role.js from MIGRATION_DATABASE_URL + APP_DB_PASSWORD,
+#   so no second connection string has to be pasted.
+# - SPA (netport.vercel.app) and API (onrender.com) are different sites, so the refresh cookie is SameSite=None.
+# Secrets marked `sync: false` are entered in the Render dashboard; never commit them.
+
+services:
+  - type: web
+    name: netport-api
+    runtime: node
+    region: frankfurt
+    plan: starter
+    rootDir: backend
+    buildCommand: npm ci --include=dev && npm run build
+    preDeployCommand: node scripts/app-db-role.js ensure && npm run db:migrate:prod && node scripts/app-db-role.js ensure
+    startCommand: node scripts/app-db-role.js run dist/main.js
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: "22"
+      - key: LOG_LEVEL
+        value: info
+      - key: TRUST_PROXY
+        value: "1"
+      - key: DATABASE_SSL
+        value: "false" # internal connection string
+      - key: MIGRATION_DATABASE_URL
+        fromDatabase:
+          name: netport-db
+          property: connectionString
+      - key: APP_DB_PASSWORD
+        generateValue: true
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: netport-kv
+          property: connectionString
+      - key: RUN_WORKERS_IN_WEB
+        value: "true"
+      - key: PUBLIC_APP_URL
+        value: https://netport.vercel.app
+      - key: API_PUBLIC_URL
+        value: https://netport-api.onrender.com
+      - key: TENANT_BASE_DOMAIN
+        value: netport.vercel.app
+      - key: CORS_ORIGINS
+        value: https://netport.vercel.app
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: COOKIE_SAMESITE
+        value: none
+      - key: JWT_ACCESS_SECRET
+        generateValue: true
+      - key: TOKEN_HASH_SECRET
+        generateValue: true
+      - key: DATA_ENCRYPTION_KEY
+        generateValue: true # 256-bit base64. Copy it somewhere safe: losing it makes stored credentials unreadable.
+      - key: MPESA_DRIVER
+        value: daraja
+      - key: MPESA_ENV
+        value: sandbox
+      - key: SMS_PROVIDER
+        value: africastalking
+      - key: AT_USERNAME
+        sync: false
+      - key: AT_API_KEY
+        sync: false
+      - key: AT_SENDER_ID
+        sync: false
+      - key: EMAIL_PROVIDER
+        value: smtp
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        value: "587"
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASS
+        sync: false
+      - key: EMAIL_FROM
+        sync: false
+      - key: CAPTCHA_PROVIDER
+        value: none
+      - key: SIGNUP_ENABLED
+        value: "true"
+      - key: TRIAL_DAYS
+        value: "30"
+
+  - type: keyvalue
+    name: netport-kv
+    region: frankfurt
+    plan: free
+    maxmemoryPolicy: noeviction
+    ipAllowList: [] # internal connections only
+
+databases:
+  - name: netport-db
+    region: frankfurt
+    plan: free
+    databaseName: netport_db
+    user: netport_db_user
+    postgresMajorVersion: "16"
+    ipAllowList: [] # internal connections only

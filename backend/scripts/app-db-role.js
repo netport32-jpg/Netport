@@ -1,0 +1,78 @@
+/* eslint-disable */
+// Runtime database role for hosts that can't paste a second connection string (Render via Blueprint).
+//
+//   node scripts/app-db-role.js ensure            create/refresh netport_app (NOBYPASSRLS) + grants
+//   node scripts/app-db-role.js run dist/main.js  set DATABASE_URL to netport_app, then start the entry
+//
+// Needs MIGRATION_DATABASE_URL (owner) and APP_DB_PASSWORD. If DATABASE_URL is already set, `run`
+// leaves it alone, so pasting a URL by hand (docs/DEPLOYMENT.md) still wins.
+'use strict';
+const path = require('node:path');
+const { Client } = require('pg');
+
+const ROLE = 'netport_app';
+
+function ownerUrl() {
+  const url = process.env.MIGRATION_DATABASE_URL;
+  if (!url) throw new Error('MIGRATION_DATABASE_URL is required');
+  return url;
+}
+
+function password() {
+  const pw = process.env.APP_DB_PASSWORD;
+  if (!pw || pw.length < 16) throw new Error('APP_DB_PASSWORD (16+ characters) is required');
+  return pw;
+}
+
+function ssl() {
+  return ['true', '1', 'yes'].includes(process.env.DATABASE_SSL ?? '') ? { rejectUnauthorized: false } : undefined;
+}
+
+async function ensure() {
+  const client = new Client({ connectionString: ownerUrl(), ssl: ssl() });
+  await client.connect();
+  try {
+    const pw = client.escapeLiteral(password());
+    const { rows } = await client.query('select 1 from pg_roles where rolname = $1', [ROLE]);
+    const verb = rows.length ? 'ALTER' : 'CREATE';
+    await client.query(`${verb} ROLE ${ROLE} LOGIN PASSWORD ${pw} NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS`);
+    const db = client.escapeIdentifier((await client.query('select current_database() as d')).rows[0].d);
+    for (const sql of [
+      `GRANT CONNECT ON DATABASE ${db} TO ${ROLE}`,
+      `GRANT USAGE ON SCHEMA public TO ${ROLE}`,
+      `GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ${ROLE}`,
+      `GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO ${ROLE}`,
+      `ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO ${ROLE}`,
+      `ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO ${ROLE}`,
+    ]) {
+      await client.query(sql);
+    }
+    console.log(`${verb === 'CREATE' ? 'Created' : 'Refreshed'} role ${ROLE}.`);
+  } finally {
+    await client.end();
+  }
+}
+
+function run(entry) {
+  if (!entry) throw new Error('usage: app-db-role.js run <entry.js>');
+  if (!process.env.DATABASE_URL) {
+    const url = new URL(ownerUrl());
+    url.username = ROLE;
+    url.password = encodeURIComponent(password());
+    process.env.DATABASE_URL = url.toString();
+  }
+  require(path.resolve(process.cwd(), entry));
+}
+
+const [mode, entry] = process.argv.slice(2);
+if (mode === 'ensure') {
+  ensure().catch((err) => {
+    console.error('app-db-role ensure failed:', err.message);
+    process.exit(1);
+  });
+} else if (mode === 'run') {
+  run(entry);
+} else {
+  console.error('usage: app-db-role.js ensure | run <entry.js>');
+  process.exit(1);
+}
