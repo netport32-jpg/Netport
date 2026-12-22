@@ -59,7 +59,8 @@ const SCHEDULES: { queue: QueueName; name: string; everyMs: number }[] = [
 export class WorkerHost implements OnApplicationShutdown {
   private readonly logger = new Logger(WorkerHost.name);
   private readonly workers: Worker[] = [];
-  private readonly queues: Queue[] = [];
+  /** One connection for every worker's normal commands; each worker adds only its own blocking one. */
+  private connection: ReturnType<typeof createRedis> | null = null;
 
   constructor(
     private readonly payments: PaymentsProcessor,
@@ -134,30 +135,39 @@ export class WorkerHost implements OnApplicationShutdown {
     };
   }
 
+  /**
+   * Redis connections are few on purpose (about 7 per server). The free Key Value plan allows
+   * about 50, and during a deploy the old and new servers are connected at the same time.
+   */
   async start(): Promise<void> {
     const concurrency: Record<QueueName, number> = { payments: 10, access: 4, notifications: 10, 'billing-cycle': 4, assistant: 8 };
+    const connection = (this.connection = createRedis());
     for (const [queue, handler] of Object.entries(this.handlers()) as [QueueName, Handler][]) {
       const worker = new Worker(
         queue,
         // No ambient tenant: processors scope DB access explicitly (withTenant / asSystem).
         (job) => runWithStore({ requestId: `job:${queue}:${job.id}` }, () => handler(job)),
-        { connection: createRedis(), prefix: QUEUE_PREFIX, concurrency: concurrency[queue] },
+        { connection, prefix: QUEUE_PREFIX, concurrency: concurrency[queue] },
       );
       worker.on('failed', (job, err) => this.logger.warn({ queue, job: job?.name, id: job?.id, attempts: job?.attemptsMade, err: err.message }, 'Job failed'));
       worker.on('error', (err) => this.logger.error({ queue, err: err.message }, 'Worker error'));
       this.workers.push(worker);
     }
-    for (const s of SCHEDULES) {
-      const q = new Queue(s.queue, { connection: createRedis(), prefix: QUEUE_PREFIX });
-      await q.upsertJobScheduler(`${s.queue}:${s.name}`, { every: s.everyMs }, { name: s.name, data: {}, opts: { removeOnComplete: 100, removeOnFail: 100 } });
-      this.queues.push(q);
+    // Schedules live in Redis once saved; the workers run them. Save them, then let go of the queues.
+    for (const name of [...new Set(SCHEDULES.map((s) => s.queue))]) {
+      const q = new Queue(name, { connection, prefix: QUEUE_PREFIX });
+      q.on('error', (err) => this.logger.warn({ queue: name, err: err.message }, 'Scheduler queue error'));
+      for (const s of SCHEDULES.filter((x) => x.queue === name)) {
+        await q.upsertJobScheduler(`${s.queue}:${s.name}`, { every: s.everyMs }, { name: s.name, data: {}, opts: { removeOnComplete: 100, removeOnFail: 100 } });
+      }
+      await q.close();
     }
     this.logger.log({ queues: Object.keys(this.handlers()) }, 'Workers started');
   }
 
   async onApplicationShutdown(): Promise<void> {
     await Promise.all(this.workers.map((w) => w.close()));
-    await Promise.all(this.queues.map((q) => q.close()));
+    await this.connection?.quit().catch(() => undefined);
     await closeRedis();
   }
 }

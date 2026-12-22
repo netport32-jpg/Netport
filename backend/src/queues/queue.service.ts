@@ -69,6 +69,8 @@ export class BullQueueService extends QueueService implements OnModuleDestroy {
           removeOnFail: { age: 30 * 24 * 3600 },
         },
       });
+      // Without a listener BullMQ prints every dropped connection raw; the shared client already logs once.
+      q.on('error', () => undefined);
       this.queues.set(name, q);
     }
     return q;
