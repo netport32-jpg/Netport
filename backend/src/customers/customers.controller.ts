@@ -59,7 +59,7 @@ export class CustomersController {
   ) {}
 
   /** Promotional-message consent and its history (proof for the regulator, §7.4). */
-  @RequirePermissions('customers.view')
+  @RequirePermissions('customers.search')
   @Get(':id/marketing-consent')
   consentHistory(@Param('id', ParseUUIDPipe) id: string) {
     return this.db.tx(async (tx) => {
@@ -95,19 +95,19 @@ export class CustomersController {
     return this.customers.create(s, b);
   }
 
-  @RequirePermissions('customers.view')
+  @RequirePermissions('customers.search')
   @Get(':id')
   detail(@CurrentStaff() s: StaffPrincipal, @Param('id', ParseUUIDPipe) id: string) {
     return this.customers.detail(s, id);
   }
 
-  @RequirePermissions('customers.view')
+  @RequirePermissions('customers.search')
   @Get(':id/plan-changes')
   async planChanges(@Param('id', ParseUUIDPipe) id: string) {
     return listOf(await this.customers.planChanges(id));
   }
 
-  @RequirePermissions('customers.view', 'plans.view')
+  @RequirePermissions('customers.search', 'plans.view')
   @Get(':id/plan-overrides')
   planOverrides(@Param('id', ParseUUIDPipe) id: string) {
     return this.customers.planOverrides(id);
@@ -149,7 +149,7 @@ export class CustomersController {
   }
 
   /** Price and timing of a plan change before committing (upgrade now / booked for next period). */
-  @RequirePermissions('customers.view')
+  @RequirePermissions('customers.search')
   @Get(':id/plan-change/quote')
   planChangeQuote(@CurrentStaff() s: StaffPrincipal, @Param('id', ParseUUIDPipe) id: string, @Query(zBody(planSchema)) q: z.infer<typeof planSchema>) {
     return this.customers.quotePlanChangeFor(s.tenantId, id, q.planId);

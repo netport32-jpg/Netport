@@ -1,6 +1,6 @@
 import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
 import { z } from 'zod';
-import { Audit, CurrentStaff, RequirePermissions } from '../common/decorators';
+import { Audit, CurrentStaff, RequireAnyPermission, RequirePermissions } from '../common/decorators';
 import type { StaffPrincipal } from '../common/principal';
 import { zBody } from '../common/zod.pipe';
 import { MESSAGE_EVENT_KEYS, MESSAGE_TEMPLATE_VARS, SYSTEM_MESSAGE_EVENT_KEYS } from './default-message-templates';
@@ -46,13 +46,13 @@ const previewSchema = z
 export class TemplatesController {
   constructor(private readonly templates: TemplatesService) {}
 
-  @RequirePermissions('broadcasts.send')
+  @RequireAnyPermission('broadcasts.send', 'templates.manage')
   @Get()
   list(@CurrentStaff() s: StaffPrincipal) {
     return this.templates.list(s);
   }
 
-  @RequirePermissions('broadcasts.send')
+  @RequireAnyPermission('broadcasts.send', 'templates.manage')
   @Get('meta')
   meta() {
     return {
@@ -62,20 +62,20 @@ export class TemplatesController {
     };
   }
 
-  @RequirePermissions('campaigns.manage')
+  @RequireAnyPermission('templates.manage', 'campaigns.manage', 'broadcasts.send')
   @Post('preview')
   preview(@Body(zBody(previewSchema)) body: z.infer<typeof previewSchema>) {
     return this.templates.preview(body.body, body.vars ?? {});
   }
 
-  @RequirePermissions('campaigns.manage')
+  @RequirePermissions('templates.manage')
   @Audit('message_template.create', 'message_template')
   @Post()
   create(@CurrentStaff() s: StaffPrincipal, @Body(zBody(createSchema)) body: z.infer<typeof createSchema>) {
     return this.templates.create(s, body);
   }
 
-  @RequirePermissions('campaigns.manage')
+  @RequirePermissions('templates.manage')
   @Audit('message_template.update', 'message_template')
   @Patch(':id')
   update(
@@ -86,7 +86,7 @@ export class TemplatesController {
     return this.templates.update(s, id, body);
   }
 
-  @RequirePermissions('campaigns.manage')
+  @RequirePermissions('templates.manage')
   @Audit('message_template.delete', 'message_template')
   @Delete(':id')
   remove(@CurrentStaff() s: StaffPrincipal, @Param('id', ParseUUIDPipe) id: string) {

@@ -225,6 +225,13 @@
       "when": 1797759334417,
       "tag": "0031_scale_rls_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1797759934417,
+      "tag": "0032_permissions_overview_search_split",
+      "breakpoints": true
     }
   ]
 }

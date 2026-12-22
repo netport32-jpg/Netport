@@ -518,6 +518,7 @@ export class AuthService {
     });
     let inviteBase = env.PUBLIC_APP_URL.replace(/\/$/, '');
     let staffHint = `${inviteBase}/auth/staff`;
+    let installUrl = '';
     if (input.tenantId && env.TENANT_BASE_DOMAIN && env.TENANT_BASE_DOMAIN !== 'localhost') {
       const [tenantRow] = await this.db.asSystem((tx) =>
         tx.select({ slug: tenants.slug }).from(tenants).where(eq(tenants.id, input.tenantId!)).limit(1),
@@ -525,6 +526,7 @@ export class AuthService {
       if (tenantRow?.slug) {
         inviteBase = `https://${tenantRow.slug}.${env.TENANT_BASE_DOMAIN}`;
         staffHint = `${inviteBase}/auth/staff`;
+        installUrl = `${inviteBase}/install?app=staff`;
       }
     } else if (input.tenantId) {
       const [tenantRow] = await this.db.asSystem((tx) =>
@@ -532,6 +534,7 @@ export class AuthService {
       );
       if (tenantRow?.slug) {
         staffHint = `${inviteBase}/auth/staff?tenant=${encodeURIComponent(tenantRow.slug)}`;
+        installUrl = `${inviteBase}/install?tenant=${encodeURIComponent(tenantRow.slug)}&app=staff`;
       }
     }
     const link = `${inviteBase}/auth/accept-invite?token=${encodeURIComponent(token)}`;
@@ -539,8 +542,11 @@ export class AuthService {
       {
         to: input.email,
         subject: `You're invited to ${input.workspaceName} on NetPort`,
-        text: `${input.inviterName} invited you to ${input.workspaceName}.\n\nSet your password here (magic invite link — expires in ${INVITE_TTL_HOURS} hours, single use):\n${link}\n\nAfter that, open your ISP portal or sign in at:\n${staffHint}\n\nInstall the portal as an app (PWA) from the tenant host — no custom domain required.\n\nIf you weren't expecting this, ignore this email.`,
-        buttonLabel: 'Accept invite',
+        text:
+          `${input.inviterName} invited you to ${input.workspaceName}.\n\nSet your password here (magic invite link — expires in ${INVITE_TTL_HOURS} hours, single use):\n${link}\n\nAfter that, sign in at:\n${staffHint}\n\n` +
+          (installUrl ? `Put the staff app on your phone's home screen (open this on your phone):\n${installUrl}\n\n` : '') +
+          `If you weren't expecting this, ignore this email.`,
+        buttonLabel: installUrl ? ['Accept invite', 'Sign in', 'Install the staff app'] : ['Accept invite', 'Sign in'],
       },
       `invite:${row.id}`,
     );

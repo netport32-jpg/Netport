@@ -206,7 +206,7 @@ export class TenantController {
       .send(buildEmbedScript(await this.settings.embedConfig(t.id)));
   }
 
-  /** Per-tenant PWA web manifest (name, theme_color, logo icons). */
+  /** Per-tenant PWA web manifest: `{slug}.webmanifest` for customers, `{slug}.staff.webmanifest` for staff. */
   @Public()
   @Get('public/manifest/:file')
   async tenantManifest(@Param('file') file: string, @Res() res: Response) {
@@ -214,10 +214,12 @@ export class TenantController {
       res.status(404).json({ error: 'NOT_FOUND' });
       return;
     }
-    const slug = file.slice(0, -'.webmanifest'.length);
+    let slug = file.slice(0, -'.webmanifest'.length);
+    const staff = slug.endsWith('.staff');
+    if (staff) slug = slug.slice(0, -'.staff'.length);
     const t = await this.tenants.bySlug(slug);
     if (!t) throw notFound('ISP workspace', 'TENANT_NOT_FOUND');
-    const manifest = await this.settings.pwaManifest(t.id);
+    const manifest = await this.settings.pwaManifest(t.id, staff ? 'staff' : 'customer');
     res
       .setHeader('Cache-Control', 'public, max-age=120')
       .type('application/manifest+json')

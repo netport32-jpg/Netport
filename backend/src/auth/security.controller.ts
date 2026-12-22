@@ -35,7 +35,8 @@ const passkeyVerifySchema = z.object({ challengeId: z.string().uuid(), response:
 const enrollStartSchema = z.object({ password: z.string().min(1).max(128).optional() }).strict();
 const labelSchema = z.object({ label: z.string().trim().min(1).max(60) }).strict();
 /** Landing pages a staff member may pick (MASTER_PLAN §7.2); null = from their role. */
-export const HOME_ROUTES = ['/admin', '/admin/queue', '/admin/money', '/admin/network', '/admin/campaigns', '/admin/tickets'] as const;
+// '/admin/money' is the old name of the Finance page, kept so saved choices stay valid.
+export const HOME_ROUTES = ['/admin', '/admin/queue', '/admin/finance', '/admin/money', '/admin/network', '/admin/campaigns', '/admin/tickets'] as const;
 const preferencesSchema = z.object({ homeRoute: z.enum(HOME_ROUTES).nullable() }).strict();
 
 type Me = StaffPrincipal | PlatformOwnerPrincipal;

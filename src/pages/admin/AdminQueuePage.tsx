@@ -13,13 +13,15 @@ import { relativeTime } from "@/lib/format";
 export default function AdminQueuePage() {
   const { can } = useAdminPermissions();
   const today = useQuery({ queryKey: ["dashboard", "today"], queryFn: controlApi.today, refetchInterval: 60_000 });
-  const offline = useQuery({ queryKey: ["dashboard", "paid-not-online"], queryFn: controlApi.paidNotOnline, refetchInterval: 60_000 });
+  // "Paid but not online" is a list of customers, so it needs the full list permission, not just search.
+  const seesList = can("customers.view");
+  const offline = useQuery({ queryKey: ["dashboard", "paid-not-online"], queryFn: controlApi.paidNotOnline, refetchInterval: 60_000, enabled: seesList });
   const support = today.data?.support;
 
   return (
     <div className="space-y-6">
       <header className="space-y-3">
-        <h1 className="text-2xl font-semibold tracking-tight">Queue</h1>
+        <h1 className="text-2xl font-semibold tracking-tight">Find a customer</h1>
         <GlobalSearch size="large" autoFocus />
       </header>
 
@@ -46,6 +48,7 @@ export default function AdminQueuePage() {
         )}
       </div>
 
+      {seesList && (
       <section className="rounded-xl border bg-card shadow-xs" aria-labelledby="pno-title">
         <header className="flex items-center justify-between gap-2 border-b px-5 py-3">
           <div>
@@ -85,7 +88,10 @@ export default function AdminQueuePage() {
           </ul>
         )}
       </section>
-      {!can("customers.view") && <p className="text-sm text-muted-foreground">You need customers.view to search.</p>}
+      )}
+      {!seesList && (
+        <p className="text-sm text-muted-foreground">Search by name, phone, account number, MAC or IP address, or M-Pesa code to open a customer.</p>
+      )}
     </div>
   );
 }

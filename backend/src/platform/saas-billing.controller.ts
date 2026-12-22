@@ -55,7 +55,7 @@ export class SaasBillingController {
     private readonly invoicing: SaasInvoicingService,
   ) {}
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('billing.manage')
   @Get()
   async summary(@CurrentStaff() s: StaffPrincipal) {
     const [t] = await this.db.asSystem((tx) => tx.select().from(tenants).where(eq(tenants.id, s.tenantId)).limit(1));
@@ -164,7 +164,7 @@ export class SaasBillingController {
     };
   }
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('billing.manage')
   @Get('receiving')
   getReceivingInstructions(@CurrentStaff() s: StaffPrincipal) {
     return this.db.asSystem(async (tx) => {
@@ -173,7 +173,7 @@ export class SaasBillingController {
     });
   }
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('billing.manage')
   @Audit('saas.plan_change', 'tenant')
   @Post('plan')
   async changePlan(
@@ -189,7 +189,7 @@ export class SaasBillingController {
     return this.summary(s);
   }
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('billing.manage')
   @Audit('saas.invoice_claim', 'platform_payment')
   @Post('invoices/:id/claim')
   claimInvoice(
@@ -200,7 +200,7 @@ export class SaasBillingController {
     return this.payments.claimInvoice(s, { invoiceId: id, ...b });
   }
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('billing.manage')
   @Audit('saas.invoice_stk', 'platform_payment')
   @Post('invoices/:id/stk')
   stkInvoice(
@@ -211,7 +211,7 @@ export class SaasBillingController {
     return this.payments.stkPayInvoice(s, { invoiceId: id, phone: b.phone });
   }
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('billing.manage')
   @Audit('saas.sms_claim', 'platform_payment')
   @Post('sms-credits/claim')
   claimSms(
@@ -221,7 +221,7 @@ export class SaasBillingController {
     return this.payments.claimSmsCredits(s, b);
   }
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('billing.manage')
   @Audit('saas.sms_stk', 'platform_payment')
   @Post('sms-credits/stk')
   stkSms(
@@ -232,14 +232,14 @@ export class SaasBillingController {
   }
 
   /** Card / M-Pesa / bank on Paystack's page for an invoice. Returns the page to open. */
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('billing.manage')
   @Audit('saas.invoice_checkout', 'platform_payment')
   @Post('invoices/:id/checkout')
   checkoutInvoice(@CurrentStaff() s: StaffPrincipal, @Param('id', ParseUUIDPipe) id: string) {
     return this.payments.startCheckout(s, { kind: 'saas_invoice', invoiceId: id });
   }
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('billing.manage')
   @Audit('saas.sms_checkout', 'platform_payment')
   @Post('sms-credits/checkout')
   checkoutSms(
@@ -252,27 +252,27 @@ export class SaasBillingController {
   // ---- Starting a plan from the free trial: choose it and pay the first month now ----
 
   /** How much the first month is, before choosing how to pay. */
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('billing.manage')
   @Get('plan/:tier/quote')
   quotePlan(@CurrentStaff() s: StaffPrincipal, @Param('tier') raw: string) {
     return this.payments.planAdvance(s.tenantId, parseTier(raw));
   }
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('billing.manage')
   @Audit('saas.plan_checkout', 'platform_payment')
   @Post('plan/:tier/checkout')
   checkoutPlan(@CurrentStaff() s: StaffPrincipal, @Param('tier') raw: string) {
     return this.payments.startCheckout(s, { kind: 'plan_start', planTier: parseTier(raw) });
   }
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('billing.manage')
   @Audit('saas.plan_stk', 'platform_payment')
   @Post('plan/:tier/stk')
   stkPlan(@CurrentStaff() s: StaffPrincipal, @Param('tier') raw: string, @Body(zBody(z.object({ phone: zPhone }).strict())) b: { phone: string }) {
     return this.payments.stk(s, { kind: 'plan_start', planTier: parseTier(raw) }, b.phone);
   }
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('billing.manage')
   @Audit('saas.plan_claim', 'platform_payment')
   @Post('plan/:tier/claim')
   claimPlan(@CurrentStaff() s: StaffPrincipal, @Param('tier') raw: string, @Body(zBody(z.object(claimFields).strict())) b: Claim) {
@@ -282,14 +282,14 @@ export class SaasBillingController {
   // ---- Following one payment ----
 
   /** For the page waiting on an M-Pesa prompt or Paystack: checks with them when it is overdue. */
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('billing.manage')
   @Get('payments/:id')
   payment(@CurrentStaff() s: StaffPrincipal, @Param('id', ParseUUIDPipe) id: string) {
     return this.payments.getForTenant(s, id);
   }
 
   /** "I paid but it isn't showing": the receipt code for one payment we could not confirm. */
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('billing.manage')
   @Audit('saas.payment_claim', 'platform_payment')
   @Post('payments/:id/claim')
   claimPayment(
@@ -301,20 +301,20 @@ export class SaasBillingController {
   }
 
   /** After Paystack sends the ISP back: confirms with Paystack (never trusts the address). */
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('billing.manage')
   @Post('checkout/:reference/confirm')
   confirmCheckout(@CurrentStaff() s: StaffPrincipal, @Param('reference') reference: string) {
     if (!CHECKOUT_REFERENCE.test(reference)) throw badRequest('INVALID_REFERENCE', 'Unknown payment reference');
     return this.payments.confirmCheckout(s, reference);
   }
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('billing.manage')
   @Get('payments')
   async myPayments(@CurrentStaff() s: StaffPrincipal) {
     return listOf(await this.payments.listForTenant(s.tenantId));
   }
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('billing.manage')
   @Post('sms-credits/estimate')
   async estimateSms(
     @CurrentStaff() s: StaffPrincipal,

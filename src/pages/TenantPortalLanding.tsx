@@ -6,6 +6,7 @@ import { whatsappHref } from "@/components/customer/helpers";
 import { Button } from "@/components/ui/button";
 import { ThemeToggle } from "@/components/theme/ThemeToggle";
 import { PwaInstallBanner } from "@/components/shared/PwaInstallBanner";
+import { PoweredByNetPort } from "@/components/shared/PoweredByNetPort";
 
 /**
  * First viewport on a resolved tenant host: the ISP's branded portal,
@@ -23,6 +24,7 @@ export default function TenantPortalLanding() {
     slug: tenant?.slug,
     appName,
     themeColor: branding?.primaryColor,
+    logoUrl: branding?.logoUrl,
   });
 
   if (isLoading) {
@@ -92,6 +94,7 @@ export default function TenantPortalLanding() {
             )}
           </div>
         </div>
+        <PoweredByNetPort className="mt-16" />
       </main>
       <PwaInstallBanner appName={appName} />
     </div>

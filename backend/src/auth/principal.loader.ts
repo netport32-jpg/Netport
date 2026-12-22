@@ -6,6 +6,7 @@ import type { Principal } from '../common/principal';
 import { unauthorized, forbidden } from '../common/errors';
 import { supportPermissions } from '../support-access/support-access.rules';
 import type { AccessClaims } from './tokens';
+import { withImpliedPermissions } from '../common/permissions';
 
 /** Resolves a verified access token into a live principal, re-checking status and revocation in the DB. */
 @Injectable()
@@ -98,7 +99,7 @@ export class PrincipalLoader {
           email: u.email,
           name: u.fullName,
           isOwner: u.isOwner,
-          permissions: new Set(rows.map((r) => r.code)),
+          permissions: withImpliedPermissions(rows.map((r) => r.code)),
           stepUpAt: s.stepUpAt,
           tenantStatus: tenant.status,
         };

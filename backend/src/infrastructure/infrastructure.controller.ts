@@ -120,27 +120,27 @@ export class InfrastructureController {
     return this.infra.deleteRoute(id);
   }
 
-  @RequirePermissions('network.view')
+  @RequirePermissions('equipment.view')
   @Get('equipment')
   equipment(@Query(zBody(itemList)) q: z.infer<typeof itemList>) {
     return this.infra.listEquipment(q);
   }
 
-  @RequirePermissions('network.manage')
+  @RequirePermissions('equipment.manage')
   @Audit('equipment.create', 'equipment')
   @Post('equipment')
   createItem(@CurrentStaff() s: StaffPrincipal, @Body(zBody(itemSchema)) b: z.infer<typeof itemSchema>) {
     return this.infra.createItem(s.tenantId, { ...b, mac: b.mac || null });
   }
 
-  @RequirePermissions('network.manage')
+  @RequirePermissions('equipment.manage')
   @Audit('equipment.update', 'equipment', 'id')
   @Patch('equipment/:id')
   updateItem(@Param('id', ParseUUIDPipe) id: string, @Body(zBody(itemSchema.partial())) b: Partial<z.infer<typeof itemSchema>>) {
     return this.infra.updateItem(id, b.mac === '' ? { ...b, mac: null } : (b));
   }
 
-  @RequirePermissions('network.manage')
+  @RequirePermissions('equipment.manage')
   @Audit('equipment.delete', 'equipment', 'id')
   @Delete('equipment/:id')
   deleteItem(@Param('id', ParseUUIDPipe) id: string) {

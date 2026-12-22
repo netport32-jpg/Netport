@@ -19,9 +19,9 @@ import { SupportAccessCard } from "@/components/admin/SupportAccess";
 
 const HOMES = [
   { value: "role", label: "Based on my role" },
-  { value: "/admin", label: "Today" },
-  { value: "/admin/queue", label: "Queue (search and callbacks)" },
-  { value: "/admin/money", label: "Money" },
+  { value: "/admin", label: "Overview" },
+  { value: "/admin/queue", label: "Find a customer (search and callbacks)" },
+  { value: "/admin/finance", label: "Finance" },
   { value: "/admin/network", label: "Network" },
   { value: "/admin/campaigns", label: "Growth (campaigns)" },
   { value: "/admin/tickets", label: "Tickets" },

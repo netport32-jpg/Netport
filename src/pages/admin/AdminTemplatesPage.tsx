@@ -38,7 +38,7 @@ const TEMPLATE_VARS = ["name", "plan", "amount", "account", "paybill", "due_date
 export default function AdminTemplatesPage() {
   const qc = useQueryClient();
   const { can } = useAdminPermissions();
-  const canEdit = can("campaigns.manage");
+  const canEdit = can("templates.manage");
   const { data, isLoading, isError, error } = useQuery({
     queryKey: ["message-templates"],
     queryFn: () => adminApi.listMessageTemplates(),

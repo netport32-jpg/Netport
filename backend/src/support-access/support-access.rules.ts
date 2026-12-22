@@ -8,12 +8,15 @@ import type { SupportAccessLevel } from '../database/schema';
  * not a staff member, so a new write route stays closed to it until it is listed here.
  */
 const VIEW_PERMISSIONS = [
+  'overview.view',
   'customers.view',
+  'customers.search',
   'plans.view',
   'payments.view',
   'finance.view',
   'tickets.view',
   'network.view',
+  'equipment.view',
   'jobs.view',
   'campaigns.view',
   'vouchers.view',

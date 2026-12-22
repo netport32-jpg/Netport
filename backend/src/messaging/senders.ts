@@ -18,7 +18,8 @@ export interface EmailMessage {
   text: string;
   html?: string;
   /** Label of the button made from the first link on its own line (HTML part only). */
-  buttonLabel?: string;
+  /** Label for the first button, or one per button in order. */
+  buttonLabel?: string | string[];
 }
 
 export abstract class SmsSender {

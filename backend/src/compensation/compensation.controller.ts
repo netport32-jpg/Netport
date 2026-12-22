@@ -102,7 +102,7 @@ export class CompensationController {
   }
 
   /** Customer timeline: what this customer was given, and why. */
-  @RequirePermissions('customers.view')
+  @RequirePermissions('customers.search')
   @Get('customers/:customerId')
   forCustomer(@Param('customerId', ParseUUIDPipe) customerId: string) {
     return this.comp.forCustomer(customerId);

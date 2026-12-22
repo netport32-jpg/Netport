@@ -33,7 +33,7 @@ function Chores() {
 }
 
 const TODAY = [
-  ["Money", "Today's takings against the same time last week, who just paid, and what still needs matching."],
+  ["Finance", "Today's takings against the same time last week, who just paid, and what still needs matching."],
   ["Network", "How many customers are online, which router is down and how many people it affects."],
   ["Work waiting", "Renewals due, tickets past their time, and refunds that need a second person's approval."],
 ];
@@ -47,7 +47,7 @@ function Today() {
         </h2>
         <img
           src="/site/console-today.webp"
-          alt="NetPort's Today screen for a demo ISP: KES 32,200 in today from 19 payments, 334 customers online, 4 of 5 routers online, and 16 renewals due tomorrow."
+          alt="NetPort's Overview screen for a demo ISP: KES 32,200 in today from 19 payments, 334 customers online, 4 of 5 routers online, and 16 renewals due tomorrow."
           width={1600}
           height={922}
           loading="lazy"

@@ -11,30 +11,31 @@ export type NavLink = { to: string; label: string; perm?: PermissionCode | Permi
 export type NavSection = { id: string; label: string; icon: LucideIcon; to?: string; perm?: NavLink["perm"]; items?: NavLink[] };
 
 /**
- * The admin console menu, in the order an ISP's day runs: what needs doing, customers, money,
+ * The admin console menu, in the order an ISP's day runs: the overview, customers, finance,
  * support, conversations and messages, the network, hotspot sales, marketing, reports, the team,
  * what the ISP pays NetPort, and setup. A section with one destination is a plain link; the rest
  * open into a submenu. Messages are their own section because receipts, outage notices and
  * customer chats are not marketing; Marketing keeps only what grows sales.
  */
 export const ADMIN_NAV: NavSection[] = [
-  { id: "today", label: "Today", icon: LayoutDashboard, to: "/admin" },
+  { id: "overview", label: "Overview", icon: LayoutDashboard, to: "/admin", perm: "overview.view" },
   {
     id: "customers",
     label: "Customers",
     icon: Users,
     items: [
-      { to: "/admin/queue", label: "Find a customer", perm: "customers.view" },
+      { to: "/admin/queue", label: "Find a customer", perm: "customers.search" },
       { to: "/admin/customers", label: "All customers", perm: "customers.view" },
       { to: "/admin/approvals", label: "Approvals", perm: "customers.extend" },
       { to: "/admin/customers/import", label: "Import customers", perm: "customers.import" },
     ],
   },
   {
-    id: "money",
-    label: "Money",
+    id: "finance",
+    label: "Finance",
     icon: Wallet,
     items: [
+      { to: "/admin/finance", label: "Finance overview", perm: "payments.view" },
       { to: "/admin/payments", label: "Payments", perm: "payments.view" },
       { to: "/admin/plans", label: "Packages", perm: "plans.view" },
       { to: "/admin/compensation", label: "Credits & compensation", perm: SEE_COMPENSATION },
@@ -59,7 +60,7 @@ export const ADMIN_NAV: NavSection[] = [
       { to: "/admin/routers", label: "Routers & sites", perm: "network.view" },
       { to: "/admin/devices", label: "Customer devices", perm: "network.view" },
       { to: "/admin/network-map", label: "Network & fibre map", perm: "network.view" },
-      { to: "/admin/equipment", label: "Equipment", perm: "network.view" },
+      { to: "/admin/equipment", label: "Equipment", perm: "equipment.view" },
       { to: "/admin/router-updates", label: "Router updates", perm: "network.view" },
     ],
   },
@@ -71,7 +72,7 @@ export const ADMIN_NAV: NavSection[] = [
       { to: "/admin/wifi-vouchers", label: "Voucher batches", perm: "access_codes.view" },
       { to: "/admin/resellers", label: "Agents", perm: "resellers.view" },
       { to: "/admin/resellers/sales", label: "Agent sales", perm: "resellers.view" },
-      { to: "/admin/portal", label: "Login page design", perm: "settings.manage" },
+      { to: "/admin/portal", label: "Login page design", perm: "portal.manage" },
     ],
   },
   {
@@ -81,7 +82,7 @@ export const ADMIN_NAV: NavSection[] = [
     items: [
       { to: "/admin/inbox", label: "Inbox", perm: "inbox.view" },
       { to: "/admin/broadcasts", label: "Send a message", perm: "broadcasts.send" },
-      { to: "/admin/templates", label: "Message templates", perm: "broadcasts.send" },
+      { to: "/admin/templates", label: "Message templates", perm: ["templates.manage", "broadcasts.send"] },
     ],
   },
   {
@@ -119,8 +120,8 @@ export const ADMIN_NAV: NavSection[] = [
     label: "Billing",
     icon: Receipt,
     items: [
-      { to: "/admin/billing", label: "Plan & payments", perm: "settings.manage" },
-      { to: "/admin/billing/sms", label: "SMS credits", perm: "settings.manage" },
+      { to: "/admin/billing", label: "Plan & payments", perm: "billing.manage" },
+      { to: "/admin/billing/sms", label: "SMS credits", perm: "billing.manage" },
     ],
   },
   {

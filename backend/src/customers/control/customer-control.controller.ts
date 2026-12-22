@@ -89,7 +89,7 @@ export class CustomerControlController {
     return this.control.cancelApproval(s, id);
   }
 
-  @RequirePermissions('customers.view', 'credentials.reveal')
+  @RequirePermissions('customers.search', 'credentials.reveal')
   @RequireStepUp()
   @Throttle({ default: { limit: 20, ttl: 60_000 } })
   @Post('service-accounts/:id/reveal')
@@ -114,7 +114,7 @@ export class CustomerControlController {
     return this.control.portalPassword(s, id, b.mode);
   }
 
-  @RequirePermissions('customers.view', 'network.view')
+  @RequirePermissions('customers.search', 'network.view')
   @Get('customers/:id/sessions')
   async sessions(@Param('id', ParseUUIDPipe) id: string) {
     return { data: await this.control.sessions(id) };
@@ -127,7 +127,7 @@ export class CustomerControlController {
     return this.control.kick(s, id, sessionId);
   }
 
-  @RequirePermissions('customers.view')
+  @RequirePermissions('customers.search')
   @Get('customers/:id/timeline')
   timeline(@Param('id', ParseUUIDPipe) id: string, @Query(zBody(timelineQuery)) q: z.infer<typeof timelineQuery>) {
     return this.control.timeline(id, { before: q.before, kinds: q.kinds });

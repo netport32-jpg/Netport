@@ -2,7 +2,7 @@
  * Turns a plain-text product email into simple, client-safe HTML.
  *
  * - A link alone on its line becomes a button. The first one is labelled `buttonLabel`
- *   (e.g. "Verify email"); any later ones "Open link".
+ *   (e.g. "Verify email"); any later ones "Open link". Pass a list to label each button in order.
  * - Every button repeats its address underneath as text, for clients that strip buttons.
  * - Links inside a sentence stay ordinary links. Everything else is escaped.
  *
@@ -39,7 +39,8 @@ function button(url: string, label: string): string {
   );
 }
 
-export function renderEmailHtml(text: string, buttonLabel = 'Open link'): string {
+export function renderEmailHtml(text: string, buttonLabel: string | readonly string[] = 'Open link'): string {
+  const labels = typeof buttonLabel === 'string' ? [buttonLabel] : buttonLabel;
   let buttons = 0;
   const blocks = text
     .replace(/\r\n/g, '\n')
@@ -56,7 +57,7 @@ export function renderEmailHtml(text: string, buttonLabel = 'Open link'): string
         const trimmed = line.trim();
         if (LONE_URL_RE.test(trimmed)) {
           flush();
-          parts.push(button(trimmed, buttons++ === 0 ? buttonLabel : 'Open link'));
+          parts.push(button(trimmed, labels[buttons++] ?? 'Open link'));
         } else {
           prose.push(line);
         }

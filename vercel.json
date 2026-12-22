@@ -7,7 +7,11 @@
   "rewrites": [
     {
       "source": "/.well-known/assetlinks.json",
-      "destination": "https://api.netport.co.ke/.well-known/assetlinks.json"
+      "destination": "https://netport-api.onrender.com/.well-known/assetlinks.json"
+    },
+    {
+      "source": "/manifest/:file",
+      "destination": "https://netport-api.onrender.com/public/manifest/:file"
     },
     {
       "source": "/hotspot/:path*",

@@ -20,7 +20,7 @@ describe("landingFor (MASTER_PLAN §7.2)", () => {
   it("sends each role to its home and honours a personal choice", () => {
     expect(landingFor(staff())).toBe("/admin/queue");
     expect(landingFor(staff({ staffRoles: [{ id: "r", name: "Owner", slug: "super_admin" }] }))).toBe("/admin");
-    expect(landingFor(staff({ permissions: ["payments.view"], staffRoles: [{ id: "r", name: "Acc", slug: "accounting" }] }))).toBe("/admin/money");
+    expect(landingFor(staff({ permissions: ["payments.view"], staffRoles: [{ id: "r", name: "Acc", slug: "accounting" }] }))).toBe("/admin/finance");
     expect(landingFor(staff({ security: { mfaEnrolled: true, mfaRequired: false, mfaSetupBy: null, homeRoute: "/admin/network" } }))).toBe("/admin/network");
   });
 

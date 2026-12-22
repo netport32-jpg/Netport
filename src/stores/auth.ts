@@ -56,12 +56,12 @@ export function homePathFor(role: Role | undefined | null): string {
 export function landingFor(session: Session): string {
   if (session.role !== "staff") return homePathFor(session.role);
   const pick = session.security?.homeRoute;
-  if (pick && /^\/admin(\/[a-z-]+)?$/.test(pick)) return pick;
+  if (pick && /^\/admin(\/[a-z-]+)?$/.test(pick)) return pick === "/admin/money" ? "/admin/finance" : pick;
   const roles = new Set(session.staffRoles.map((r) => r.slug));
   const can = (p: string) => session.permissions.includes(p);
   if (roles.has("super_admin")) return "/admin";
-  if (roles.has("customer_service") && can("customers.view")) return "/admin/queue";
-  if (roles.has("accounting") && can("payments.view")) return "/admin/money";
+  if (roles.has("customer_service") && (can("customers.search") || can("customers.view"))) return "/admin/queue";
+  if (roles.has("accounting") && can("payments.view")) return "/admin/finance";
   if (roles.has("tech_support") && can("network.view")) return "/admin/network";
   if (roles.has("marketing") && can("campaigns.view")) return "/admin/campaigns";
   return "/admin";

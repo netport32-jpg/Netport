@@ -14,11 +14,12 @@ import { cn } from "@/lib/utils";
 import { LimitBanner } from "@/components/admin/PlanLimits";
 import { SupportActiveBanner, SupportSessionBanner } from "@/components/admin/SupportAccess";
 import { WhatsNewBanner, WhatsNewButton } from "@/components/shared/WhatsNew";
+import { PwaInstallBanner } from "@/components/shared/PwaInstallBanner";
 
 /** Pages that aren't in the menu (or are named differently at the top of the page). */
 const titles: Record<string, string> = {
-  "/admin": "Today",
-  "/admin/money": "Money",
+  "/admin": "Overview",
+  "/admin/finance": "Finance",
   "/admin/network": "Network",
   "/admin/whats-new": "What's new",
 };
@@ -42,7 +43,7 @@ export function AdminLayout() {
   const { data: smsBal } = useQuery({
     queryKey: ["admin", "messaging-credits"],
     queryFn: adminApi.getMessagingCredits,
-    enabled: permissionsReady && can("settings.manage") && !saasLocked,
+    enabled: permissionsReady && can("billing.manage") && !saasLocked,
     staleTime: 60_000,
     retry: false,
   });
@@ -59,7 +60,7 @@ export function AdminLayout() {
             <div className="hidden md:block">
               <h1 className="text-base font-semibold tracking-tight">{title}</h1>
             </div>
-            {can("customers.view") && location.pathname !== "/admin/queue" && (
+            {can("customers.search") && location.pathname !== "/admin/queue" && (
               <div className="ml-2 hidden flex-1 sm:block">
                 <GlobalSearch />
               </div>
@@ -114,7 +115,7 @@ export function AdminLayout() {
             </div>
           )}
 
-          {permissionsReady && can("settings.manage") && !saasLocked && !onBilling && <LimitBanner />}
+          {permissionsReady && can("billing.manage") && !saasLocked && !onBilling && <LimitBanner />}
           {!session?.support && location.pathname !== "/admin/whats-new" && <WhatsNewBanner to="/admin/whats-new" />}
 
           <main className="flex-1">
@@ -130,6 +131,7 @@ export function AdminLayout() {
               )}
             </div>
           </main>
+          {!session?.support && <PwaInstallBanner app="staff" appName={tenantName} />}
         </div>
       </div>
     </SidebarProvider>

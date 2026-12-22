@@ -1,5 +1,7 @@
 /** Mirror of src/lib/rbac.ts. Codes are the contract between UI gating and server guards. */
 export const PERMISSION_CODES = [
+  'overview.view',
+  'customers.search',
   'customers.view',
   'customers.edit',
   'customers.suspend',
@@ -8,6 +10,7 @@ export const PERMISSION_CODES = [
   'credentials.reveal',
   'plans.view',
   'plans.manage',
+  'billing.manage',
   'payments.view',
   'payments.refund',
   'payments.approve',
@@ -20,6 +23,8 @@ export const PERMISSION_CODES = [
   'network.manage',
   'network.incidents',
   'network.updates',
+  'equipment.view',
+  'equipment.manage',
   'jobs.view',
   'jobs.manage',
   'jobs.work',
@@ -31,6 +36,7 @@ export const PERMISSION_CODES = [
   'vouchers.view',
   'vouchers.manage',
   'broadcasts.send',
+  'templates.manage',
   'analytics.view',
   'settings.manage',
   'staff.view',
@@ -45,6 +51,7 @@ export const PERMISSION_CODES = [
   'resellers.manage',
   'access_codes.view',
   'access_codes.manage',
+  'portal.manage',
   'inbox.view',
   'inbox.reply',
   'assistant.manage',
@@ -70,44 +77,110 @@ export const PRESET_ROLES: { slug: PresetRoleSlug; name: string; description: st
   {
     slug: 'customer_service',
     name: 'Customer Service',
-    description: 'Front-line agents handling tickets and customer queries.',
-    permissions: ['customers.view', 'customers.extend', 'tickets.view', 'tickets.respond', 'tickets.resolve', 'vouchers.view', 'feedback.view', 'feedback.request', 'compensation.manage', 'jobs.view', 'inbox.view', 'inbox.reply'],
+    description: 'Front-line agents answering customers: tickets, chats and short goodwill extensions.',
+    permissions: [
+      'overview.view',
+      'customers.view',
+      'customers.extend',
+      'plans.view',
+      'tickets.view',
+      'tickets.respond',
+      'tickets.resolve',
+      'inbox.view',
+      'inbox.reply',
+      'feedback.view',
+      'feedback.request',
+      'compensation.manage',
+      'jobs.view',
+      'vouchers.view',
+    ],
     limits: { extendDays: 3 },
   },
   {
     slug: 'accounting',
     name: 'Accounting',
-    description: 'Finance team handling reconciliation and refunds.',
-    permissions: ['customers.view', 'payments.view', 'payments.refund', 'payments.approve', 'payments.export', 'finance.view', 'analytics.view', 'resellers.view', 'access_codes.view', 'compensation.approve', 'compliance.export'],
+    description: 'Finance team: payments, refunds, reconciliation and paying NetPort. Finds customers by search only.',
+    permissions: [
+      'overview.view',
+      'customers.search',
+      'plans.view',
+      'payments.view',
+      'payments.refund',
+      'payments.approve',
+      'payments.export',
+      'finance.view',
+      'compensation.approve',
+      'compliance.export',
+      'billing.manage',
+      'analytics.view',
+      'resellers.view',
+      'access_codes.view',
+    ],
   },
   {
     slug: 'marketing',
     name: 'Marketing',
-    description: 'Growth team running campaigns and vouchers.',
+    description: 'Growth team: campaigns, promo codes, referrals, messages and the hotspot login page.',
     permissions: [
+      'overview.view',
       'customers.view',
       'campaigns.view',
       'campaigns.manage',
       'vouchers.view',
       'vouchers.manage',
-      'broadcasts.send',
-      'analytics.view',
       'referrals.view',
       'referrals.manage',
+      'broadcasts.send',
+      'templates.manage',
       'feedback.view',
+      'analytics.view',
       'resellers.view',
       'resellers.manage',
       'access_codes.view',
       'access_codes.manage',
+      'portal.manage',
     ],
   },
   {
     slug: 'tech_support',
     name: 'Technical Support',
-    description: 'Network engineers handling outages and router issues.',
-    permissions: ['customers.view', 'tickets.view', 'tickets.respond', 'tickets.resolve', 'network.view', 'network.manage', 'network.incidents', 'credentials.reveal', 'jobs.view', 'jobs.work', 'network.updates', 'inbox.view'],
+    description: 'Network engineers: routers, outages, equipment and field jobs. Finds customers by search only.',
+    permissions: [
+      'overview.view',
+      'customers.search',
+      'tickets.view',
+      'tickets.respond',
+      'tickets.resolve',
+      'inbox.view',
+      'network.view',
+      'network.manage',
+      'network.incidents',
+      'network.updates',
+      'credentials.reveal',
+      'equipment.view',
+      'equipment.manage',
+      'jobs.view',
+      'jobs.work',
+    ],
   },
 ];
+
+/**
+ * Codes that come with another: whoever may browse all customers may also look one up, and
+ * whoever may change equipment may see it. Applied when a staff member's permissions are loaded,
+ * so guards and the UI only ever check the narrower code.
+ */
+export const IMPLIED_PERMISSIONS: Readonly<Partial<Record<PermissionCode, readonly PermissionCode[]>>> = {
+  'customers.view': ['customers.search'],
+  'equipment.manage': ['equipment.view'],
+};
+
+/** The held codes plus everything they imply. */
+export function withImpliedPermissions(codes: Iterable<string>): Set<string> {
+  const out = new Set(codes);
+  for (const c of [...out]) for (const extra of IMPLIED_PERMISSIONS[c as PermissionCode] ?? []) out.add(extra);
+  return out;
+}
 
 /** AND semantics: every required code must be held. Empty requirement = allowed. */
 export function hasAllPermissions(held: ReadonlySet<string>, required: readonly string[]): boolean {
@@ -119,6 +192,7 @@ export const MFA_REQUIRED_PERMISSIONS: readonly PermissionCode[] = [
   'payments.approve',
   'payments.refund',
   'settings.manage',
+  'billing.manage',
   'staff.manage',
   'roles.manage',
 ];

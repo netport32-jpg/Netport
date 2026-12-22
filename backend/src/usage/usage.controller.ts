@@ -78,19 +78,19 @@ export class MyUsageController {
 export class CustomerUsageController {
   constructor(private readonly usage: UsageService) {}
 
-  @RequirePermissions('customers.view')
+  @RequirePermissions('customers.search')
   @Get('customers/:id/usage/sessions')
   sessions(@CurrentStaff() s: StaffPrincipal, @Param('id', ParseUUIDPipe) id: string, @Query(zBody(sessionsQuery)) q: SessionsQuery) {
     return this.usage.sessions(s.tenantId, id, { ...q, ...dates(q) });
   }
 
-  @RequirePermissions('customers.view')
+  @RequirePermissions('customers.search')
   @Get('customers/:id/usage')
   chart(@CurrentStaff() s: StaffPrincipal, @Param('id', ParseUUIDPipe) id: string, @Query(zBody(chartQuery)) q: z.infer<typeof chartQuery>) {
     return this.usage.chart(s.tenantId, id, q.granularity);
   }
 
-  @RequirePermissions('customers.view')
+  @RequirePermissions('customers.search')
   @Audit('customer.statement_export', 'customer')
   @Get('customers/:id/statement')
   statement(@CurrentStaff() s: StaffPrincipal, @Param('id', ParseUUIDPipe) id: string, @Query(zBody(statementQuery)) q: StatementQuery, @Res({ passthrough: true }) res: Response) {

@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
+import { PoweredByNetPort } from "@/components/shared/PoweredByNetPort";
 import { useQuery } from "@tanstack/react-query";
 import { CheckCircle2, Download, Smartphone } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -19,9 +20,11 @@ export default function InstallPage() {
   const { branding, tenant, isLoading } = useBranding();
   const { install, installed } = useInstallPrompt();
   const [phone] = useState(() => phoneKind());
+  // ?app=staff: the ISP's staff console, linked from the staff invite email.
+  const staffApp = useSearchParams()[0].get("app") === "staff";
   const apk = useQuery({
     queryKey: ["install", tenant?.slug],
-    enabled: !!tenant?.slug && phone !== "ios",
+    enabled: !!tenant?.slug && phone !== "ios" && !staffApp,
     queryFn: async () => {
       const r = await fetch(embedConfigUrl(tenant!.slug));
       if (!r.ok) return null;
@@ -29,7 +32,8 @@ export default function InstallPage() {
     },
     retry: 1,
   });
-  const name = branding?.appName || tenant?.name || "";
+  const brand = (branding?.appName && branding.appName !== "NetPort" ? branding.appName : tenant?.name) || "";
+  const name = staffApp ? `${brand} Staff` : brand;
 
   if (isLoading) {
     return (
@@ -60,7 +64,11 @@ export default function InstallPage() {
         </span>
       )}
       <h1 className="mt-6 font-display text-3xl font-bold">{inApp ? `${name} is on your phone` : `Get the ${name} app`}</h1>
-      <p className="mt-2 text-muted-foreground">Pay with M-Pesa, see when your package ends and get help. It takes almost no space.</p>
+      <p className="mt-2 text-muted-foreground">
+        {staffApp
+          ? "Your work console on your phone: find customers, answer tickets and chats, and check the network. It takes almost no space."
+          : "Pay with M-Pesa, see when your package ends and get help. It takes almost no space."}
+      </p>
 
       {inApp ? (
         <p className="mt-8 flex items-center gap-2 font-medium text-success">
@@ -94,10 +102,11 @@ export default function InstallPage() {
       )}
 
       <p className="mt-8 text-sm text-muted-foreground">
-        <Link to="/auth/login" className="font-medium text-primary">
+        <Link to={staffApp ? "/auth/staff" : "/auth/login"} className="font-medium text-primary">
           Use it in the browser instead
         </Link>
       </p>
+      <PoweredByNetPort className="mt-10" />
     </main>
   );
 }

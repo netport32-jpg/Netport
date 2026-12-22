@@ -18,7 +18,7 @@ const targetQuery = z.object({ target: z.enum(['customers', 'payments']).optiona
 export class CustomFieldsController {
   constructor(private readonly fields: CustomFieldsService) {}
 
-  @RequirePermissions('customers.view')
+  @RequirePermissions('customers.search')
   @Get()
   list(@Query(zBody(listQuery)) q: z.infer<typeof listQuery>) {
     return this.fields.list(q.entity, { includeArchived: q.includeArchived === 'true' });

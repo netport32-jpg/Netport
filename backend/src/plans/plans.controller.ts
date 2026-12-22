@@ -130,7 +130,7 @@ export class PlansController {
   }
 
   /** "View catalogue as…" a customer (staff preview of exactly what they would see). */
-  @RequirePermissions('plans.view', 'customers.view')
+  @RequirePermissions('plans.view', 'customers.search')
   @Get('customers/:customerId/catalog')
   async previewFor(@Param('customerId', ParseUUIDPipe) customerId: string, @Query(zBody(previewQuery)) q: z.infer<typeof previewQuery>) {
     const entries = await this.db.tx((tx) => this.catalog.visibleFor(tx, { channel: q.channel, customerId }));

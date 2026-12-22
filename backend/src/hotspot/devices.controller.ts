@@ -19,7 +19,7 @@ export class DevicesController {
     private readonly sessions: DeviceSessionsService,
   ) {}
 
-  @RequirePermissions('customers.view')
+  @RequirePermissions('customers.search')
   @Get('customers/:id/devices')
   async forCustomer(@Param('id', ParseUUIDPipe) id: string) {
     return listOf((await this.db.tx((tx) => this.devices.list(tx, id))).map((d) => toDeviceDto(d)));

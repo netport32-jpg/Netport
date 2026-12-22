@@ -30,7 +30,7 @@ const STATUS_ORDER: EquipmentStatus[] = ["in_stock", "with_technician", "install
 /** Network → Equipment: what the ISP owns, where each item is, and what it's worth. */
 export default function AdminEquipmentPage() {
   const { can } = useAdminPermissions();
-  const canManage = can("network.manage");
+  const canManage = can("equipment.manage");
   const [status, setStatus] = useState<EquipmentStatus | "">("");
   const [kind, setKind] = useState<EquipmentKind | "">("");
   const [search, setSearch] = useState("");

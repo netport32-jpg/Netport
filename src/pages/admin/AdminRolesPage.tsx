@@ -11,7 +11,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { advancedApi } from "@/lib/advanced-api";
 import { errorMessage } from "@/lib/api";
-import { MODULE_LABELS, PERMISSIONS_BY_MODULE, type PermissionCode, type PermissionModule } from "@/lib/rbac";
+import { IMPLIED_PERMISSIONS, MODULE_LABELS, PERMISSIONS_BY_MODULE, type PermissionCode, type PermissionModule } from "@/lib/rbac";
 import { toast } from "@/hooks/use-toast";
 import { useAdminPermissions } from "@/components/admin/useAdminPermissions";
 import type { StaffRole } from "@/lib/advanced-types";
@@ -181,12 +181,17 @@ export default function AdminRolesPage() {
                       </button>
                     </div>
                     <ul className="mt-2 space-y-2">
-                      {perms.map((p) => (
+                      {perms.map((p) => {
+                        // Held through a wider permission (e.g. "See all customers" includes "Find a customer").
+                        const via = (Object.keys(IMPLIED_PERMISSIONS) as PermissionCode[]).find(
+                          (k) => current.has(k) && IMPLIED_PERMISSIONS[k]?.includes(p.code),
+                        );
+                        return (
                         <li key={p.code} className="flex items-start gap-2">
                           <Checkbox
                             id={p.code}
-                            checked={current.has(p.code)}
-                            disabled={!can("roles.manage")}
+                            checked={current.has(p.code) || !!via}
+                            disabled={!can("roles.manage") || !!via}
                             onCheckedChange={() => togglePerm(p.code)}
                             className="mt-0.5"
                           />
@@ -196,9 +201,11 @@ export default function AdminRolesPage() {
                             <span className="mt-0.5 inline-block rounded bg-muted px-1 py-0.5 font-mono text-[9px] text-muted-foreground">
                               {p.code}
                             </span>
+                            {via && <span className="ml-1 text-[10px] text-muted-foreground">included</span>}
                           </label>
                         </li>
-                      ))}
+                        );
+                      })}
                     </ul>
                   </div>
                 );

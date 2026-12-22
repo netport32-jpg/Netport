@@ -24,7 +24,7 @@ export class PortalThemesController {
     private readonly entitlements: EntitlementsService,
   ) {}
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('portal.manage')
   @Get()
   async list() {
     return this.db.tx(async (tx) => ({
@@ -41,7 +41,7 @@ export class PortalThemesController {
     }));
   }
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('portal.manage')
   @Audit('portal_theme.create', 'portal_theme')
   @Post()
   async create(@CurrentStaff() s: StaffPrincipal, @Body(zBody(createBody)) b: z.infer<typeof createBody>) {
@@ -56,7 +56,7 @@ export class PortalThemesController {
     });
   }
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('portal.manage')
   @Audit('portal_theme.update', 'portal_theme')
   @Patch(':id')
   async update(@CurrentStaff() s: StaffPrincipal, @Param('id', ParseUUIDPipe) id: string, @Body(zBody(patchBody)) b: z.infer<typeof patchBody>) {
@@ -72,7 +72,7 @@ export class PortalThemesController {
     });
   }
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('portal.manage')
   @Audit('portal_theme.set_default', 'portal_theme')
   @Post(':id/default')
   async makeDefault(@Param('id', ParseUUIDPipe) id: string) {
@@ -85,7 +85,7 @@ export class PortalThemesController {
     });
   }
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('portal.manage')
   @Audit('portal_theme.delete', 'portal_theme')
   @Delete(':id')
   async remove(@Param('id', ParseUUIDPipe) id: string) {
@@ -97,7 +97,7 @@ export class PortalThemesController {
   }
 
   /** Use a theme for one site or router (themeId null = inherit again). */
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('portal.manage')
   @Audit('portal_theme.assign', 'portal_theme')
   @Put('assignments')
   async assign(@CurrentStaff() s: StaffPrincipal, @Body(zBody(assignBody)) b: z.infer<typeof assignBody>) {

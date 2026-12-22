@@ -149,7 +149,7 @@ export class TodayService {
         out.support = { open: num(t.open), slaBreached: num(t.breached), mine: num(t.mine), oldestWaitingSince: t.oldest ?? null };
       }
 
-      if (can('settings.manage') || can('finance.view')) {
+      if (can('billing.manage') || can('finance.view')) {
         const sms = await this.credits.getBalance(staff.tenantId).catch(() => null);
         const inv = await one(sql`
           select count(*)::int as n, coalesce(sum(amount_kes), 0)::int as amount, min(due_at) as due_at

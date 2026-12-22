@@ -31,13 +31,13 @@ const deliveryQuery = zPageQuery
 export class MessagingCreditsController {
   constructor(private readonly credits: MessagingCreditsService) {}
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('billing.manage')
   @Get('credits')
   balance(@CurrentStaff() s: StaffPrincipal) {
     return this.credits.getBalance(s.tenantId);
   }
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('billing.manage')
   @Get('credits/ledger')
   ledger(@CurrentStaff() s: StaffPrincipal, @Query(zBody(zPageQuery.strict())) q: z.infer<typeof zPageQuery>) {
     return this.credits.listLedger(s.tenantId, q);
@@ -55,7 +55,7 @@ export class MessagingCreditsController {
     return this.credits.estimate(b.message, b.recipientCount);
   }
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('billing.manage')
   @Audit('messaging.recharge_request', 'tenant_message_balance')
   @Post('credits/recharge-request')
   recharge(@CurrentStaff() s: StaffPrincipal, @Body(zBody(rechargeSchema)) b: z.infer<typeof rechargeSchema>) {

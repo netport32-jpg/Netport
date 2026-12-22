@@ -30,3 +30,11 @@ describe('renderEmailHtml', () => {
     expect(html).not.toContain('<b>');
   });
 });
+
+describe('renderEmailHtml with a label per button', () => {
+  it('labels each button in order and falls back to "Open link"', () => {
+    const html = renderEmailHtml('a\nhttps://x.test/1\nb\nhttps://x.test/2\nc\nhttps://x.test/3', ['Accept invite', 'Sign in']);
+    expect(html.indexOf('Accept invite')).toBeLessThan(html.indexOf('Sign in'));
+    expect(html).toContain('Open link');
+  });
+});

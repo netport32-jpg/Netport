@@ -52,7 +52,7 @@ const CARDS: Record<TodayFocus, CardId[]> = {
 };
 type CardId = "money" | "online" | "sales" | "network" | "renewals" | "support" | "approvals" | "balances" | "security";
 
-const TITLES: Record<TodayFocus, string> = { all: "Today", money: "Money", network: "Network" };
+const TITLES: Record<TodayFocus, string> = { all: "Overview", money: "Finance", network: "Network" };
 
 /**
  * Today (MASTER_PLAN §7.1). Until the ISP is live it is a setup checklist; afterwards the day's

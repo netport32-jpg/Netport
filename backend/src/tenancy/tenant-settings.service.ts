@@ -220,26 +220,38 @@ export class TenantSettingsService {
     };
   }
 
-  async pwaManifest(tenantId: string) {
+  /**
+   * The installed app for one ISP: its name and logo, opening on its own customer sign-in page, or
+   * for `staff` on its staff console. Served through the web app's own origin (`/manifest/...`),
+   * because browsers ignore a start page on another origin and the CSP only allows our own.
+   */
+  async pwaManifest(tenantId: string, app: 'customer' | 'staff' = 'customer') {
     const profile = await this.publicProfile(tenantId);
     const b = profile.branding;
-    const startUrl =
-      env.TENANT_BASE_DOMAIN && env.TENANT_BASE_DOMAIN !== 'localhost'
-        ? `https://${profile.tenant.slug}.${env.TENANT_BASE_DOMAIN}/`
-        : `${env.PUBLIC_APP_URL.replace(/\/$/, '')}/?tenant=${profile.tenant.slug}`;
+    const slug = profile.tenant.slug;
+    const subdomains = !!env.TENANT_BASE_DOMAIN && env.TENANT_BASE_DOMAIN !== 'localhost';
+    const origin = subdomains ? `https://${slug}.${env.TENANT_BASE_DOMAIN}` : env.PUBLIC_APP_URL.replace(/\/$/, '');
+    const path = app === 'staff' ? '/admin' : '/';
+    const startUrl = subdomains ? `${origin}${path}` : `${origin}${path}?tenant=${encodeURIComponent(slug)}`;
+    // "NetPort" is only ever the fallback name; an ISP's customers should see the ISP.
+    const brand = b.appName && b.appName !== 'NetPort' ? b.appName : profile.tenant.name;
+    const name = app === 'staff' ? `${brand} Staff` : brand;
     const icons = b.logoUrl
       ? [
-          { src: b.logoUrl, sizes: '192x192', type: 'image/png', purpose: 'any' },
-          { src: b.logoUrl, sizes: '512x512', type: 'image/png', purpose: 'any maskable' },
+          { src: b.logoUrl, sizes: '192x192', purpose: 'any' },
+          { src: b.logoUrl, sizes: '512x512', purpose: 'any' },
         ]
       : [
           { src: `${env.PUBLIC_APP_URL.replace(/\/$/, '')}/app-icon-192.png`, sizes: '192x192', type: 'image/png', purpose: 'any maskable' },
           { src: `${env.PUBLIC_APP_URL.replace(/\/$/, '')}/app-icon-512.png`, sizes: '512x512', type: 'image/png', purpose: 'any maskable' },
         ];
     return {
-      name: b.appName || profile.tenant.name,
-      short_name: (b.appName || profile.tenant.name).slice(0, 12),
-      description: b.supportBanner || `${profile.tenant.name} customer portal`,
+      name,
+      short_name: app === 'staff' ? `${brand.slice(0, 6)} Staff` : brand.slice(0, 12),
+      description:
+        app === 'staff'
+          ? `${profile.tenant.name} staff console. Powered by NetPort.`
+          : `${b.supportBanner || `Pay, renew and get help from ${profile.tenant.name}.`} Powered by NetPort.`,
       start_url: startUrl,
       scope: '/',
       display: 'standalone',
@@ -248,7 +260,7 @@ export class TenantSettingsService {
       theme_color: b.primaryColor || '#111418',
       categories: ['business', 'utilities'],
       icons,
-      id: `netport-tenant-${profile.tenant.slug}`,
+      id: app === 'staff' ? `/?netport-staff=${slug}` : `/?netport-tenant=${slug}`,
     };
   }
 

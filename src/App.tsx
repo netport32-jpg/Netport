@@ -1,6 +1,6 @@
 import { lazy, Suspense } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -54,6 +54,7 @@ const ChatPage = lazy(() => import("@/pages/app/ChatPage"));
 
 const AdminLayout = lazy(() => import("@/components/admin/AdminLayout").then((m) => ({ default: m.AdminLayout })));
 const AdminTodayPage = lazy(() => import("@/pages/admin/AdminTodayPage"));
+const AdminHome = lazy(() => import("@/components/admin/AdminHome"));
 const AdminQueuePage = lazy(() => import("@/pages/admin/AdminQueuePage"));
 const AdminApprovalsPage = lazy(() => import("@/pages/admin/AdminApprovalsPage"));
 const AccountSecurityPage = lazy(() => import("@/pages/account/AccountSecurityPage"));
@@ -140,10 +141,14 @@ function RouteFallback() {
 /** Keeps the active tenant's branding (colors, app name) in sync with the DOM. */
 function BrandingBoot({ children }: { children: React.ReactNode }) {
   const { tenant, branding } = useBranding();
+  const { pathname, search } = useLocation();
   useTenantPwa({
     slug: tenant?.slug,
-    appName: branding?.appName,
+    appName: branding?.appName || tenant?.name,
     themeColor: branding?.primaryColor,
+    logoUrl: branding?.logoUrl,
+    pathname,
+    search,
   });
   return <>{children}</>;
 }
@@ -252,32 +257,33 @@ const App = () => (
                   </AdminRoute>
                 }
               >
-                <Route index element={<AdminTodayPage />} />
-                <Route path="queue" element={<PermissionRoute permission="customers.view"><AdminQueuePage /></PermissionRoute>} />
-                <Route path="money" element={<PermissionRoute permission="payments.view"><AdminTodayPage focus="money" /></PermissionRoute>} />
+                <Route index element={<AdminHome />} />
+                <Route path="queue" element={<PermissionRoute permission="customers.search"><AdminQueuePage /></PermissionRoute>} />
+                <Route path="finance" element={<PermissionRoute permission="payments.view"><AdminTodayPage focus="money" /></PermissionRoute>} />
+                <Route path="money" element={<Navigate to="/admin/finance" replace />} />
                 <Route path="network" element={<PermissionRoute permission="network.view"><AdminTodayPage focus="network" /></PermissionRoute>} />
                 <Route path="approvals" element={<PermissionRoute permission="customers.extend"><AdminApprovalsPage /></PermissionRoute>} />
                 <Route path="security" element={<AccountSecurityPage />} />
                 <Route path="customers" element={<PermissionRoute permission="customers.view"><AdminCustomersPage /></PermissionRoute>} />
                 <Route path="customers/import" element={<PermissionRoute permission="customers.import"><AdminImportPage /></PermissionRoute>} />
-                <Route path="customers/:id" element={<PermissionRoute permission="customers.view"><AdminCustomerDetailPage /></PermissionRoute>} />
+                <Route path="customers/:id" element={<PermissionRoute permission="customers.search"><AdminCustomerDetailPage /></PermissionRoute>} />
                 <Route path="plans" element={<PermissionRoute permission="plans.view"><AdminPlansPage /></PermissionRoute>} />
-                <Route path="portal" element={<PermissionRoute permission="settings.manage"><AdminPortalPage /></PermissionRoute>} />
+                <Route path="portal" element={<PermissionRoute permission="portal.manage"><AdminPortalPage /></PermissionRoute>} />
                 <Route path="wifi-vouchers" element={<PermissionRoute permission="access_codes.view"><AdminWifiVouchersPage /></PermissionRoute>} />
                 <Route path="resellers" element={<PermissionRoute permission="resellers.view"><AdminResellersPage /></PermissionRoute>} />
                 <Route path="resellers/sales" element={<PermissionRoute permission="resellers.view"><AdminAgentSalesPage /></PermissionRoute>} />
                 <Route path="devices" element={<PermissionRoute permission="network.view"><AdminDevicesPage /></PermissionRoute>} />
                 <Route path="network-map" element={<PermissionRoute permission="network.view"><AdminNetworkMapPage /></PermissionRoute>} />
-                <Route path="equipment" element={<PermissionRoute permission="network.view"><AdminEquipmentPage /></PermissionRoute>} />
+                <Route path="equipment" element={<PermissionRoute permission="equipment.view"><AdminEquipmentPage /></PermissionRoute>} />
                 <Route path="payments" element={<PermissionRoute permission="payments.view"><AdminPaymentsPage /></PermissionRoute>} />
-                <Route path="billing" element={<PermissionRoute permission="settings.manage"><AdminBillingPage /></PermissionRoute>} />
-                <Route path="billing/sms" element={<PermissionRoute permission="settings.manage"><AdminSmsCreditsPage /></PermissionRoute>} />
+                <Route path="billing" element={<PermissionRoute permission="billing.manage"><AdminBillingPage /></PermissionRoute>} />
+                <Route path="billing/sms" element={<PermissionRoute permission="billing.manage"><AdminSmsCreditsPage /></PermissionRoute>} />
                 <Route path="inbox" element={<PermissionRoute permission="inbox.view"><AdminInboxPage /></PermissionRoute>} />
                 <Route path="inbox/:id" element={<PermissionRoute permission="inbox.view"><AdminInboxPage /></PermissionRoute>} />
                 <Route path="assistant" element={<PermissionRoute permission="assistant.manage"><AdminAssistantPage /></PermissionRoute>} />
                 <Route path="tickets" element={<PermissionRoute permission="tickets.view"><AdminSmartTicketsPage /></PermissionRoute>} />
                 <Route path="campaigns" element={<PermissionRoute permission="campaigns.view"><AdminCampaignsPage /></PermissionRoute>} />
-                <Route path="templates" element={<PermissionRoute permission="broadcasts.send"><AdminTemplatesPage /></PermissionRoute>} />
+                <Route path="templates" element={<PermissionRoute permission={["templates.manage", "broadcasts.send"]} any><AdminTemplatesPage /></PermissionRoute>} />
                 <Route path="feedback" element={<PermissionRoute permission="feedback.view"><AdminFeedbackPage /></PermissionRoute>} />
                 <Route path="referrals" element={<PermissionRoute permission="referrals.view"><AdminReferralsPage /></PermissionRoute>} />
                 <Route path="routers" element={<PermissionRoute permission="network.view"><AdminRoutersPage /></PermissionRoute>} />

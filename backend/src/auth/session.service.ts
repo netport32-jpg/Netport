@@ -20,6 +20,7 @@ import { unauthorized } from '../common/errors';
 import { currentStore } from '../common/context';
 import { signAccessToken } from './tokens';
 import { MfaService } from './mfa/mfa.service';
+import { withImpliedPermissions } from '../common/permissions';
 
 export interface SessionUser {
   id: string;
@@ -375,7 +376,7 @@ export class SessionService {
             createdAt: u.createdAt.toISOString(),
           },
           tenant: t,
-          permissions: perms.map((p) => p.code).sort(),
+          permissions: [...withImpliedPermissions(perms.map((p) => p.code))].sort(),
           staffRoles: roles,
           // Filled in after this transaction (the MFA lookups use their own).
           security: { mfaEnrolled: false, mfaRequired: false, mfaSetupBy: u.mfaGraceUntil?.toISOString() ?? null, homeRoute: u.homeRoute },
