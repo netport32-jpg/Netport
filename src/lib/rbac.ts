@@ -64,7 +64,8 @@ export type PermissionCode =
   | "portal.manage"
   | "inbox.view"
   | "inbox.reply"
-  | "assistant.manage";
+  | "assistant.manage"
+  | "developers.manage";
 
 export type PermissionModule =
   | "overview"
@@ -155,6 +156,7 @@ export const PERMISSIONS: PermissionDef[] = [
   { code: "settings.manage",      module: "settings",  label: "Change business settings", description: "Branding, payment and SMS providers, ticket and outage rules, integrations." },
   { code: "billing.manage",       module: "settings",  label: "Pay NetPort",           description: "See and pay your NetPort plan invoices, change plan and buy SMS credits." },
   { code: "assistant.manage",     module: "settings",  label: "Set up the assistant",  description: "Turn the support assistant on, choose its quality tier and spending caps, and connect WhatsApp." },
+  { code: "developers.manage",    module: "settings",  label: "Manage API keys and webhooks", description: "Create and revoke API keys and webhook endpoints that let other systems read and change your data." },
 ];
 
 export const ALL_PERMISSION_CODES: PermissionCode[] = PERMISSIONS.map((p) => p.code);

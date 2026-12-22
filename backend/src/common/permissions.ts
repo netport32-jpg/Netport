@@ -57,6 +57,7 @@ export const PERMISSION_CODES = [
   'inbox.view',
   'inbox.reply',
   'assistant.manage',
+  'developers.manage',
 ] as const;
 
 export type PermissionCode = (typeof PERMISSION_CODES)[number];
@@ -199,4 +200,5 @@ export const MFA_REQUIRED_PERMISSIONS: readonly PermissionCode[] = [
   'billing.manage',
   'staff.manage',
   'roles.manage',
+  'developers.manage',
 ];

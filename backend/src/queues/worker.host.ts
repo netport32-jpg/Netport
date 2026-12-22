@@ -23,6 +23,7 @@ import { AssistantService } from '../assistant/assistant.service';
 import { RetentionService } from '../platform/retention.service';
 import { SaasOpsService } from '../platform/saas-ops.service';
 import { WhatsNewService } from '../whats-new/whats-new.service';
+import { WebhookSender } from '../developer/webhook-sender.service';
 
 type Handler = (job: Job) => Promise<unknown>;
 
@@ -48,6 +49,8 @@ const SCHEDULES: { queue: QueueName; name: string; everyMs: number }[] = [
   { queue: QUEUES.billing, name: 'saas-ops', everyMs: 60 * 60_000 },
   { queue: QUEUES.billing, name: 'retention', everyMs: 24 * 60 * 60_000 },
   { queue: QUEUES.billing, name: 'whats-new-digest', everyMs: 60 * 60_000 },
+  { queue: QUEUES.notifications, name: 'webhooks-deliver', everyMs: 10_000 },
+  { queue: QUEUES.notifications, name: 'webhooks-purge', everyMs: 24 * 60 * 60_000 },
 ];
 
 @Injectable()
@@ -76,6 +79,7 @@ export class WorkerHost implements OnApplicationShutdown {
     private readonly saasOps: SaasOpsService,
     private readonly whatsNew: WhatsNewService,
     private readonly retention: RetentionService,
+    private readonly webhooks: WebhookSender,
   ) {}
 
   private handlers(): Record<QueueName, Handler> {
@@ -102,6 +106,8 @@ export class WorkerHost implements OnApplicationShutdown {
       [QUEUES.notifications]: (job) => {
         if (job.name === 'sms') return this.messaging.processSmsJob(job.data as Parameters<MessagingService['processSmsJob']>[0]);
         if (job.name === 'email') return this.messaging.processEmailJob(job.data as Parameters<MessagingService['processEmailJob']>[0]);
+        if (job.name === 'webhooks-deliver') return this.webhooks.deliverDue();
+        if (job.name === 'webhooks-purge') return this.webhooks.purgeOld();
         return Promise.resolve(null);
       },
       [QUEUES.assistant]: (job) => {

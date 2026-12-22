@@ -1,3 +1,4 @@
+import { WebhookEvents } from '../developer/webhook-events';
 import { EntitlementsService } from '../entitlements/entitlements.service';
 import { Injectable, Logger } from '@nestjs/common';
 import { and, desc, eq, ilike, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
@@ -44,6 +45,18 @@ export interface CreateCustomerInput {
   customFields?: Record<string, string | number | boolean | null>;
 }
 
+/** The customer as webhooks describe it (same fields as GET /v1/customers/:id, without balance). */
+export const webhookCustomer = (c: typeof customers.$inferSelect) => ({
+  id: c.id,
+  account_number: c.accountNumber,
+  name: c.fullName,
+  phone: c.phone,
+  email: c.email,
+  status: c.status,
+  address: c.address,
+  area: c.area,
+});
+
 @Injectable()
 export class CustomersService {
   private readonly logger = new Logger(CustomersService.name);
@@ -56,6 +69,7 @@ export class CustomersService {
     private readonly catalog: PackageCatalogService,
     private readonly customFields: CustomFieldsService,
     private readonly entitlements: EntitlementsService,
+    private readonly webhooks: WebhookEvents,
   ) {}
 
   private async tenantMeta(tenantId: string): Promise<{ name: string; slug: string }> {
@@ -145,6 +159,7 @@ export class CustomersService {
           status: 'pending',
         })
         .returning();
+      await this.webhooks.emit(tx, staff.tenantId, 'customer.created', webhookCustomer(c));
       let invoice = null;
       if (input.planId) {
         invoice = toInvoiceDto(await this.billing.ensureInvoiceForPlan(tx, { tenantId: staff.tenantId, customerId: c.id, planId: input.planId }));
@@ -304,6 +319,7 @@ export class CustomersService {
         .set({ ...rest, ...(patch.email !== undefined ? { email: patch.email || null } : {}), ...(custom ? { customFields: custom } : {}) })
         .where(eq(customers.id, id))
         .returning();
+      await this.webhooks.emit(tx, c.tenantId, 'customer.updated', { ...webhookCustomer(c), changed: Object.keys(patch) });
       return toCustomerDto(c);
     });
   }
@@ -327,6 +343,7 @@ export class CustomersService {
         await this.access.queueCustomerAccess(tx, staff.tenantId, id, 'restore', key, { type: 'staff', id: staff.id });
       }
       const [updated] = await tx.select().from(customers).where(eq(customers.id, id));
+      await this.webhooks.emit(tx, staff.tenantId, status === 'suspended' ? 'customer.suspended' : 'customer.activated', { ...webhookCustomer(updated), reason: reason ?? null });
       return toCustomerDto(updated);
     });
   }

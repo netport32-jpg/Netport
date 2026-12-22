@@ -15,6 +15,16 @@ export interface ReleaseNote {
 
 export const RELEASES: ReleaseNote[] = [
   {
+    id: '2026-12-developer-api',
+    date: '2026-12-22T22:30:00+03:00',
+    title: 'Developer API and webhooks',
+    audience: 'isp',
+    items: [
+      { text: 'Connect your own systems: create API keys that can read customers, packages, payments, invoices and tickets, update customer details and open tickets. Each key gets only the permissions you tick.', link: '/admin/developers' },
+      { text: 'Webhooks tell your systems the moment a payment comes in, a customer is added, changed, suspended or reactivated, or a ticket is opened or resolved. They are signed, retried for 3 days, and every delivery is logged.', link: '/admin/developers' },
+    ],
+  },
+  {
     id: '2026-12-invoices-vat-terms',
     date: '2026-12-22T21:15:00+03:00',
     title: 'Invoices and quotes, expenses, VAT, your fonts and your terms',

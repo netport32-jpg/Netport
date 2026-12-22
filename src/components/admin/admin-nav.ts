@@ -133,6 +133,7 @@ export const ADMIN_NAV: NavSection[] = [
     items: [
       { to: "/admin/settings", label: "Business settings", perm: "settings.manage" },
       { to: "/admin/assistant", label: "AI assistant & WhatsApp", perm: "assistant.manage" },
+      { to: "/admin/developers", label: "Developers (API)", perm: "developers.manage" },
       { to: "/admin/security", label: "Your sign-in" },
       { to: "/admin/docs", label: "Help & guides" },
     ],

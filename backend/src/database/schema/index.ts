@@ -16,3 +16,4 @@ export * from './assistant';
 export * from './saas';
 export * from './infrastructure';
 export * from './finance';
+export * from './developer';

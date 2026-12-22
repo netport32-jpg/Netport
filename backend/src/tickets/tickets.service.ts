@@ -1,3 +1,4 @@
+import { WebhookEvents } from '../developer/webhook-events';
 import { Injectable, Logger } from '@nestjs/common';
 import { and, asc, count, desc, eq, ilike, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
 import { DatabaseService, type Tx } from '../database/database.service';
@@ -91,7 +92,20 @@ export class TicketsService {
     private readonly db: DatabaseService,
     private readonly messaging: MessagingService,
     private readonly incidents: IncidentsService,
+    private readonly webhooks: WebhookEvents,
   ) {}
+
+  private hookTicket(t: TicketRow) {
+    return {
+      id: t.id,
+      customer_id: t.customerId,
+      subject: t.subject,
+      status: t.status,
+      priority: t.priority,
+      sla_due_at: t.slaDueAt?.toISOString() ?? null,
+      created_at: t.createdAt.toISOString(),
+    };
+  }
 
   private selectTickets(tx: Tx) {
     return tx
@@ -234,6 +248,7 @@ export class TicketsService {
         })
         .returning();
       await tx.insert(ticketEvents).values({ tenantId: p.tenantId, ticketId: row.id, ...actorOf(p), type: 'created' });
+      await this.webhooks.emit(tx, p.tenantId, 'ticket.created', this.hookTicket(row));
       await this.linkOpenIncident(tx, p.tenantId, row.id, customerId);
       return this.ticketDto(tx, row.id);
     });
@@ -244,7 +259,12 @@ export class TicketsService {
    * slug (falls back to general support), a free-text description with the diagnostics the
    * server collected, and no template form to fill in.
    */
-  async createFromAssistant(tenantId: string, customerId: string, input: { categorySlug: string; subject: string; description: string }) {
+  async createFromAssistant(
+    tenantId: string,
+    customerId: string,
+    input: { categorySlug: string; subject: string; description: string },
+    openedBy = 'Opened by the support assistant',
+  ) {
     return this.db.withTenant(tenantId, async (tx) => {
       const [{ open }] = await tx
         .select({ open: count() })
@@ -268,7 +288,8 @@ export class TicketsService {
           slaDueAt: new Date(Date.now() + cat.slaHours * HOUR),
         })
         .returning();
-      await tx.insert(ticketEvents).values({ tenantId, ticketId: row.id, actorType: 'customer', actorId: customerId, type: 'created', body: 'Opened by the support assistant' });
+      await tx.insert(ticketEvents).values({ tenantId, ticketId: row.id, actorType: 'customer', actorId: customerId, type: 'created', body: openedBy });
+      await this.webhooks.emit(tx, tenantId, 'ticket.created', this.hookTicket(row));
       const incidentId = await this.linkOpenIncident(tx, tenantId, row.id, customerId);
       return { id: row.id, subject: row.subject, categoryName: cat.name, slaDueAt: row.slaDueAt, incidentId };
     });
@@ -475,6 +496,9 @@ export class TicketsService {
 
   private async notifyResolved(rows: TicketRow[]) {
     for (const t of rows) {
+      await this.db
+        .withTenant(t.tenantId, (tx) => this.webhooks.emit(tx, t.tenantId, 'ticket.resolved', { ...this.hookTicket(t), status: 'resolved', resolved_at: new Date().toISOString() }))
+        .catch(() => undefined);
       await this.messaging
         .notifyCustomer({
           tenantId: t.tenantId,

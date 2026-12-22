@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import type { Tx } from '../database/database.service';
 import type { payments } from '../database/schema';
+import { WebhookEvents } from '../developer/webhook-events';
 
 export type CreditedPayment = typeof payments.$inferSelect;
 export type PaymentCreditedHook = (tx: Tx, payment: CreditedPayment) => Promise<void>;
@@ -14,6 +15,25 @@ export type PaymentCreditedHook = (tx: Tx, payment: CreditedPayment) => Promise<
 export class PaymentHooks {
   private readonly logger = new Logger(PaymentHooks.name);
   private readonly hooks: { name: string; fn: PaymentCreditedHook }[] = [];
+
+  constructor(webhooks: WebhookEvents) {
+    // ISPs' own systems hear about every credited payment (developer webhooks).
+    this.onCredited('webhooks', (tx, p) =>
+      webhooks.emit(tx, p.tenantId, 'payment.received', {
+        id: p.id,
+        customer_id: p.customerId,
+        invoice_id: p.invoiceId,
+        amount: p.amountReceived ?? p.amount,
+        currency: p.currency,
+        provider: p.provider,
+        method: p.method,
+        receipt: p.providerReceipt,
+        phone: p.phone,
+        payer_name: p.payerName,
+        paid_at: (p.paidAt ?? p.creditedAt ?? new Date()).toISOString(),
+      }),
+    );
+  }
 
   onCredited(name: string, fn: PaymentCreditedHook): void {
     this.hooks.push({ name, fn });

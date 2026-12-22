@@ -65,6 +65,7 @@ const AdminCustomerDetailPage = lazy(() => import("@/pages/admin/AdminCustomerDe
 const AdminPlansPage = lazy(() => import("@/pages/admin/AdminPlansPage"));
 const AdminDocumentsPage = lazy(() => import("@/pages/admin/AdminDocumentsPage"));
 const AdminExpensesPage = lazy(() => import("@/pages/admin/AdminExpensesPage"));
+const AdminDevelopersPage = lazy(() => import("@/pages/admin/AdminDevelopersPage"));
 const AdminPortalPage = lazy(() => import("@/pages/admin/AdminPortalPage"));
 const ResellerLoginPage = lazy(() => import("@/pages/reseller/ResellerLoginPage"));
 const ResellerLayout = lazy(() => import("@/pages/reseller/ResellerLayout").then((m) => ({ default: m.ResellerLayout })));
@@ -311,6 +312,7 @@ const App = () => (
                 <Route path="roles" element={<PermissionRoute permission="roles.manage"><AdminRolesPage /></PermissionRoute>} />
                 <Route path="audit" element={<PermissionRoute permission="audit.view"><AdminAuditPage /></PermissionRoute>} />
                 <Route path="settings" element={<PermissionRoute permission="settings.manage"><AdminSettingsPage /></PermissionRoute>} />
+                <Route path="developers" element={<PermissionRoute permission="developers.manage"><AdminDevelopersPage /></PermissionRoute>} />
                 <Route path="whats-new" element={<WhatsNewPage />} />
                 <Route path="docs" element={<AdminDocsPage />} />
                 <Route path="docs/:slug" element={<AdminDocsPage />} />

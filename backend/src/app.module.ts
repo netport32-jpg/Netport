@@ -40,6 +40,8 @@ import { PlansModule } from './plans/plans.module';
 import { AnalyticsModule } from './analytics/analytics.module';
 import { InfrastructureModule } from './infrastructure/infrastructure.module';
 import { FinanceModule } from './finance/finance.module';
+import { DeveloperModule } from './developer/developer.module';
+import { WebhookEventsModule } from './developer/webhook-events.module';
 import { HealthController } from './health/health.controller';
 import { AuditInterceptor } from './audit/audit.interceptor';
 import { AllExceptionsFilter } from './common/http-exception.filter';
@@ -47,6 +49,7 @@ import { AllExceptionsFilter } from './common/http-exception.filter';
 /** Feature modules, shared by the HTTP app and the worker process. */
 export const DOMAIN_MODULES = [
   CoreModule,
+  WebhookEventsModule,
   EntitlementsModule,
   AuthModule,
   TenancyModule,
@@ -81,6 +84,7 @@ export const DOMAIN_MODULES = [
     AnalyticsModule,
     InfrastructureModule,
     FinanceModule,
+    DeveloperModule,
     LoggerModule.forRoot(loggerParams),
     ThrottlerModule.forRootAsync({
       useFactory: () => {
