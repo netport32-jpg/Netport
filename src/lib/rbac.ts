@@ -24,6 +24,8 @@ export type PermissionCode =
   | "payments.approve"
   | "payments.export"
   | "finance.view"
+  | "invoices.manage"
+  | "expenses.manage"
   | "tickets.view"
   | "tickets.respond"
   | "tickets.resolve"
@@ -99,7 +101,9 @@ export const PERMISSIONS: PermissionDef[] = [
   { code: "payments.approve",     module: "finance",   label: "Approve manual payments", description: "Mark manual / bank payments as received and match unmatched ones." },
   { code: "payments.refund",      module: "finance",   label: "Refund payments",       description: "Issue refunds on completed payments." },
   { code: "payments.export",      module: "finance",   label: "Export payments",       description: "Download CSV / PDF payment reports." },
-  { code: "finance.view",         module: "finance",   label: "See revenue figures",   description: "Revenue, churn and MRR figures, and what you owe NetPort." },
+  { code: "finance.view",         module: "finance",   label: "See revenue figures",   description: "Revenue, churn and MRR figures, expenses, VAT and what you owe NetPort." },
+  { code: "invoices.manage",      module: "finance",   label: "Write invoices and quotes", description: "Create, edit, send and mark paid the invoices and quotes you write yourself (installation, equipment, corporate links)." },
+  { code: "expenses.manage",      module: "finance",   label: "Record expenses",       description: "Add, edit and remove business expenses. Seeing them needs See revenue figures." },
   { code: "plans.view",           module: "finance",   label: "See packages",          description: "Browse the package catalogue and prices." },
   { code: "plans.manage",         module: "finance",   label: "Change packages",       description: "Create, edit and retire packages." },
   { code: "compensation.manage",  module: "finance",   label: "Plan compensation",     description: "Choose who gets extra time or credit after an outage or as goodwill, preview the cost and ask for approval." },
@@ -207,6 +211,8 @@ export const PRESET_ROLES: PresetRoleDef[] = [
       "plans.view",
       "payments.view", "payments.refund", "payments.approve", "payments.export",
       "finance.view",
+      "invoices.manage",
+      "expenses.manage",
       "compensation.approve", "compliance.export",
       "billing.manage",
       "analytics.view",

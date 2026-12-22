@@ -314,6 +314,9 @@ export const invoices = pgTable(
     periodValue: integer('period_value'),
     /** Unused value of the previous package returned on a restart_now change (shown as discount). */
     prorationCredit: integer('proration_credit').notNull().default(0),
+    /** VAT inside `amount`, set by the invoices_apply_vat trigger from the ISP's VAT setting at issue. */
+    taxRateBp: integer('tax_rate_bp').notNull().default(0),
+    taxAmount: integer('tax_amount').notNull().default(0),
     voucherRedemptionId: uuid('voucher_redemption_id'),
     /** Conditional campaign offer attached at quote/pay-sheet time. */
     campaignId: uuid('campaign_id'),

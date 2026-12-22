@@ -325,28 +325,48 @@ export class ReportsService {
   async team(tenantId: string, q: { from: string; to: string }) {
     return this.db.tx(async (tx) => {
       const r = await this.range(tx, tenantId, q);
+      // One pass per table, grouped by person (not a subquery per person per figure): stays
+      // fast with hundreds of staff. Uses tickets_assignee_resolved_idx and jobs_assignee_done_idx.
       const people = (
         await tx.execute(sql`
+          with t as (
+            select assigned_to_id as staff_id,
+              count(*) filter (where resolved_at >= ${r.from} and resolved_at < ${r.to})::int as tickets_resolved,
+              round(avg(extract(epoch from resolved_at - created_at) / 3600) filter (where resolved_at >= ${r.from} and resolved_at < ${r.to})::numeric, 1)::float as avg_hours,
+              count(*) filter (where resolved_at >= ${r.from} and resolved_at < ${r.to} and sla_due_at is not null and resolved_at <= sla_due_at)::int as within_sla,
+              count(*) filter (where resolved_at >= ${r.from} and resolved_at < ${r.to} and sla_due_at is not null)::int as with_sla,
+              count(*) filter (where status in ('open', 'in_progress'))::int as open_tickets
+            from tickets
+            where assigned_to_id is not null and (status in ('open', 'in_progress') or (resolved_at >= ${r.from} and resolved_at < ${r.to}))
+            group by assigned_to_id
+          ),
+          j as (
+            select assignee_id as staff_id,
+              count(*)::int as jobs_done,
+              count(*) filter (where type = 'install')::int as installs,
+              count(*) filter (where type in ('repair', 'incident', 'maintenance'))::int as repairs,
+              count(*) filter (where due_at is not null and completed_at <= due_at)::int as jobs_on_time,
+              count(*) filter (where due_at is not null)::int as jobs_with_due
+            from jobs
+            where assignee_id is not null and status = 'done' and completed_at >= ${r.from} and completed_at < ${r.to}
+            group by assignee_id
+          ),
+          f as (
+            select staff_id, round(avg(rating)::numeric, 2)::float as rating, count(rating)::int as ratings
+            from feedback_responses
+            where staff_id is not null and created_at >= ${r.from} and created_at < ${r.to}
+            group by staff_id
+          )
           select su.id, su.full_name, su.department, su.review_code, su.staff_number, (su.email is null) as field_only,
-            (select count(*) from tickets t where t.assigned_to_id = su.id and t.resolved_at >= ${r.from} and t.resolved_at < ${r.to})::int as tickets_resolved,
-            (select round(avg(extract(epoch from t.resolved_at - t.created_at) / 3600)::numeric, 1)::float from tickets t
-              where t.assigned_to_id = su.id and t.resolved_at >= ${r.from} and t.resolved_at < ${r.to}) as avg_hours,
-            (select count(*) from tickets t where t.assigned_to_id = su.id and t.resolved_at >= ${r.from} and t.resolved_at < ${r.to}
-              and t.sla_due_at is not null and t.resolved_at <= t.sla_due_at)::int as within_sla,
-            (select count(*) from tickets t where t.assigned_to_id = su.id and t.resolved_at >= ${r.from} and t.resolved_at < ${r.to}
-              and t.sla_due_at is not null)::int as with_sla,
-            (select count(*) from tickets t where t.assigned_to_id = su.id and t.status in ('open', 'in_progress'))::int as open_tickets,
-            (select count(*) from jobs j where j.assignee_id = su.id and j.status = 'done' and j.completed_at >= ${r.from} and j.completed_at < ${r.to})::int as jobs_done,
-            (select count(*) from jobs j where j.assignee_id = su.id and j.status = 'done' and j.type = 'install' and j.completed_at >= ${r.from} and j.completed_at < ${r.to})::int as installs,
-            (select count(*) from jobs j where j.assignee_id = su.id and j.status = 'done' and j.type in ('repair', 'incident', 'maintenance') and j.completed_at >= ${r.from} and j.completed_at < ${r.to})::int as repairs,
-            (select count(*) from jobs j where j.assignee_id = su.id and j.status = 'done' and j.completed_at >= ${r.from} and j.completed_at < ${r.to}
-              and j.due_at is not null and j.completed_at <= j.due_at)::int as jobs_on_time,
-            (select count(*) from jobs j where j.assignee_id = su.id and j.status = 'done' and j.completed_at >= ${r.from} and j.completed_at < ${r.to}
-              and j.due_at is not null)::int as jobs_with_due,
-            (select round(avg(f.rating)::numeric, 2)::float from feedback_responses f where f.staff_id = su.id and f.rating is not null
-              and f.created_at >= ${r.from} and f.created_at < ${r.to}) as rating,
-            (select count(f.rating) from feedback_responses f where f.staff_id = su.id and f.created_at >= ${r.from} and f.created_at < ${r.to})::int as ratings
+            coalesce(t.tickets_resolved, 0) as tickets_resolved, t.avg_hours, coalesce(t.within_sla, 0) as within_sla,
+            coalesce(t.with_sla, 0) as with_sla, coalesce(t.open_tickets, 0) as open_tickets,
+            coalesce(j.jobs_done, 0) as jobs_done, coalesce(j.installs, 0) as installs, coalesce(j.repairs, 0) as repairs,
+            coalesce(j.jobs_on_time, 0) as jobs_on_time, coalesce(j.jobs_with_due, 0) as jobs_with_due,
+            f.rating, coalesce(f.ratings, 0) as ratings
           from staff_users su
+          left join t on t.staff_id = su.id
+          left join j on j.staff_id = su.id
+          left join f on f.staff_id = su.id
           where su.status = 'active'
           order by su.full_name
         `)

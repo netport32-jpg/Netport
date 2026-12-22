@@ -16,6 +16,8 @@ export const PERMISSION_CODES = [
   'payments.approve',
   'payments.export',
   'finance.view',
+  'invoices.manage',
+  'expenses.manage',
   'tickets.view',
   'tickets.respond',
   'tickets.resolve',
@@ -99,7 +101,7 @@ export const PRESET_ROLES: { slug: PresetRoleSlug; name: string; description: st
   {
     slug: 'accounting',
     name: 'Accounting',
-    description: 'Finance team: payments, refunds, reconciliation and paying NetPort. Finds customers by search only.',
+    description: 'Finance team: payments, refunds, reconciliation, invoices and quotes, expenses and paying NetPort. Finds customers by search only.',
     permissions: [
       'overview.view',
       'customers.search',
@@ -109,6 +111,8 @@ export const PRESET_ROLES: { slug: PresetRoleSlug; name: string; description: st
       'payments.approve',
       'payments.export',
       'finance.view',
+      'invoices.manage',
+      'expenses.manage',
       'compensation.approve',
       'compliance.export',
       'billing.manage',

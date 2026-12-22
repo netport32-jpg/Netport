@@ -304,3 +304,11 @@
   .text-balance { text-wrap: balance; }
   .text-pretty { text-wrap: pretty; }
 }
+
+/* Invoices and quotes print on their own: everything else on the page is hidden. */
+@media print {
+  body:has(#printable-doc) * { visibility: hidden; }
+  #printable-doc, #printable-doc * { visibility: visible; }
+  #printable-doc { position: fixed; inset: 0; padding: 12mm; overflow: visible; }
+  @page { margin: 0; }
+}

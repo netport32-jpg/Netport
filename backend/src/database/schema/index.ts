@@ -15,3 +15,4 @@ export * from './operations';
 export * from './assistant';
 export * from './saas';
 export * from './infrastructure';
+export * from './finance';

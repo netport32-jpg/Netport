@@ -62,6 +62,8 @@ const StepUpDialog = lazy(() => import("@/components/security/StepUpDialog").the
 const AdminCustomersPage = lazy(() => import("@/pages/admin/AdminCustomersPage"));
 const AdminCustomerDetailPage = lazy(() => import("@/pages/admin/AdminCustomerDetailPage"));
 const AdminPlansPage = lazy(() => import("@/pages/admin/AdminPlansPage"));
+const AdminDocumentsPage = lazy(() => import("@/pages/admin/AdminDocumentsPage"));
+const AdminExpensesPage = lazy(() => import("@/pages/admin/AdminExpensesPage"));
 const AdminPortalPage = lazy(() => import("@/pages/admin/AdminPortalPage"));
 const ResellerLoginPage = lazy(() => import("@/pages/reseller/ResellerLoginPage"));
 const ResellerLayout = lazy(() => import("@/pages/reseller/ResellerLayout").then((m) => ({ default: m.ResellerLayout })));
@@ -276,6 +278,8 @@ const App = () => (
                 <Route path="network-map" element={<PermissionRoute permission="network.view"><AdminNetworkMapPage /></PermissionRoute>} />
                 <Route path="equipment" element={<PermissionRoute permission="equipment.view"><AdminEquipmentPage /></PermissionRoute>} />
                 <Route path="payments" element={<PermissionRoute permission="payments.view"><AdminPaymentsPage /></PermissionRoute>} />
+                <Route path="invoices" element={<PermissionRoute permission="finance.view"><AdminDocumentsPage /></PermissionRoute>} />
+                <Route path="expenses" element={<PermissionRoute permission="finance.view"><AdminExpensesPage /></PermissionRoute>} />
                 <Route path="billing" element={<PermissionRoute permission="billing.manage"><AdminBillingPage /></PermissionRoute>} />
                 <Route path="billing/sms" element={<PermissionRoute permission="billing.manage"><AdminSmsCreditsPage /></PermissionRoute>} />
                 <Route path="inbox" element={<PermissionRoute permission="inbox.view"><AdminInboxPage /></PermissionRoute>} />

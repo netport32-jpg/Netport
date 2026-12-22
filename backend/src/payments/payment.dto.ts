@@ -63,6 +63,8 @@ export interface InvoiceDto {
   subtotal: number;
   discount: number;
   amount: number;
+  taxAmount: number;
+  taxRateBp: number;
   status: InvoiceRow['status'];
   periodDays: number;
   description: string;
@@ -81,6 +83,9 @@ export function toInvoiceDto(i: InvoiceRow): InvoiceDto {
     subtotal: i.subtotal,
     discount: i.discount,
     amount: i.amount,
+    /** VAT included in amount (0 when the ISP isn't VAT-registered). */
+    taxAmount: i.taxAmount,
+    taxRateBp: i.taxRateBp,
     status: i.status,
     periodDays: i.periodDays,
     description: i.description,

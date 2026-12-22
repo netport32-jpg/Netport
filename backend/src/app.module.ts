@@ -39,6 +39,7 @@ import { WorkerModule } from './queues/worker.module';
 import { PlansModule } from './plans/plans.module';
 import { AnalyticsModule } from './analytics/analytics.module';
 import { InfrastructureModule } from './infrastructure/infrastructure.module';
+import { FinanceModule } from './finance/finance.module';
 import { HealthController } from './health/health.controller';
 import { AuditInterceptor } from './audit/audit.interceptor';
 import { AllExceptionsFilter } from './common/http-exception.filter';
@@ -79,6 +80,7 @@ export const DOMAIN_MODULES = [
   imports: [
     AnalyticsModule,
     InfrastructureModule,
+    FinanceModule,
     LoggerModule.forRoot(loggerParams),
     ThrottlerModule.forRootAsync({
       useFactory: () => {

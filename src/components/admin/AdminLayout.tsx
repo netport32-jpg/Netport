@@ -20,6 +20,8 @@ import { PwaInstallBanner } from "@/components/shared/PwaInstallBanner";
 const titles: Record<string, string> = {
   "/admin": "Overview",
   "/admin/finance": "Finance",
+  "/admin/invoices": "Invoices & quotes",
+  "/admin/expenses": "Expenses & VAT",
   "/admin/network": "Network",
   "/admin/whats-new": "What's new",
 };

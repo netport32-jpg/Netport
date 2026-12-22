@@ -37,6 +37,8 @@ export const ADMIN_NAV: NavSection[] = [
     items: [
       { to: "/admin/finance", label: "Finance overview", perm: "payments.view" },
       { to: "/admin/payments", label: "Payments", perm: "payments.view" },
+      { to: "/admin/invoices", label: "Invoices & quotes", perm: "finance.view" },
+      { to: "/admin/expenses", label: "Expenses & VAT", perm: "finance.view" },
       { to: "/admin/plans", label: "Packages", perm: "plans.view" },
       { to: "/admin/compensation", label: "Credits & compensation", perm: SEE_COMPENSATION },
     ],

@@ -257,6 +257,15 @@ export const tenantSettings = pgTable('tenant_settings', {
   whatsNewDigest: boolean('whats_new_digest').notNull().default(false),
   /** Month (YYYY-MM) the last digest was sent for. */
   whatsNewDigestSent: text('whats_new_digest_sent'),
+  /** VAT-registered ISP: invoices record VAT inside the amount (prices are what the customer pays). */
+  vatEnabled: boolean('vat_enabled').notNull().default(false),
+  /** Basis points: 1600 = 16 %. */
+  vatRateBp: integer('vat_rate_bp').notNull().default(1600),
+  /** Default for invoices and quotes the ISP writes: line prices already include VAT. */
+  pricesIncludeVat: boolean('prices_include_vat').notNull().default(true),
+  kraPin: text('kra_pin'),
+  /** Printed at the bottom of invoices and quotes (bank details, payment terms). */
+  invoiceFooter: text('invoice_footer'),
   updatedAt: updatedAt(),
 });
 
