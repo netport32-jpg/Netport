@@ -1,5 +1,6 @@
 import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Put, Query, Req, Res } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
+import { ClientThrottle } from '../common/throttle/client-throttle';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { Audit, CurrentReseller, CurrentStaff, Principals, Public, RequirePermissions } from '../common/decorators';
@@ -99,7 +100,7 @@ export class ResellerAuthController {
   ) {}
 
   @Public()
-  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @ClientThrottle(10, 200)
   @Post('login')
   @HttpCode(200)
   async login(@Req() req: Request, @Res({ passthrough: true }) res: Response, @Body(zBody(loginBody)) b: z.infer<typeof loginBody>) {
@@ -135,7 +136,7 @@ export class ResellerAppController {
   @Post('password')
   @HttpCode(200)
   async password(@CurrentReseller() p: ResellerPrincipal, @Body(zBody(passwordBody)) b: z.infer<typeof passwordBody>) {
-    await this.resellers.changePassword(p.tenantId, p.id, b.currentPassword, b.newPassword);
+    await this.resellers.changePassword(p.tenantId, p.id, b.currentPassword, b.newPassword, p.sessionId);
     return { success: true };
   }
 

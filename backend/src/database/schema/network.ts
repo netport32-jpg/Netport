@@ -118,7 +118,8 @@ export const routerOnboardingTokens = pgTable(
     createdById: uuid('created_by_id'),
     createdAt: createdAt(),
   },
-  (t) => [uniqueIndex('router_onboarding_tokens_hash_uq').on(t.tokenHash), index('router_onboarding_tokens_nas_idx').on(t.tenantId, t.nasId)],
+  (t) => [
+    index('router_onboarding_tokens_nas_id_fk_idx').on(t.nasId),uniqueIndex('router_onboarding_tokens_hash_uq').on(t.tokenHash), index('router_onboarding_tokens_nas_idx').on(t.tenantId, t.nasId)],
 );
 
 export interface WanStatus {
@@ -145,7 +146,8 @@ export const routerHeartbeats = pgTable(
     activeHotspot: integer('active_hotspot'),
     wan: jsonb('wan').$type<WanStatus[]>(),
   },
-  (t) => [index('router_heartbeats_nas_time_idx').on(t.tenantId, t.nasId, t.receivedAt)],
+  (t) => [
+    index('router_heartbeats_nas_id_fk_idx').on(t.nasId),index('router_heartbeats_nas_time_idx').on(t.tenantId, t.nasId, t.receivedAt)],
 );
 
 export const serviceAccounts = pgTable(
@@ -175,10 +177,11 @@ export const serviceAccounts = pgTable(
     updatedAt: updatedAt(),
   },
   (t) => [
+    index('service_accounts_nas_id_fk_idx').on(t.nasId),
     // RADIUS looks accounts up by username across the tenant's routers (roaming between NAS),
     // so a username is unique per tenant (MASTER_PLAN §24).
     uniqueIndex('service_accounts_tenant_user_uq').on(t.tenantId, t.username),
-    index('service_accounts_customer_idx').on(t.tenantId, t.customerId),
+    index('service_accounts_customer_idx').on(t.customerId),
   ],
 );
 
@@ -213,7 +216,8 @@ export const routerCpes = pgTable(
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
-  (t) => [uniqueIndex('router_cpes_customer_uq').on(t.tenantId, t.customerId)],
+  (t) => [
+    index('router_cpes_customer_id_fk_idx').on(t.customerId),uniqueIndex('router_cpes_customer_uq').on(t.tenantId, t.customerId)],
 );
 
 export type AccessAction = 'suspend' | 'restore' | 'set_profile' | 'set_wifi_password' | 'reboot';
@@ -242,6 +246,7 @@ export const accessCommands = pgTable(
     updatedAt: updatedAt(),
   },
   (t) => [
+    index('access_commands_customer_id_fk_idx').on(t.customerId),
     uniqueIndex('access_commands_idem_uq').on(t.tenantId, t.idempotencyKey),
     index('access_commands_target_idx').on(t.tenantId, t.targetType, t.targetId, t.createdAt),
     index('access_commands_status_idx').on(t.status, t.createdAt),
@@ -277,6 +282,8 @@ export const radiusSessions = pgTable(
     terminateCause: text('terminate_cause').$type<RadiusTerminateCause>(),
   },
   (t) => [
+    index('radius_sessions_service_account_id_fk_idx').on(t.serviceAccountId),
+    index('radius_sessions_nas_id_fk_idx').on(t.nasId),
     uniqueIndex('radius_sessions_nas_session_uq').on(t.tenantId, t.nasId, t.acctSessionId),
     index('radius_sessions_open_idx').on(t.tenantId, t.serviceAccountId).where(sql`${t.stoppedAt} is null`),
     index('radius_sessions_voucher_idx').on(t.tenantId, t.voucherId).where(sql`voucher_id is not null`),
@@ -285,7 +292,7 @@ export const radiusSessions = pgTable(
     /** Staff search by device MAC / IP. */
     index('radius_sessions_mac_idx').on(t.tenantId, t.callingStationId).where(sql`calling_station_id is not null`),
     index('radius_sessions_ip_idx').on(t.tenantId, t.framedIp).where(sql`framed_ip is not null`),
-    index('radius_sessions_customer_time_idx').on(t.tenantId, t.customerId, t.startedAt),
+    index('radius_sessions_customer_time_idx').on(t.customerId, t.startedAt),
   ],
 );
 
@@ -307,7 +314,8 @@ export const customerUsageMonthly = pgTable(
     downloadBytes: bigint('download_bytes', { mode: 'number' }).notNull().default(0),
     uploadBytes: bigint('upload_bytes', { mode: 'number' }).notNull().default(0),
   },
-  (t) => [primaryKey({ columns: [t.tenantId, t.customerId, t.month] })],
+  (t) => [
+    index('customer_usage_monthly_customer_id_fk_idx').on(t.customerId),primaryKey({ columns: [t.tenantId, t.customerId, t.month] })],
 );
 
 export type DiscoveryStatus = 'pending' | 'receiving' | 'ready' | 'failed' | 'imported';
@@ -339,6 +347,7 @@ export const routerDiscoveries = pgTable(
     updatedAt: updatedAt(),
   },
   (t) => [
+    index('router_discoveries_nas_id_fk_idx').on(t.nasId),
     uniqueIndex('router_discoveries_token_uq').on(t.tokenHash),
     index('router_discoveries_tenant_created_idx').on(t.tenantId, t.createdAt),
     index('router_discoveries_raw_idx').on(t.completedAt).where(sql`raw_enc is not null`),

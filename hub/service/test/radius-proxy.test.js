@@ -115,6 +115,25 @@ test('accounting is kept during an outage and replayed with the time it happened
   assert.equal(p.spool.size, 0);
 });
 
+test('session updates are gathered and sent in batches; a logout goes at once', async () => {
+  const { s, p } = setup();
+  s.reply = [200, {}];
+  for (let i = 0; i < 450; i++) await p.accounting({ ...acct('Interim-Update', i), 'Acct-Session-Id': v(`s${i}`), 'Connect-Info': v('not needed') });
+  assert.equal(s.calls.length, 0, 'nothing is sent packet by packet');
+  await p.accounting({ ...acct('Stop', 900), 'Acct-Session-Id': v('s7') });
+  assert.equal(s.calls.length, 1);
+  assert.equal(await p.flush(), 449, 'the update of the session that ended is dropped');
+  const batches = s.calls.slice(1).map((c) => c.body.events);
+  assert.deepEqual(batches.map((b) => b.length), [200, 200, 49]);
+  assert.equal(batches[0][0].attrs['Connect-Info'], undefined, 'only what the API reads is sent');
+  assert.equal(p.spool.size, 0);
+
+  await p.accounting(acct('Interim-Update', 10));
+  s.reply = [404, {}];
+  await p.flush();
+  assert.equal(p.spool.size, 1, 'an API that refuses the batch loses nothing');
+});
+
 test('the cache survives a restart and is unreadable without the hub token', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'nphub-'));
   try {

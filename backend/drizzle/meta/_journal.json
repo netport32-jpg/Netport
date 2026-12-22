@@ -218,6 +218,13 @@
       "when": 1797575869253,
       "tag": "0030_ai_knowledge_map_equipment",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1797759334417,
+      "tag": "0031_scale_rls_indexes",
+      "breakpoints": true
     }
   ]
 }

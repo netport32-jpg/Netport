@@ -35,19 +35,26 @@ import { DarajaService } from '../payments/mpesa/daraja.service';
 const hex = z.string().trim().regex(/^#?[0-9a-fA-F]{6}$/, 'Use a 6-digit hex color');
 const optionalText = (max: number) => z.string().trim().max(max).optional();
 
+/** A page of the portal, or a secure web address. Never `javascript:`: customers click this. */
+const linkTarget = z
+  .string()
+  .trim()
+  .max(500)
+  .refine((v) => /^\/(?![/\\])/.test(v) || (z.url({ protocol: /^https$/ }).safeParse(v).success && !new URL(v).username), 'Use an https:// address, or a page like /auth/login');
+
 const configSchema = z
   .object({
     ispName: z.string().trim().min(2).max(80).optional(),
     appName: z.string().trim().min(2).max(60).optional(),
     primaryColor: hex.optional(),
-    logoUrl: z.union([z.literal(''), z.string().trim().url().max(500)]).optional(),
+    logoUrl: z.union([z.literal(''), z.url({ protocol: /^https?$/ }).max(500)]).optional(),
     supportPhone: optionalText(20),
     supportEmail: z.union([z.literal(''), z.email()]).optional(),
     whatsappNumber: optionalText(20),
     supportBanner: optionalText(160),
     landingHeadline: optionalText(120),
     landingCtaLabel: optionalText(40),
-    landingCtaUrl: z.union([z.literal(''), z.string().trim().max(500)]).optional(),
+    landingCtaUrl: z.union([z.literal(''), linkTarget]).optional(),
     featureFlags: z
       .object({ routerSelfService: z.boolean(), referrals: z.boolean(), campaigns: z.boolean() })
       .partial()
@@ -229,6 +236,8 @@ export class TenantController {
     const opened = this.uploads.openLocal(key);
     if (!opened) throw notFound('File', 'UPLOAD_NOT_FOUND');
     res.setHeader('Content-Type', opened.contentType);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
     res.setHeader('Cache-Control', 'public, max-age=86400');
     opened.stream.pipe(res);
   }
@@ -241,7 +250,7 @@ export class TenantController {
     return this.settings.publicProfile(p.tenantId);
   }
 
-  /** Logo file upload (PNG/JPEG/WebP/SVG ≤ 2 MB). Stores key + public URL. */
+  /** Logo file upload (PNG/JPEG/WebP ≤ 2 MB). Stores key + public URL. */
   @RequirePermissions('settings.manage')
   @Audit('branding.logo_upload', 'tenant_branding')
   @Post('tenant/logo')

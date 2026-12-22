@@ -33,6 +33,18 @@ function pgError(err: unknown): { code: string; constraint?: string; message?: s
   return cause ? pgError(cause) : null;
 }
 
+/** The database is away, restarting, full or too slow: say "try again", not "something broke". */
+const UNAVAILABLE_PG = new Set(['57P01', '57P02', '57P03', '57014', '53300', '08000', '08001', '08003', '08006']);
+const UNAVAILABLE_TEXT = /ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|Connection terminated|timeout exceeded when trying to connect|Query read timeout/;
+
+export function isUnavailable(err: unknown, depth = 0): boolean {
+  if (!err || typeof err !== 'object' || depth > 4) return false;
+  const e = err as { code?: unknown; message?: unknown; cause?: unknown };
+  if (typeof e.code === 'string' && (UNAVAILABLE_PG.has(e.code) || UNAVAILABLE_TEXT.test(e.code))) return true;
+  if (typeof e.message === 'string' && UNAVAILABLE_TEXT.test(e.message)) return true;
+  return isUnavailable(e.cause, depth + 1);
+}
+
 function unexpectedMessage(exception: unknown): string {
   if (process.env.NODE_ENV !== 'test') return 'Something went wrong';
   if (exception instanceof Error && exception.message) return exception.message;
@@ -53,6 +65,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
       this.logger.error({ err: exception, requestId: body.requestId }, 'Unhandled error');
     }
     if (exception instanceof ThrottlerException) res.setHeader('Retry-After', '60');
+    if (body.error === 'TEMPORARILY_UNAVAILABLE') res.setHeader('Retry-After', '5');
     res.status(body.statusCode).json(body);
   }
 
@@ -94,6 +107,16 @@ export class AllExceptionsFilter implements ExceptionFilter {
     }
     if (pg?.code === '22P02') {
       return { statusCode: 400, error: 'INVALID_ID', message: 'Malformed identifier' };
+    }
+    // A NUL byte or broken UTF-8 in some text field.
+    if (pg?.code === '22021' || pg?.code === '22P05') {
+      return { statusCode: 400, error: 'INVALID_TEXT', message: 'The text contains a character we cannot store' };
+    }
+    if (exception instanceof Error && exception.message === 'No values to set') {
+      return { statusCode: 400, error: 'NOTHING_TO_CHANGE', message: 'Send at least one field to change' };
+    }
+    if (isUnavailable(exception)) {
+      return { statusCode: HttpStatus.SERVICE_UNAVAILABLE, error: 'TEMPORARILY_UNAVAILABLE', message: 'NetPort is busy for a moment. Please try again.' };
     }
     return { statusCode: HttpStatus.INTERNAL_SERVER_ERROR, error: 'INTERNAL_ERROR', message: unexpectedMessage(exception) };
   }

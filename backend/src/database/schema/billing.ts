@@ -173,7 +173,8 @@ export const planAllowlist = pgTable(
       .references(() => customers.id, { onDelete: 'cascade' }),
     createdAt: createdAt(),
   },
-  (t) => [primaryKey({ columns: [t.planId, t.customerId] }), index('plan_allowlist_customer_idx').on(t.tenantId, t.customerId)],
+  (t) => [
+    index('plan_allowlist_customer_id_fk_idx').on(t.customerId),primaryKey({ columns: [t.planId, t.customerId] }), index('plan_allowlist_customer_idx').on(t.tenantId, t.customerId)],
 );
 
 /** Per-customer catalogue override: hide these packages, or show only these (§21). */
@@ -216,6 +217,7 @@ export const subscriptions = pgTable(
     updatedAt: updatedAt(),
   },
   (t) => [
+    index('subscriptions_customer_id_fk_idx').on(t.customerId),
     uniqueIndex('subscriptions_customer_uq').on(t.tenantId, t.customerId),
     index('subscriptions_expiry_idx').on(t.status, t.expiresAt),
   ],
@@ -255,6 +257,9 @@ export const subscriptionChanges = pgTable(
     createdAt: createdAt(),
   },
   (t) => [
+    index('subscription_changes_invoice_id_fk_idx').on(t.invoiceId),
+    index('subscription_changes_customer_id_fk_idx').on(t.customerId),
+    index('subscription_changes_subscription_id_fk_idx').on(t.subscriptionId),
     uniqueIndex('subscription_changes_one_booked_uq').on(t.subscriptionId).where(sql`status = 'scheduled'`),
     index('subscription_changes_due_idx').on(t.effectiveAt).where(sql`status = 'scheduled'`),
     index('subscription_changes_customer_idx').on(t.tenantId, t.customerId, t.createdAt),
@@ -300,8 +305,9 @@ export const invoices = pgTable(
     updatedAt: updatedAt(),
   },
   (t) => [
+    index('invoices_subscription_id_fk_idx').on(t.subscriptionId),
     uniqueIndex('invoices_tenant_number_uq').on(t.tenantId, t.number),
-    index('invoices_customer_status_idx').on(t.tenantId, t.customerId, t.status),
+    index('invoices_customer_status_idx').on(t.customerId, t.status),
     check('invoices_amount_nonneg', sql`${t.amount} >= 0 and ${t.discount} >= 0`),
   ],
 );
@@ -366,6 +372,8 @@ export const payments = pgTable(
     updatedAt: updatedAt(),
   },
   (t) => [
+    index('payments_nas_id_fk_idx').on(t.nasId),
+    index('payments_invoice_id_fk_idx').on(t.invoiceId),
     uniqueIndex('payments_receipt_uq')
       .on(t.tenantId, t.provider, t.providerReceipt)
       .where(sql`provider_receipt is not null`),
@@ -375,7 +383,7 @@ export const payments = pgTable(
     uniqueIndex('payments_checkout_uq').on(t.checkoutRequestId).where(sql`checkout_request_id is not null`),
     uniqueIndex('payments_idempotency_uq').on(t.tenantId, t.idempotencyKey).where(sql`idempotency_key is not null`),
     index('payments_tenant_created_idx').on(t.tenantId, t.createdAt),
-    index('payments_customer_idx').on(t.tenantId, t.customerId, t.createdAt),
+    index('payments_customer_idx').on(t.customerId, t.createdAt),
     index('payments_nas_idx').on(t.tenantId, t.nasId, t.createdAt).where(sql`nas_id is not null`),
     // Collections reports: received money by day.
     index('payments_success_paid_idx').on(t.tenantId, t.paidAt).where(sql`status = 'success'`),
@@ -417,9 +425,13 @@ export const mpesaCallbacks = pgTable(
     result: text('result').$type<'received' | 'accepted' | 'duplicate' | 'rejected' | 'error'>().notNull().default('received'),
     error: text('error'),
     processedAt: ts('processed_at'),
+    /** Account whose secret URL received it: a failed callback is processed again against this one. */
+    accountId: uuid('account_id'),
+    attempts: integer('attempts').notNull().default(1),
     createdAt: createdAt(),
   },
   (t) => [
+    index('mpesa_callbacks_retry_idx').on(t.createdAt).where(sql`result in ('received', 'error')`),
     index('mpesa_callbacks_checkout_idx').on(t.checkoutRequestId),
     index('mpesa_callbacks_trans_idx').on(t.transId),
     index('mpesa_callbacks_created_idx').on(t.createdAt),
@@ -449,6 +461,7 @@ export const reversalRequests = pgTable(
     updatedAt: updatedAt(),
   },
   (t) => [
+    index('reversal_requests_payment_id_fk_idx').on(t.paymentId),
     index('reversals_tenant_status_idx').on(t.tenantId, t.status),
     uniqueIndex('reversals_open_per_payment_uq')
       .on(t.paymentId)
@@ -478,7 +491,9 @@ export const customerCredits = pgTable(
     createdAt: createdAt(),
   },
   (t) => [
-    index('customer_credits_customer_idx').on(t.tenantId, t.customerId),
+    index('customer_credits_invoice_id_fk_idx').on(t.invoiceId),
+    index('customer_credits_payment_id_fk_idx').on(t.paymentId),
+    index('customer_credits_customer_idx').on(t.customerId),
     uniqueIndex('customer_credits_payment_uq').on(t.paymentId).where(sql`kind = 'payment'`),
     uniqueIndex('customer_credits_invoice_uq').on(t.invoiceId).where(sql`kind = 'invoice_settlement'`),
     uniqueIndex('customer_credits_reversal_uq').on(t.reversalId).where(sql`kind = 'reversal'`),

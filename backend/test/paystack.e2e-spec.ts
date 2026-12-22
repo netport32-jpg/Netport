@@ -60,7 +60,7 @@ describe('Paystack rail', () => {
     expect(res.body).toMatchObject({ type: 'paystack', shortcode: null, credentials: { paystackSecretKey: { configured: true, last4: 'CDEF' }, paystackWebhookSecret: { configured: true } } });
     expect(JSON.stringify(res.body)).not.toMatch(/sk_test_|whsec_/);
     accountId = res.body.id;
-    webhookPath = new URL(res.body.callbackUrls.paystack).pathname;
+    webhookPath = new URL(res.body.paystackWebhookUrl).pathname;
     expect(webhookPath).toMatch(/^\/webhooks\/paystack\/[A-Za-z0-9_-]{16,64}$/);
 
     const test = await ctx.http().post(`/tenant/collection-accounts/${accountId}/test`).set(auth(a.ownerToken)).expect(201);
@@ -108,7 +108,7 @@ describe('Paystack rail', () => {
       .set(auth(b.ownerToken))
       .send({ type: 'paystack', displayName: 'B Paystack', collectionMode: 'stk_live', paystackSecretKey: SK, paystackWebhookSecret: WHSEC, isDefault: true })
       .expect(201);
-    const bPath = new URL(bAccount.body.callbackUrls.paystack).pathname;
+    const bPath = new URL(bAccount.body.paystackWebhookUrl).pathname;
     const { payment, ref } = await buyPlan(a);
     const s = signed(charge(ref, a.planPrice));
     await post(bPath, s.raw, s.header).expect(200); // authentic for B, but the reference isn't B's

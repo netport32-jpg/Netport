@@ -4,6 +4,7 @@ import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Logger } from 'nestjs-pino';
 import { AppModule } from './app.module';
 import { configureApp } from './app.setup';
+import { installProcessGuards } from './common/process-guards';
 import { env, isProd } from './config/env';
 import { DatabaseService } from './database/database.service';
 import { WorkerHost } from './queues/worker.host';
@@ -25,6 +26,7 @@ async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, { bufferLogs: true, bodyParser: false });
   const logger = app.get(Logger);
   app.useLogger(logger);
+  installProcessGuards(logger);
   configureApp(app);
   app.enableShutdownHooks();
 

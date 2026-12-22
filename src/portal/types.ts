@@ -45,6 +45,8 @@ export interface PortalConfig {
   theme: PortalTheme;
   packages: PortalPackage[];
   device: { status: "active" | "expired"; planName: string | null; expiresAt: string | null; phoneHint: string } | null;
+  /** The router's login page name as the ISP set it up (it may be a public-looking one). */
+  loginHost?: string | null;
   payments: { stk: boolean };
   /** A confirmed outage on this router (§8.2): plain words for visitors, never internals. */
   notice?: { ref: string; status: "confirmed" | "mitigating"; message: string; eta: string | null; startedAt: string } | null;
@@ -78,6 +80,8 @@ export interface RouterParams {
   mac: string | null;
   ip: string | null;
   loginUrl: string | null;
+  /** A login address that is not local: used only once the API confirms it is this router's. */
+  unconfirmedLoginUrl?: string | null;
   origUrl: string | null;
   error: string | null;
   chapId: string | null;
@@ -93,7 +97,8 @@ export type Screen =
   | { name: "waiting"; pkg: PortalPackage; phone: string; slow?: boolean }
   | { name: "failed"; pkg: PortalPackage; phone: string; reason: "failed" | "expired" }
   | { name: "claim"; phone: string; error?: string; busy?: boolean }
-  | { name: "claim_code"; phone: string; error?: string; busy?: boolean }
+  /** `resume`: the purchase to finish once the code proves the phone (credit, or a free package). */
+  | { name: "claim_code"; phone: string; error?: string; busy?: boolean; resume?: { pkg: PortalPackage; offers: boolean } }
   | { name: "devices"; devices: PortalDevice[]; busy?: boolean }
   | { name: "voucher"; code: string; pin: string; error?: string; busy?: boolean }
   | { name: "connecting" }

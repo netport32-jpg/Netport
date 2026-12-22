@@ -95,7 +95,10 @@ export const incidentAffected = pgTable(
     nasId: uuid('nas_id').references(() => nasDevices.id, { onDelete: 'set null' }),
     addedAt: ts('added_at').notNull().defaultNow(),
   },
-  (t) => [primaryKey({ columns: [t.incidentId, t.customerId] }), index('incident_affected_customer_idx').on(t.tenantId, t.customerId)],
+  (t) => [
+    index('incident_affected_nas_id_fk_idx').on(t.nasId),
+    index('incident_affected_service_account_id_fk_idx').on(t.serviceAccountId),
+    index('incident_affected_customer_id_fk_idx').on(t.customerId),primaryKey({ columns: [t.incidentId, t.customerId] }), index('incident_affected_customer_idx').on(t.tenantId, t.customerId)],
 );
 
 export type IncidentEventType =

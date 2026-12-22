@@ -5,7 +5,8 @@
 
 Conventions: UUID primary keys; `tenant_id` on every tenant-owned table; money is integer KES;
 timestamps are `timestamptz` (displayed in Africa/Nairobi). "RLS" = row-level security enabled and forced
-(policy: `app_rls_bypass() OR tenant_id = app_current_tenant()`).
+(policy: `tenant_id >= app_rls_lo() AND tenant_id <= app_rls_hi()`, which Postgres can answer from a
+tenant index; tables where `tenant_id` may be NULL use `app_rls_bypass() OR tenant_id = app_current_tenant()`).
 
 Tables: 117. RLS-protected: 111.
 
@@ -35,6 +36,7 @@ Tables: 117. RLS-protected: 111.
 
 - FK: `FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE CASCADE`
 - FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
+- Index: `INDEX access_commands_customer_id_fk_idx (customer_id)`
 - Index: `UNIQUE INDEX access_commands_idem_uq (tenant_id, idempotency_key)`
 - Index: `INDEX access_commands_status_idx (status, created_at)`
 - Index: `INDEX access_commands_target_idx (tenant_id, target_type, target_id, created_at)`
@@ -88,6 +90,7 @@ Tables: 117. RLS-protected: 111.
 - FK: `FOREIGN KEY (plan_id) REFERENCES plans(id)`
 - FK: `FOREIGN KEY (reseller_id) REFERENCES resellers(id) ON DELETE SET NULL`
 - FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
+- Index: `INDEX access_voucher_batches_reseller_id_fk_idx (reseller_id)`
 - Index: `UNIQUE INDEX voucher_batches_client_key_uq (tenant_id, client_key) WHERE (client_key IS NOT NULL)`
 - Index: `INDEX voucher_batches_reseller_idx (tenant_id, reseller_id)`
 - Index: `INDEX voucher_batches_tenant_idx (tenant_id, created_at)`
@@ -125,6 +128,8 @@ Tables: 117. RLS-protected: 111.
 - Index: `INDEX access_vouchers_batch_status_idx (tenant_id, batch_id, status)`
 - Index: `UNIQUE INDEX access_vouchers_code_uq (tenant_id, code_hash)`
 - Index: `INDEX access_vouchers_macs_gin ON public.access_vouchers USING gin (bound_macs)`
+- Index: `INDEX access_vouchers_redeemed_nas_id_fk_idx (redeemed_nas_id)`
+- Index: `INDEX access_vouchers_reseller_id_fk_idx (reseller_id)`
 - Index: `INDEX access_vouchers_reseller_idx (tenant_id, reseller_id, status)`
 - Index: `UNIQUE INDEX access_vouchers_sale_uq (tenant_id, sale_key) WHERE (sale_key IS NOT NULL)`
 - Index: `UNIQUE INDEX access_vouchers_serial_uq (batch_id, serial)`
@@ -152,6 +157,7 @@ Tables: 117. RLS-protected: 111.
 - FK: `FOREIGN KEY (decided_by_id) REFERENCES staff_users(id) ON DELETE SET NULL`
 - FK: `FOREIGN KEY (requested_by_id) REFERENCES staff_users(id) ON DELETE SET NULL`
 - FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
+- Index: `INDEX approval_requests_customer_id_fk_idx (customer_id)`
 - Index: `UNIQUE INDEX approval_requests_one_open_uq (tenant_id, kind, customer_id) WHERE (status = 'requested'::text)`
 - Index: `INDEX approval_requests_status_idx (tenant_id, status, created_at)`
 
@@ -202,6 +208,7 @@ Tables: 117. RLS-protected: 111.
 - FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
 - Index: `UNIQUE INDEX assistant_conversations_app_open_uq (tenant_id, customer_id) WHERE ((channel = 'app'::text) AND (status <> 'closed'::text))`
 - Index: `INDEX assistant_conversations_closed_idx (tenant_id, closed_at) WHERE (closed_at IS NOT NULL)`
+- Index: `INDEX assistant_conversations_customer_id_fk_idx (customer_id)`
 - Index: `INDEX assistant_conversations_customer_idx (tenant_id, customer_id) WHERE (customer_id IS NOT NULL)`
 - Index: `INDEX assistant_conversations_inbox_idx (tenant_id, status, last_message_at)`
 - Index: `UNIQUE INDEX assistant_conversations_wa_open_uq (tenant_id, wa_phone) WHERE ((channel = 'whatsapp'::text) AND (status <> 'closed'::text))`
@@ -424,6 +431,7 @@ Tables: 117. RLS-protected: 111.
 
 - FK: `FOREIGN KEY (campaign_id) REFERENCES campaigns(id) ON DELETE CASCADE`
 - FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
+- Index: `INDEX campaign_events_campaign_id_fk_idx (campaign_id)`
 - Index: `INDEX campaign_events_campaign_idx (tenant_id, campaign_id, event)`
 - Index: `UNIQUE INDEX campaign_events_offer_notified_uq (tenant_id, campaign_id, customer_id) WHERE (event = 'offer_notified'::text)`
 
@@ -483,10 +491,13 @@ Tables: 117. RLS-protected: 111.
 - FK: `FOREIGN KEY (run_id) REFERENCES compensation_runs(id) ON DELETE CASCADE`
 - FK: `FOREIGN KEY (subscription_id) REFERENCES subscriptions(id) ON DELETE SET NULL`
 - FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
+- Index: `INDEX compensation_grants_customer_id_fk_idx (customer_id)`
 - Index: `INDEX compensation_grants_customer_idx (tenant_id, customer_id, created_at)`
 - Index: `UNIQUE INDEX compensation_grants_incident_customer_uq (incident_id, customer_id) WHERE ((incident_id IS NOT NULL) AND (status <> 'skipped'::text))`
+- Index: `INDEX compensation_grants_incident_id_fk_idx (incident_id)`
 - Index: `INDEX compensation_grants_pending_idx (run_id) WHERE (status = 'pending'::text)`
 - Index: `UNIQUE INDEX compensation_grants_run_customer_uq (run_id, customer_id)`
+- Index: `INDEX compensation_grants_subscription_id_fk_idx (subscription_id)`
 
 ### `compensation_runs` (RLS)
 
@@ -525,6 +536,7 @@ Tables: 117. RLS-protected: 111.
 - FK: `FOREIGN KEY (requested_by_id) REFERENCES staff_users(id) ON DELETE SET NULL`
 - FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
 - Index: `UNIQUE INDEX compensation_runs_incident_auto_uq (incident_id) WHERE (source = 'incident'::text)`
+- Index: `INDEX compensation_runs_incident_id_fk_idx (incident_id)`
 - Index: `UNIQUE INDEX compensation_runs_number_uq (tenant_id, number)`
 - Index: `INDEX compensation_runs_status_idx (tenant_id, status, created_at)`
 
@@ -588,8 +600,10 @@ Tables: 117. RLS-protected: 111.
 - FK: `FOREIGN KEY (payment_id) REFERENCES payments(id)`
 - FK: `FOREIGN KEY (reversal_id) REFERENCES reversal_requests(id)`
 - FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
-- Index: `INDEX customer_credits_customer_idx (tenant_id, customer_id)`
+- Index: `INDEX customer_credits_customer_idx (customer_id)`
+- Index: `INDEX customer_credits_invoice_id_fk_idx (invoice_id)`
 - Index: `UNIQUE INDEX customer_credits_invoice_uq (invoice_id) WHERE (kind = 'invoice_settlement'::text)`
+- Index: `INDEX customer_credits_payment_id_fk_idx (payment_id)`
 - Index: `UNIQUE INDEX customer_credits_payment_uq (payment_id) WHERE (kind = 'payment'::text)`
 - Index: `UNIQUE INDEX customer_credits_reversal_uq (reversal_id) WHERE (kind = 'reversal'::text)`
 
@@ -622,6 +636,7 @@ Tables: 117. RLS-protected: 111.
 
 - FK: `FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE CASCADE`
 - FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
+- Index: `INDEX customer_usage_monthly_customer_id_fk_idx (customer_id)`
 - Index: `UNIQUE INDEX customer_usage_monthly_tenant_id_customer_id_month_pk (tenant_id, customer_id, month)`
 
 ### `customers` (RLS)
@@ -692,6 +707,7 @@ Tables: 117. RLS-protected: 111.
 - FK: `FOREIGN KEY (staff_id) REFERENCES staff_users(id) ON DELETE SET NULL`
 - FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
 - Index: `INDEX equipment_customer_idx (customer_id) WHERE (customer_id IS NOT NULL)`
+- Index: `INDEX equipment_items_customer_id_fk_idx (customer_id)`
 - Index: `UNIQUE INDEX equipment_serial_uq (tenant_id, serial) WHERE (serial IS NOT NULL)`
 - Index: `INDEX equipment_status_idx (tenant_id, status)`
 
@@ -716,6 +732,7 @@ Tables: 117. RLS-protected: 111.
 
 - FK: `FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE CASCADE`
 - FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
+- Index: `INDEX feedback_requests_customer_id_fk_idx (customer_id)`
 - Index: `INDEX feedback_requests_customer_idx (tenant_id, customer_id, status)`
 - Index: `UNIQUE INDEX feedback_requests_job_uq (tenant_id, subject_type, subject_id) WHERE (trigger = 'job_completed'::text)`
 - Index: `UNIQUE INDEX feedback_requests_ticket_uq (tenant_id, subject_type, subject_id) WHERE (trigger = 'ticket_resolved'::text)`
@@ -741,6 +758,7 @@ Tables: 117. RLS-protected: 111.
 - FK: `FOREIGN KEY (request_id) REFERENCES feedback_requests(id) ON DELETE SET NULL`
 - FK: `FOREIGN KEY (staff_id) REFERENCES staff_users(id) ON DELETE SET NULL`
 - FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
+- Index: `INDEX feedback_responses_customer_id_fk_idx (customer_id)`
 - Index: `UNIQUE INDEX feedback_responses_request_uq (request_id)`
 - Index: `INDEX feedback_responses_staff_idx (tenant_id, staff_id, created_at)`
 - Index: `INDEX feedback_responses_tenant_idx (tenant_id, created_at)`
@@ -815,8 +833,11 @@ Tables: 117. RLS-protected: 111.
 - FK: `FOREIGN KEY (nas_id) REFERENCES nas_devices(id) ON DELETE SET NULL`
 - FK: `FOREIGN KEY (service_account_id) REFERENCES service_accounts(id) ON DELETE SET NULL`
 - FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
+- Index: `INDEX incident_affected_customer_id_fk_idx (customer_id)`
 - Index: `INDEX incident_affected_customer_idx (tenant_id, customer_id)`
 - Index: `UNIQUE INDEX incident_affected_incident_id_customer_id_pk (incident_id, customer_id)`
+- Index: `INDEX incident_affected_nas_id_fk_idx (nas_id)`
+- Index: `INDEX incident_affected_service_account_id_fk_idx (service_account_id)`
 
 ### `incident_events` (RLS)
 
@@ -934,7 +955,8 @@ Tables: 117. RLS-protected: 111.
 - FK: `FOREIGN KEY (plan_id) REFERENCES plans(id)`
 - FK: `FOREIGN KEY (subscription_id) REFERENCES subscriptions(id)`
 - FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
-- Index: `INDEX invoices_customer_status_idx (tenant_id, customer_id, status)`
+- Index: `INDEX invoices_customer_status_idx (customer_id, status)`
+- Index: `INDEX invoices_subscription_id_fk_idx (subscription_id)`
 - Index: `UNIQUE INDEX invoices_tenant_number_uq (tenant_id, number)`
 
 ### `job_events` (RLS)
@@ -1004,10 +1026,14 @@ Tables: 117. RLS-protected: 111.
 - FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
 - FK: `FOREIGN KEY (ticket_id) REFERENCES tickets(id) ON DELETE SET NULL`
 - Index: `INDEX jobs_assignee_idx (tenant_id, assignee_id, status)`
+- Index: `INDEX jobs_customer_id_fk_idx (customer_id)`
 - Index: `INDEX jobs_customer_idx (tenant_id, customer_id) WHERE (customer_id IS NOT NULL)`
+- Index: `INDEX jobs_incident_id_fk_idx (incident_id)`
 - Index: `UNIQUE INDEX jobs_incident_task_uq (incident_id) WHERE ((type = 'incident'::text) AND (status <> 'cancelled'::text))`
+- Index: `INDEX jobs_nas_id_fk_idx (nas_id)`
 - Index: `UNIQUE INDEX jobs_number_uq (tenant_id, number)`
 - Index: `INDEX jobs_status_idx (tenant_id, status, scheduled_start)`
+- Index: `INDEX jobs_ticket_id_fk_idx (ticket_id)`
 
 ### `legacy_payments` (RLS)
 
@@ -1029,7 +1055,9 @@ Tables: 117. RLS-protected: 111.
 - FK: `FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE CASCADE`
 - FK: `FOREIGN KEY (import_run_id) REFERENCES import_runs(id) ON DELETE SET NULL`
 - FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
+- Index: `INDEX legacy_payments_customer_id_fk_idx (customer_id)`
 - Index: `INDEX legacy_payments_customer_idx (tenant_id, customer_id, paid_at)`
+- Index: `INDEX legacy_payments_import_run_id_fk_idx (import_run_id)`
 - Index: `UNIQUE INDEX legacy_payments_ref_uq (tenant_id, source_system, external_ref) WHERE (external_ref IS NOT NULL)`
 
 ### `map_nodes` (RLS)
@@ -1092,6 +1120,7 @@ Tables: 117. RLS-protected: 111.
 
 - FK: `FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE CASCADE`
 - FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
+- Index: `INDEX marketing_consent_events_customer_id_fk_idx (customer_id)`
 - Index: `INDEX marketing_consent_events_customer_idx (tenant_id, customer_id, created_at)`
 
 ### `message_delivery_logs` (RLS)
@@ -1202,10 +1231,13 @@ Tables: 117. RLS-protected: 111.
 | `error` | text | yes |  |
 | `processed_at` | timestamp with time zone | yes |  |
 | `created_at` | timestamp with time zone |  | `now()` |
+| `account_id` | uuid | yes |  |
+| `attempts` | integer |  | `1` |
 
 - FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
 - Index: `INDEX mpesa_callbacks_checkout_idx (checkout_request_id)`
 - Index: `INDEX mpesa_callbacks_created_idx (created_at)`
+- Index: `INDEX mpesa_callbacks_retry_idx (created_at) WHERE (result = ANY (ARRAY['received'::text, 'error'::text]))`
 - Index: `INDEX mpesa_callbacks_trans_idx (trans_id)`
 
 ### `nas_devices` (RLS)
@@ -1268,7 +1300,7 @@ Tables: 117. RLS-protected: 111.
 
 - FK: `FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE CASCADE`
 - FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
-- Index: `INDEX notifications_customer_idx (tenant_id, customer_id, created_at)`
+- Index: `INDEX notifications_customer_idx (customer_id, created_at)`
 - Index: `UNIQUE INDEX notifications_dedupe_uq (tenant_id, dedupe_key)`
 
 ### `otp_codes` (RLS)
@@ -1352,8 +1384,10 @@ Tables: 117. RLS-protected: 111.
 - FK: `FOREIGN KEY (nas_id) REFERENCES nas_devices(id) ON DELETE SET NULL`
 - FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
 - Index: `UNIQUE INDEX payments_checkout_uq (checkout_request_id) WHERE (checkout_request_id IS NOT NULL)`
-- Index: `INDEX payments_customer_idx (tenant_id, customer_id, created_at)`
+- Index: `INDEX payments_customer_idx (customer_id, created_at)`
 - Index: `UNIQUE INDEX payments_idempotency_uq (tenant_id, idempotency_key) WHERE (idempotency_key IS NOT NULL)`
+- Index: `INDEX payments_invoice_id_fk_idx (invoice_id)`
+- Index: `INDEX payments_nas_id_fk_idx (nas_id)`
 - Index: `INDEX payments_nas_idx (tenant_id, nas_id, created_at) WHERE (nas_id IS NOT NULL)`
 - Index: `INDEX payments_receipt_search_idx (tenant_id, provider_receipt) WHERE (provider_receipt IS NOT NULL)`
 - Index: `UNIQUE INDEX payments_receipt_uq (tenant_id, provider, provider_receipt) WHERE (provider_receipt IS NOT NULL)`
@@ -1383,6 +1417,7 @@ Tables: 117. RLS-protected: 111.
 - FK: `FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE CASCADE`
 - FK: `FOREIGN KEY (plan_id) REFERENCES plans(id) ON DELETE CASCADE`
 - FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
+- Index: `INDEX plan_allowlist_customer_id_fk_idx (customer_id)`
 - Index: `INDEX plan_allowlist_customer_idx (tenant_id, customer_id)`
 - Index: `UNIQUE INDEX plan_allowlist_plan_id_customer_id_pk (plan_id, customer_id)`
 
@@ -1625,7 +1660,10 @@ Tables: 117. RLS-protected: 111.
 - FK: `FOREIGN KEY (payment_id) REFERENCES payments(id)`
 - FK: `FOREIGN KEY (plan_id) REFERENCES plans(id)`
 - FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
+- Index: `INDEX portal_sessions_customer_id_fk_idx (customer_id)`
 - Index: `INDEX portal_sessions_expiry_idx (expires_at)`
+- Index: `INDEX portal_sessions_nas_id_fk_idx (nas_id)`
+- Index: `INDEX portal_sessions_payment_id_fk_idx (payment_id)`
 - Index: `UNIQUE INDEX portal_sessions_payment_uq (payment_id) WHERE (payment_id IS NOT NULL)`
 - Index: `UNIQUE INDEX portal_sessions_token_uq (token_hash)`
 
@@ -1686,11 +1724,13 @@ Tables: 117. RLS-protected: 111.
 - FK: `FOREIGN KEY (nas_id) REFERENCES nas_devices(id) ON DELETE CASCADE`
 - FK: `FOREIGN KEY (service_account_id) REFERENCES service_accounts(id) ON DELETE SET NULL`
 - FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
-- Index: `INDEX radius_sessions_customer_time_idx (tenant_id, customer_id, started_at)`
+- Index: `INDEX radius_sessions_customer_time_idx (customer_id, started_at)`
 - Index: `INDEX radius_sessions_ip_idx (tenant_id, framed_ip) WHERE (framed_ip IS NOT NULL)`
 - Index: `INDEX radius_sessions_mac_idx (tenant_id, calling_station_id) WHERE (calling_station_id IS NOT NULL)`
+- Index: `INDEX radius_sessions_nas_id_fk_idx (nas_id)`
 - Index: `UNIQUE INDEX radius_sessions_nas_session_uq (tenant_id, nas_id, acct_session_id)`
 - Index: `INDEX radius_sessions_open_idx (tenant_id, service_account_id) WHERE (stopped_at IS NULL)`
+- Index: `INDEX radius_sessions_service_account_id_fk_idx (service_account_id)`
 - Index: `INDEX radius_sessions_updated_idx (tenant_id, updated_at)`
 - Index: `INDEX radius_sessions_voucher_idx (tenant_id, voucher_id) WHERE (voucher_id IS NOT NULL)`
 
@@ -1733,6 +1773,7 @@ Tables: 117. RLS-protected: 111.
 - FK: `FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE CASCADE`
 - FK: `FOREIGN KEY (referral_id) REFERENCES referrals(id) ON DELETE CASCADE`
 - FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
+- Index: `INDEX referral_rewards_customer_id_fk_idx (customer_id)`
 - Index: `UNIQUE INDEX referral_rewards_referral_uq (referral_id)`
 
 ### `referrals` (RLS)
@@ -1758,6 +1799,8 @@ Tables: 117. RLS-protected: 111.
 - FK: `FOREIGN KEY (referee_customer_id) REFERENCES customers(id) ON DELETE SET NULL`
 - FK: `FOREIGN KEY (referrer_customer_id) REFERENCES customers(id) ON DELETE CASCADE`
 - FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
+- Index: `INDEX referrals_referee_customer_id_fk_idx (referee_customer_id)`
+- Index: `INDEX referrals_referrer_customer_id_fk_idx (referrer_customer_id)`
 - Index: `INDEX referrals_referrer_idx (tenant_id, referrer_customer_id)`
 - Index: `UNIQUE INDEX referrals_tenant_code_uq (tenant_id, upper(code))`
 
@@ -1798,6 +1841,8 @@ Tables: 117. RLS-protected: 111.
 - Index: `UNIQUE INDEX reseller_ledger_idem_uq (tenant_id, idempotency_key) WHERE (idempotency_key IS NOT NULL)`
 - Index: `UNIQUE INDEX reseller_ledger_payment_uq (payment_id) WHERE (payment_id IS NOT NULL)`
 - Index: `INDEX reseller_ledger_reseller_idx (tenant_id, reseller_id, created_at)`
+- Index: `INDEX reseller_wallet_ledger_payment_id_fk_idx (payment_id)`
+- Index: `INDEX reseller_wallet_ledger_reseller_id_fk_idx (reseller_id)`
 
 ### `resellers` (RLS)
 
@@ -1849,6 +1894,7 @@ Tables: 117. RLS-protected: 111.
 
 - FK: `FOREIGN KEY (payment_id) REFERENCES payments(id)`
 - FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
+- Index: `INDEX reversal_requests_payment_id_fk_idx (payment_id)`
 - Index: `UNIQUE INDEX reversals_open_per_payment_uq (payment_id) WHERE (status = ANY (ARRAY['requested'::text, 'approved'::text]))`
 - Index: `INDEX reversals_tenant_status_idx (tenant_id, status)`
 
@@ -1880,6 +1926,7 @@ Tables: 117. RLS-protected: 111.
 
 - FK: `FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE CASCADE`
 - FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
+- Index: `INDEX router_cpes_customer_id_fk_idx (customer_id)`
 - Index: `UNIQUE INDEX router_cpes_customer_uq (tenant_id, customer_id)`
 
 ### `router_discoveries` (RLS)
@@ -1906,6 +1953,7 @@ Tables: 117. RLS-protected: 111.
 
 - FK: `FOREIGN KEY (nas_id) REFERENCES nas_devices(id) ON DELETE SET NULL`
 - FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
+- Index: `INDEX router_discoveries_nas_id_fk_idx (nas_id)`
 - Index: `INDEX router_discoveries_raw_idx (completed_at) WHERE (raw_enc IS NOT NULL)`
 - Index: `INDEX router_discoveries_tenant_created_idx (tenant_id, created_at)`
 - Index: `UNIQUE INDEX router_discoveries_token_uq (token_hash)`
@@ -1942,6 +1990,7 @@ Tables: 117. RLS-protected: 111.
 
 - FK: `FOREIGN KEY (nas_id) REFERENCES nas_devices(id) ON DELETE CASCADE`
 - FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
+- Index: `INDEX router_heartbeats_nas_id_fk_idx (nas_id)`
 - Index: `INDEX router_heartbeats_nas_time_idx (tenant_id, nas_id, received_at)`
 
 ### `router_onboarding_tokens` (RLS)
@@ -1961,6 +2010,7 @@ Tables: 117. RLS-protected: 111.
 - FK: `FOREIGN KEY (nas_id) REFERENCES nas_devices(id) ON DELETE CASCADE`
 - FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
 - Index: `UNIQUE INDEX router_onboarding_tokens_hash_uq (token_hash)`
+- Index: `INDEX router_onboarding_tokens_nas_id_fk_idx (nas_id)`
 - Index: `INDEX router_onboarding_tokens_nas_idx (tenant_id, nas_id)`
 
 ### `router_update_items` (RLS)
@@ -1989,6 +2039,7 @@ Tables: 117. RLS-protected: 111.
 - FK: `FOREIGN KEY (run_id) REFERENCES router_update_runs(id) ON DELETE CASCADE`
 - FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
 - Index: `UNIQUE INDEX router_update_items_active_nas_uq (nas_id) WHERE (status = ANY (ARRAY['pending'::text, 'installing'::text, 'rebooting'::text, 'firmware'::text]))`
+- Index: `INDEX router_update_items_nas_id_fk_idx (nas_id)`
 - Index: `INDEX router_update_items_run_idx (run_id, "position")`
 - Index: `UNIQUE INDEX router_update_items_run_nas_uq (run_id, nas_id)`
 
@@ -2058,7 +2109,8 @@ Tables: 117. RLS-protected: 111.
 - FK: `FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE CASCADE`
 - FK: `FOREIGN KEY (nas_id) REFERENCES nas_devices(id)`
 - FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
-- Index: `INDEX service_accounts_customer_idx (tenant_id, customer_id)`
+- Index: `INDEX service_accounts_customer_idx (customer_id)`
+- Index: `INDEX service_accounts_nas_id_fk_idx (nas_id)`
 - Index: `UNIQUE INDEX service_accounts_tenant_user_uq (tenant_id, username)`
 
 ### `service_extensions` (RLS)
@@ -2082,7 +2134,9 @@ Tables: 117. RLS-protected: 111.
 - FK: `FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE CASCADE`
 - FK: `FOREIGN KEY (subscription_id) REFERENCES subscriptions(id) ON DELETE CASCADE`
 - FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
+- Index: `INDEX service_extensions_customer_id_fk_idx (customer_id)`
 - Index: `INDEX service_extensions_customer_idx (tenant_id, customer_id, created_at)`
+- Index: `INDEX service_extensions_subscription_id_fk_idx (subscription_id)`
 
 ### `sessions` (RLS)
 
@@ -2153,6 +2207,7 @@ Tables: 117. RLS-protected: 111.
 - FK: `FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE SET NULL`
 - FK: `FOREIGN KEY (gateway_id) REFERENCES tenant_sms_gateways(id) ON DELETE SET NULL`
 - FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
+- Index: `INDEX sms_inbound_messages_customer_id_fk_idx (customer_id)`
 - Index: `INDEX sms_inbound_tenant_idx (tenant_id, created_at)`
 
 ### `staff_role_assignments` (RLS)
@@ -2252,6 +2307,9 @@ Tables: 117. RLS-protected: 111.
 - FK: `FOREIGN KEY (service_account_id) REFERENCES service_accounts(id) ON DELETE CASCADE`
 - FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
 - Index: `INDEX subscriber_devices_account_idx (tenant_id, service_account_id)`
+- Index: `INDEX subscriber_devices_customer_id_fk_idx (customer_id)`
+- Index: `INDEX subscriber_devices_last_nas_id_fk_idx (last_nas_id)`
+- Index: `INDEX subscriber_devices_service_account_id_fk_idx (service_account_id)`
 - Index: `UNIQUE INDEX subscriber_devices_tenant_mac_uq (tenant_id, mac)`
 
 ### `subscription_changes` (RLS)
@@ -2281,9 +2339,12 @@ Tables: 117. RLS-protected: 111.
 - FK: `FOREIGN KEY (subscription_id) REFERENCES subscriptions(id) ON DELETE CASCADE`
 - FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
 - FK: `FOREIGN KEY (to_plan_id) REFERENCES plans(id)`
+- Index: `INDEX subscription_changes_customer_id_fk_idx (customer_id)`
 - Index: `INDEX subscription_changes_customer_idx (tenant_id, customer_id, created_at)`
 - Index: `INDEX subscription_changes_due_idx (effective_at) WHERE (status = 'scheduled'::text)`
+- Index: `INDEX subscription_changes_invoice_id_fk_idx (invoice_id)`
 - Index: `UNIQUE INDEX subscription_changes_one_booked_uq (subscription_id) WHERE (status = 'scheduled'::text)`
+- Index: `INDEX subscription_changes_subscription_id_fk_idx (subscription_id)`
 
 ### `subscriptions` (RLS)
 
@@ -2305,6 +2366,7 @@ Tables: 117. RLS-protected: 111.
 - FK: `FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE CASCADE`
 - FK: `FOREIGN KEY (plan_id) REFERENCES plans(id)`
 - FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
+- Index: `INDEX subscriptions_customer_id_fk_idx (customer_id)`
 - Index: `UNIQUE INDEX subscriptions_customer_uq (tenant_id, customer_id)`
 - Index: `INDEX subscriptions_expiry_idx (status, expires_at)`
 
@@ -2689,7 +2751,9 @@ Tables: 117. RLS-protected: 111.
 - FK: `FOREIGN KEY (template_id) REFERENCES ticket_templates(id)`
 - FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
 - Index: `INDEX tickets_category_idx (tenant_id, category_id)`
+- Index: `INDEX tickets_customer_id_fk_idx (customer_id)`
 - Index: `INDEX tickets_customer_idx (tenant_id, customer_id)`
+- Index: `INDEX tickets_incident_id_fk_idx (incident_id)`
 - Index: `INDEX tickets_incident_idx (tenant_id, incident_id) WHERE (incident_id IS NOT NULL)`
 - Index: `INDEX tickets_tenant_status_idx (tenant_id, status, created_at)`
 
@@ -2716,7 +2780,11 @@ Tables: 117. RLS-protected: 111.
 - FK: `FOREIGN KEY (plan_id) REFERENCES plans(id)`
 - FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
 - FK: `FOREIGN KEY (voucher_id) REFERENCES vouchers(id)`
+- Index: `INDEX voucher_redemptions_customer_id_fk_idx (customer_id)`
 - Index: `INDEX voucher_redemptions_customer_idx (tenant_id, customer_id)`
+- Index: `INDEX voucher_redemptions_invoice_id_fk_idx (invoice_id)`
+- Index: `INDEX voucher_redemptions_payment_id_fk_idx (payment_id)`
+- Index: `INDEX voucher_redemptions_voucher_id_fk_idx (voucher_id)`
 - Index: `INDEX voucher_redemptions_voucher_idx (tenant_id, voucher_id)`
 
 ### `vouchers` (RLS)

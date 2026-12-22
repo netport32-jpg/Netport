@@ -96,9 +96,10 @@ App: `http://localhost:8080` · API: `http://localhost:3000/health`.
 | Area | Status |
 | --- | --- |
 | **Prices** | Starter / Growth / Pro per active home customer + hotspot share, with monthly minimums (migration 0026). See [PRICING_UNIT_ECONOMICS.md](./PRICING_UNIT_ECONOMICS.md). |
-| **Landing page** | For ISP owners only: **Log in** and **Start free** in the header, how a payment works, product details with real screenshots, website install, moving over, pricing calculator, security, questions. No staff or customer links. |
+| **Landing page** | For ISP owners only: **Log in** and **Start free** in the header, one payment followed from M-Pesa to the router over a photo of Nairobi, the jobs NetPort takes over, real screenshots, what happens when things break, moving over, pricing calculator, security, questions. No staff or customer links. |
 | **Theme** | Ink and patch-cord yellow, Archivo and IBM Plex Mono self-hosted, no gradients. ISP colour replaces ink in its portal and console; the customer app shows the ISP's logo, never NetPort's. See [DESIGN_SYSTEM.md](./DESIGN_SYSTEM.md). |
 | **Website install** | Install page `/install`, banner or button script, ready code for 22 kinds of website. See [PWA_EMBED.md](./PWA_EMBED.md). |
+| **Hardening** | Our own attack test ([SECURITY.md](./SECURITY.md)), failure tests (Redis, Postgres, lost callbacks), a load test with 838,000 customers, limits behind CGNAT, indexed row security, working backups. See [PRODUCTION_PLAYBOOK.md](./PRODUCTION_PLAYBOOK.md) and [CONTRIBUTING.md](../CONTRIBUTING.md). |
 | **Go-live check** | `npm run preflight` (backend) lists missing or unsafe settings, database role, migrations, platform owner and Redis policy. The list of accounts, settings and servers is [GO_LIVE.md](./GO_LIVE.md). |
 
 ## Ops note (local)

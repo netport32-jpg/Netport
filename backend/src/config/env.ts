@@ -28,6 +28,13 @@ const schema = z
     MIGRATION_DATABASE_URL: z.string().optional(),
     DATABASE_SSL: bool(false),
     DATABASE_POOL_MAX: z.coerce.number().int().default(10),
+    /** Longest one query may run for a request. Scheduled clean-ups use their own, longer limit. */
+    DATABASE_STATEMENT_TIMEOUT_MS: z.coerce.number().int().min(1_000).default(15_000),
+
+    /** Public (signed-out) requests a minute per route from one IP address; whole ISPs share one. */
+    THROTTLE_PUBLIC_PER_MINUTE: z.coerce.number().int().min(60).default(600),
+    /** All requests a minute from one IP address. */
+    THROTTLE_ADDRESS_PER_MINUTE: z.coerce.number().int().min(300).default(6_000),
 
     REDIS_URL: z.string().optional(),
     RUN_WORKERS_IN_WEB: bool(false),

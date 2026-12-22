@@ -6,7 +6,7 @@ import "./landing.css";
 
 export function SiteFooter() {
   return (
-    <footer className="mk mk-on-ink">
+    <footer className="mk mk-dark">
       <div className="mk-wrap grid gap-10 py-14 md:grid-cols-[1.5fr_1fr_1fr_1fr]">
         <div>
           <span className="inline-flex items-center gap-2.5 text-lg font-bold">
@@ -70,7 +70,7 @@ export function SiteFooter() {
         </nav>
       </div>
       <div className="border-t border-white/20">
-        <div className="mk-wrap mk-muted flex flex-col gap-2 py-6 text-xs sm:flex-row sm:justify-between">
+        <div className="mk-wrap mk-muted flex flex-col gap-2 py-6 text-sm sm:flex-row sm:justify-between">
           <p>© {new Date().getFullYear()} {SITE.legalEntity}. Prices in Kenyan shillings, excluding VAT.</p>
           <p>
             Photos: WordPress Photo Directory (CC0). M-Pesa is a trademark of Safaricom PLC. MikroTik and RouterOS are trademarks of MikroTikls SIA.

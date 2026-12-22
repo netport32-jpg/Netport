@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { and, desc, eq, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, isNull, sql } from 'drizzle-orm';
 import { DatabaseService, type Tx } from '../database/database.service';
 import {
   campaignEvents,
@@ -23,6 +23,9 @@ export type EligibleOffer = OfferQuote & { title: string; description: string };
  * Evaluates conditional campaign offers for a customer (pay sheet + daily notify job).
  * Idempotent notify via unique (tenant, campaign, customer) on offer_notified events.
  */
+/** Customers read at a time; every page is read, however many customers the ISP has. */
+const PAGE = 1_000;
+
 @Injectable()
 export class OffersService {
   private readonly logger = new Logger(OffersService.name);
@@ -147,6 +150,7 @@ export class OffersService {
 
     for (const camp of live) {
       if (!isValidOfferRules(camp.offerRules)) continue;
+      for (let after = '00000000-0000-0000-0000-000000000000'; ; ) {
       const recipients = await this.db.withTenant(tenantId, (tx) =>
         tx
           .select({
@@ -161,8 +165,15 @@ export class OffersService {
           })
           .from(customers)
           .leftJoin(subscriptions, eq(subscriptions.customerId, customers.id))
-          .where(isNull(customers.deletedAt))
-          .limit(5000),
+          .where(
+            and(
+              isNull(customers.deletedAt),
+              gt(customers.id, after),
+              sql`not exists (select 1 from ${campaignEvents} e where e.campaign_id = ${camp.id} and e.customer_id = ${customers.id} and e.event = 'offer_notified')`,
+            ),
+          )
+          .orderBy(asc(customers.id))
+          .limit(PAGE),
       );
 
       for (const r of recipients) {
@@ -214,6 +225,9 @@ export class OffersService {
           })
           .catch((err) => this.logger.error({ err, campaignId: camp.id, customerId: r.id }, 'Offer notify failed'));
         sent++;
+      }
+      if (recipients.length < PAGE) break;
+      after = recipients[recipients.length - 1].id;
       }
     }
     return sent;

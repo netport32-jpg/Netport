@@ -75,6 +75,7 @@ export const compensationRuns = pgTable(
     updatedAt: updatedAt(),
   },
   (t) => [
+    index('compensation_runs_incident_id_fk_idx').on(t.incidentId),
     uniqueIndex('compensation_runs_number_uq').on(t.tenantId, t.number),
     index('compensation_runs_status_idx').on(t.tenantId, t.status, t.createdAt),
     // The automatic outage-credit proposal is made once per incident, however often it resolves.
@@ -112,6 +113,9 @@ export const compensationGrants = pgTable(
     createdAt: createdAt(),
   },
   (t) => [
+    index('compensation_grants_subscription_id_fk_idx').on(t.subscriptionId),
+    index('compensation_grants_customer_id_fk_idx').on(t.customerId),
+    index('compensation_grants_incident_id_fk_idx').on(t.incidentId),
     uniqueIndex('compensation_grants_run_customer_uq').on(t.runId, t.customerId),
     // One compensation per customer per incident, whichever run gives it (§26).
     uniqueIndex('compensation_grants_incident_customer_uq')
@@ -195,6 +199,10 @@ export const jobs = pgTable(
     updatedAt: updatedAt(),
   },
   (t) => [
+    index('jobs_ticket_id_fk_idx').on(t.ticketId),
+    index('jobs_incident_id_fk_idx').on(t.incidentId),
+    index('jobs_nas_id_fk_idx').on(t.nasId),
+    index('jobs_customer_id_fk_idx').on(t.customerId),
     uniqueIndex('jobs_number_uq').on(t.tenantId, t.number),
     index('jobs_status_idx').on(t.tenantId, t.status, t.scheduledStart),
     index('jobs_assignee_idx').on(t.tenantId, t.assigneeId, t.status),
@@ -304,6 +312,7 @@ export const routerUpdateItems = pgTable(
     updatedAt: updatedAt(),
   },
   (t) => [
+    index('router_update_items_nas_id_fk_idx').on(t.nasId),
     uniqueIndex('router_update_items_run_nas_uq').on(t.runId, t.nasId),
     index('router_update_items_run_idx').on(t.runId, t.position),
     // A router is in at most one unfinished rollout.

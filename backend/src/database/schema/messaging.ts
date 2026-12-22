@@ -188,7 +188,8 @@ export const smsInboundMessages = pgTable(
     action: text('action').$type<InboundSmsAction>().notNull(),
     createdAt: createdAt(),
   },
-  (t) => [index('sms_inbound_tenant_idx').on(t.tenantId, t.createdAt)],
+  (t) => [
+    index('sms_inbound_messages_customer_id_fk_idx').on(t.customerId),index('sms_inbound_tenant_idx').on(t.tenantId, t.createdAt)],
 );
 
 export type ConsentSource = 'signup' | 'app' | 'portal' | 'staff' | 'import' | 'sms_stop' | 'sms_start';
@@ -209,5 +210,6 @@ export const marketingConsentEvents = pgTable(
     note: text('note'),
     createdAt: createdAt(),
   },
-  (t) => [index('marketing_consent_events_customer_idx').on(t.tenantId, t.customerId, t.createdAt)],
+  (t) => [
+    index('marketing_consent_events_customer_id_fk_idx').on(t.customerId),index('marketing_consent_events_customer_idx').on(t.tenantId, t.customerId, t.createdAt)],
 );

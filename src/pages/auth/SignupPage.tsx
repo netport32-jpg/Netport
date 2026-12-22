@@ -7,6 +7,7 @@ import { checkSlug, errorMessage, isApiError, signupIsp } from "@/lib/api";
 import { isTenantSurface } from "@/lib/tenant-host";
 import { SITE } from "@/config/site";
 import { TRIAL } from "@/config/pricing";
+import { useCaptcha } from "@/components/auth/useCaptcha";
 import { AuthHeading, Field, FormError, SubmitButton, fieldErrors, passwordProblem } from "./shared";
 
 const slugify = (s: string) =>
@@ -26,6 +27,7 @@ export default function SignupPage() {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const captcha = useCaptcha();
   const [done, setDone] = useState<{ slug: string; email: string } | null>(null);
 
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -56,14 +58,16 @@ export default function SignupPage() {
     const pw = passwordProblem(form.password);
     if (pw) return setErrors({ password: pw });
     if (!terms) return setError("Please accept the terms to continue.");
+    if (captcha.missing) return setError("Complete the check below and try again.");
     setBusy(true);
     setErrors({});
     try {
-      const res = await signupIsp({ ...form, slug: form.slug.trim(), acceptTerms: true });
+      const res = await signupIsp({ ...form, slug: form.slug.trim(), acceptTerms: true, captchaToken: captcha.token });
       setDone({ slug: res.slug, email: form.ownerEmail });
     } catch (err) {
       if (isApiError(err) && err.code === "VALIDATION_FAILED") setErrors(fieldErrors(err.details));
       setError(errorMessage(err));
+      captcha.reset();
     } finally {
       setBusy(false);
     }
@@ -141,6 +145,7 @@ export default function SignupPage() {
             .
           </Label>
         </div>
+        {captcha.widget}
         <FormError message={error} />
         <SubmitButton busy={busy} busyLabel="Creating your account…">
           Create account

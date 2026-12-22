@@ -1,5 +1,5 @@
 import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
-import { Throttle } from '@nestjs/throttler';
+import { ClientThrottle } from '../common/throttle/client-throttle';
 import { z } from 'zod';
 import { Public } from '../common/decorators';
 import { zBody, zPhone } from '../common/zod.pipe';
@@ -35,6 +35,8 @@ const purchaseBody = z
     voucherCode: z.string().trim().min(2).max(40).optional(),
     /** Ticked "send me offers" on the portal (never pre-ticked). */
     marketingConsent: z.boolean().optional(),
+    /** From `claim/verify`: proves the phone when no M-Pesa prompt will. */
+    verifiedToken: token.optional(),
   })
   .strict();
 const statusBody = z.object({ token, ...chap }).strict();
@@ -47,63 +49,63 @@ const voucherBody = z
   .strict();
 
 /**
- * Captive portal API (public; the router id fixes the ISP). Tight per-IP limits: hotspot clients
- * share few public IPs, so limits are per minute and generous enough for a busy café.
+ * Captive portal API (public; the router id fixes the ISP). Limits count per
+ * device or phone number first: everyone on a hotspot shares one public IP.
  */
 @Public()
 @Controller('portal')
 export class PortalController {
   constructor(private readonly portal: PortalService) {}
 
-  @Throttle({ default: { limit: 120, ttl: 60_000 } })
+  @ClientThrottle(60, 2_000)
   @Get(':nasId/config')
   config(@Param('nasId', ParseUUIDPipe) nasId: string, @Query(zBody(configQuery)) q: z.infer<typeof configQuery>) {
     return this.portal.config(nasId, q.mac);
   }
 
-  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @ClientThrottle(10, 200)
   @Post(':nasId/purchase')
   purchase(@Param('nasId', ParseUUIDPipe) nasId: string, @Body(zBody(purchaseBody)) b: z.infer<typeof purchaseBody>) {
     return this.portal.purchase(nasId, b);
   }
 
-  @Throttle({ default: { limit: 120, ttl: 60_000 } })
+  @ClientThrottle(120, 6_000)
   @HttpCode(200)
   @Post('session/status')
   status(@Body(zBody(statusBody)) b: z.infer<typeof statusBody>) {
     return this.portal.status(b.token, b);
   }
 
-  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @ClientThrottle(10, 100)
   @HttpCode(200)
   @Post('session/remove-device')
   removeDevice(@Body(zBody(removeBody)) b: z.infer<typeof removeBody>) {
     return this.portal.removeDevice(b.token, b.deviceId, b);
   }
 
-  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @ClientThrottle(5, 60)
   @HttpCode(200)
   @Post(':nasId/claim')
   claim(@Param('nasId', ParseUUIDPipe) nasId: string, @Body(zBody(claimBody)) b: z.infer<typeof claimBody>) {
     return this.portal.claimStart(nasId, b.phone);
   }
 
-  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @ClientThrottle(10, 200)
   @HttpCode(200)
   @Post(':nasId/claim/verify')
   verify(@Param('nasId', ParseUUIDPipe) nasId: string, @Body(zBody(verifyBody)) b: z.infer<typeof verifyBody>) {
     return this.portal.claimVerify(nasId, b, b);
   }
 
-  /** Voucher redemption. Throttled hard: a venue shares one public IP, so lockout also counts per device and router. */
-  @Throttle({ default: { limit: 15, ttl: 60_000 } })
+  /** Voucher redemption. Throttled per device; the lockout also counts per device and router. */
+  @ClientThrottle(15, 200)
   @HttpCode(200)
   @Post(':nasId/voucher')
   voucher(@Param('nasId', ParseUUIDPipe) nasId: string, @Body(zBody(voucherBody)) b: z.infer<typeof voucherBody>) {
     return this.portal.redeemVoucher(nasId, b, b);
   }
 
-  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  @ClientThrottle(20, 1_000)
   @HttpCode(200)
   @Post(':nasId/connect')
   connect(@Param('nasId', ParseUUIDPipe) nasId: string, @Body(zBody(connectBody)) b: z.infer<typeof connectBody>) {

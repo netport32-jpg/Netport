@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { and, desc, eq, gte, isNull, sql } from 'drizzle-orm';
-import { DatabaseService } from '../../database/database.service';
+import { and, desc, eq, gte, inArray, isNotNull, isNull, lt, ne, sql } from 'drizzle-orm';
+import { DatabaseService, type Tx } from '../../database/database.service';
 import { customers, mpesaCallbacks, payments, tenantCollectionAccounts } from '../../database/schema';
 import { AuditService } from '../../audit/audit.service';
 import { PaymentLedger, type ConfirmOutcome } from '../payment-ledger.service';
@@ -8,6 +8,9 @@ import { ResellersService } from '../../resale/resellers.service';
 
 type CallbackResult = 'accepted' | 'duplicate' | 'rejected' | 'error';
 type AccountRow = typeof tenantCollectionAccounts.$inferSelect;
+
+const RETRY_MAX_ATTEMPTS = 12;
+const RETRY_WINDOW_MS = 3 * 86_400_000;
 
 export interface StkCallbackBody {
   Body?: {
@@ -64,7 +67,15 @@ export class MpesaCallbacksService {
     private readonly resellers: ResellersService,
   ) {}
 
+  private anomalies = { since: 0, count: 0 };
+
+  /**
+   * A call with a token we never issued: someone guessing, or an old address. Nothing it sent is
+   * kept, and only the first few a minute are recorded, so it cannot fill the database.
+   */
   private async noteWebhookAnomaly(kind: string, token: string, ip?: string, reason?: string) {
+    if (Date.now() - this.anomalies.since > 60_000) this.anomalies = { since: Date.now(), count: 0 };
+    if (++this.anomalies.count > 20) return;
     await this.audit.record({
       action: 'security.webhook_anomaly',
       targetType: 'mpesa_callback',
@@ -86,7 +97,7 @@ export class MpesaCallbacksService {
     token: string,
     payload: object,
     ip: string | undefined,
-    extra: { tenantId?: string; checkoutRequestId?: string; transId?: string; shortcode?: string },
+    extra: { tenantId?: string; accountId?: string; checkoutRequestId?: string; transId?: string; shortcode?: string },
   ): Promise<string> {
     const [row] = await this.db.asSystem((tx) =>
       tx
@@ -97,6 +108,7 @@ export class MpesaCallbacksService {
           payload: payload as Record<string, unknown>,
           sourceIp: ip ?? null,
           tenantId: extra.tenantId ?? null,
+          accountId: extra.accountId ?? null,
           checkoutRequestId: extra.checkoutRequestId ?? null,
           transId: extra.transId ?? null,
           shortcode: extra.shortcode ?? null,
@@ -117,13 +129,18 @@ export class MpesaCallbacksService {
   async handleStk(token: string, body: StkCallbackBody, ip?: string): Promise<CallbackResult> {
     const cb = body?.Body?.stkCallback;
     const account = await this.accountForToken(token);
-    const logId = await this.log('stk', token, body ?? {}, ip, { tenantId: account?.tenantId, checkoutRequestId: cb?.CheckoutRequestID });
-    if (!account) {
-      await this.noteWebhookAnomaly('stk', token, ip, 'unknown_token');
-      return this.done(logId, 'rejected', 'Unknown webhook token');
+    // Paystack accounts are paid by signed Paystack events only, never by an M-Pesa callback.
+    if (!account || account.type === 'paystack') {
+      await this.noteWebhookAnomaly('stk', token, ip, account ? 'wrong_provider' : 'unknown_token');
+      return 'rejected';
     }
+    const logId = await this.log('stk', token, body ?? {}, ip, { tenantId: account.tenantId, accountId: account.id, checkoutRequestId: cb?.CheckoutRequestID });
     if (!cb?.CheckoutRequestID) return this.done(logId, 'rejected', 'Missing CheckoutRequestID');
+    return this.applyStk(account, body, logId);
+  }
 
+  private async applyStk(account: AccountRow, body: StkCallbackBody, logId: string): Promise<CallbackResult> {
+    const cb = body.Body!.stkCallback!;
     try {
       let notify: ConfirmOutcome | null = null;
       const result = await this.db.withTenant(account.tenantId, async (tx): Promise<CallbackResult> => {
@@ -146,6 +163,10 @@ export class MpesaCallbacksService {
             notify = r;
             return 'accepted';
           }
+          // Credited earlier from a status query, which carries no receipt: add it now.
+          if (r.outcome === 'duplicate' && receipt && r.payment.creditedAt && !r.payment.providerReceipt) {
+            await this.attachReceipt(tx, r.payment.id, account.tenantId, receipt);
+          }
           return r.outcome === 'duplicate' ? 'duplicate' : 'rejected';
         }
         const status = code === '1032' ? 'cancelled' : 'failed';
@@ -164,26 +185,35 @@ export class MpesaCallbacksService {
 
   async handleValidation(token: string, body: C2bBody, ip?: string): Promise<CallbackResult> {
     const account = await this.accountForToken(token);
+    if (!account) {
+      await this.noteWebhookAnomaly('c2b_validation', token, ip, 'unknown_token');
+      return 'rejected';
+    }
     const logId = await this.log('c2b_validation', token, body ?? {}, ip, {
-      tenantId: account?.tenantId,
+      tenantId: account.tenantId,
       transId: body?.TransID,
       shortcode: body?.BusinessShortCode ? String(body.BusinessShortCode) : undefined,
     });
     // We always accept: rejecting at validation sends the customer's money back, and an
     // unknown account number is better handled by staff allocation than a bounced payment.
-    if (!account) await this.noteWebhookAnomaly('c2b_validation', token, ip, 'unknown_token');
-    return this.done(logId, account ? 'accepted' : 'rejected', account ? undefined : 'Unknown webhook token');
+    return this.done(logId, 'accepted');
   }
 
   async handleConfirmation(token: string, body: C2bBody, ip?: string): Promise<CallbackResult> {
     const account = await this.accountForToken(token);
     const shortcode = body?.BusinessShortCode !== undefined ? String(body.BusinessShortCode) : '';
     const transId = body?.TransID ? String(body.TransID).toUpperCase() : '';
-    const logId = await this.log('c2b_confirmation', token, body ?? {}, ip, { tenantId: account?.tenantId, transId, shortcode });
     if (!account) {
       await this.noteWebhookAnomaly('c2b_confirmation', token, ip, 'unknown_token');
-      return this.done(logId, 'rejected', 'Unknown webhook token');
+      return 'rejected';
     }
+    const logId = await this.log('c2b_confirmation', token, body ?? {}, ip, { tenantId: account.tenantId, accountId: account.id, transId, shortcode });
+    return this.applyConfirmation(account, body, logId);
+  }
+
+  private async applyConfirmation(account: AccountRow, body: C2bBody, logId: string): Promise<CallbackResult> {
+    const shortcode = body?.BusinessShortCode !== undefined ? String(body.BusinessShortCode) : '';
+    const transId = body?.TransID ? String(body.TransID).toUpperCase() : '';
     if (shortcode !== account.shortcode && shortcode !== account.tillNumber) {
       return this.done(logId, 'rejected', `Shortcode ${shortcode} does not belong to this account`);
     }
@@ -285,6 +315,61 @@ export class MpesaCallbacksService {
       this.logger.error({ err, logId }, 'C2B confirmation processing failed');
       return this.done(logId, 'error', (err as Error).message);
     }
+  }
+
+  /** Records the M-Pesa code on a payment that was credited without one, unless it is already taken. */
+  private async attachReceipt(tx: Tx, paymentId: string, tenantId: string, receipt: string) {
+    const [other] = await tx
+      .select({ id: payments.id })
+      .from(payments)
+      .where(and(eq(payments.tenantId, tenantId), eq(payments.provider, 'mpesa'), eq(payments.providerReceipt, receipt), ne(payments.id, paymentId)));
+    if (!other) await tx.update(payments).set({ providerReceipt: receipt }).where(eq(payments.id, paymentId));
+  }
+
+  // ---------------------------------------------------------------- Recovery
+
+  /**
+   * Callbacks that were stored but not finished (a database error, a restart in the middle).
+   * Safaricom was already told "Accepted" and will not send them again, so without this the
+   * customer has paid and stays offline. Crediting is idempotent, so a repeat is harmless.
+   */
+  async retryUnfinished(now = new Date()): Promise<{ retried: number; recovered: number }> {
+    const rows = await this.db.asSystem((tx) =>
+      tx
+        .select()
+        .from(mpesaCallbacks)
+        .where(
+          and(
+            inArray(mpesaCallbacks.result, ['received', 'error']),
+            inArray(mpesaCallbacks.kind, ['stk', 'c2b_confirmation']),
+            isNotNull(mpesaCallbacks.accountId),
+            lt(mpesaCallbacks.attempts, RETRY_MAX_ATTEMPTS),
+            lt(mpesaCallbacks.createdAt, new Date(now.getTime() - 60_000)),
+            gte(mpesaCallbacks.createdAt, new Date(now.getTime() - RETRY_WINDOW_MS)),
+          ),
+        )
+        .orderBy(mpesaCallbacks.createdAt)
+        .limit(200),
+    );
+    let recovered = 0;
+    for (const row of rows) {
+      const account = await this.db.asSystem(async (tx) => {
+        await tx.update(mpesaCallbacks).set({ attempts: row.attempts + 1 }).where(eq(mpesaCallbacks.id, row.id));
+        const [a] = await tx.select().from(tenantCollectionAccounts).where(eq(tenantCollectionAccounts.id, row.accountId!));
+        return a;
+      });
+      if (!account) {
+        await this.done(row.id, 'rejected', 'Collection account no longer exists');
+        continue;
+      }
+      const result =
+        row.kind === 'stk'
+          ? await this.applyStk(account, row.payload, row.id)
+          : await this.applyConfirmation(account, row.payload, row.id);
+      if (result === 'accepted') recovered++;
+    }
+    if (rows.length) this.logger.warn({ retried: rows.length, recovered }, 'Processed unfinished M-Pesa callbacks');
+    return { retried: rows.length, recovered };
   }
 
   private async done(logId: string, result: CallbackResult, error?: string): Promise<CallbackResult> {

@@ -8,21 +8,7 @@ import { ThemeProvider } from "@/components/theme/theme-provider";
 import { isApiError } from "@/lib/api";
 import { Loader2 } from "lucide-react";
 
-import Index from "./pages/Index.tsx";
 import NotFound from "./pages/NotFound.tsx";
-import PrivacyPage from "@/pages/legal/PrivacyPage";
-import TermsPage from "@/pages/legal/TermsPage";
-
-import { AuthLayout } from "@/components/auth/AuthLayout";
-import LoginPage from "@/pages/auth/LoginPage";
-import VerifyOtpPage from "@/pages/auth/VerifyOtpPage";
-import StaffLoginPage from "@/pages/auth/StaffLoginPage";
-import SignupPage from "@/pages/auth/SignupPage";
-import AcceptInvitePage from "@/pages/auth/AcceptInvitePage";
-import ForgotPasswordPage from "@/pages/auth/ForgotPasswordPage";
-import ResetPasswordPage from "@/pages/auth/ResetPasswordPage";
-import SetPasswordPage from "@/pages/auth/SetPasswordPage";
-import VerifyEmailPage from "@/pages/auth/VerifyEmailPage";
 
 import { RedirectIfSignedIn, RequireRole, SessionGate } from "@/components/auth/guards";
 import { ProtectedRoute } from "@/components/auth/ProtectedRoute";
@@ -33,10 +19,24 @@ import { PermissionRoute } from "@/components/auth/PermissionRoute";
 import { SEE_INCIDENTS } from "@/lib/incidents-api";
 import { SEE_COMPENSATION, SEE_JOBS } from "@/lib/operations-api";
 
-import ReferralLandingPage from "@/pages/public/ReferralLandingPage";
 import { useBranding } from "@/hooks/use-branding";
 import { isTenantSurface } from "@/lib/tenant-host";
 import { useTenantPwa } from "@/hooks/use-tenant-pwa";
+
+const Index = lazy(() => import("@/pages/Index"));
+const PrivacyPage = lazy(() => import("@/pages/legal/PrivacyPage"));
+const TermsPage = lazy(() => import("@/pages/legal/TermsPage"));
+const LoginPage = lazy(() => import("@/pages/auth/LoginPage"));
+const VerifyOtpPage = lazy(() => import("@/pages/auth/VerifyOtpPage"));
+const StaffLoginPage = lazy(() => import("@/pages/auth/StaffLoginPage"));
+const SignupPage = lazy(() => import("@/pages/auth/SignupPage"));
+const AcceptInvitePage = lazy(() => import("@/pages/auth/AcceptInvitePage"));
+const ForgotPasswordPage = lazy(() => import("@/pages/auth/ForgotPasswordPage"));
+const ResetPasswordPage = lazy(() => import("@/pages/auth/ResetPasswordPage"));
+const SetPasswordPage = lazy(() => import("@/pages/auth/SetPasswordPage"));
+const VerifyEmailPage = lazy(() => import("@/pages/auth/VerifyEmailPage"));
+const ReferralLandingPage = lazy(() => import("@/pages/public/ReferralLandingPage"));
+const AuthLayout = lazy(() => import("@/components/auth/AuthLayout").then((m) => ({ default: m.AuthLayout })));
 
 const CustomerLayout = lazy(() =>
   import("@/components/customer/CustomerLayout").then((m) => ({ default: m.CustomerLayout })),
@@ -161,6 +161,7 @@ const App = () => (
           </Suspense>
           <SessionGate>
             <BrandingBoot>
+              <Suspense fallback={<RouteFallback />}>
               <Routes>
               <Route path="/" element={<Index />} />
               <Route path="/join/:code" element={<ReferralLandingPage />} />
@@ -333,6 +334,7 @@ const App = () => (
 
               <Route path="*" element={<NotFound />} />
               </Routes>
+              </Suspense>
             </BrandingBoot>
           </SessionGate>
         </BrowserRouter>

@@ -1,10 +1,13 @@
 import type { IncomingMessage } from 'node:http';
+import { json, type NextFunction, type Request, type Response } from 'express';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
 import { env, isProd } from './config/env';
 import { isCorsAllowedCustomDomain } from './common/cors-custom-domains';
 import { requestContextMiddleware } from './common/request-context.middleware';
+import { badRequest } from './common/errors';
+import { verifyAccessToken } from './auth/tokens';
 
 /** Exact allowlist, plus tenant subdomains and verified custom domains. */
 export function corsOriginCheck(origin: string | undefined): boolean {
@@ -31,6 +34,40 @@ export function corsOriginCheck(origin: string | undefined): boolean {
   return false;
 }
 
+const bearerIsValid = (req: Request): boolean => {
+  try {
+    verifyAccessToken((req.headers.authorization ?? '').replace(/^Bearer /, ''));
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+// Webhook signatures are over the exact bytes received: keep them, only where needed.
+const verify = (req: IncomingMessage & { rawBody?: Buffer }, _res: unknown, buf: Buffer) => {
+  if (/^\/webhooks\/(paystack\/|paystack-platform|whatsapp)/.test(req.url ?? '')) req.rawBody = buf;
+};
+// Nobody who calls us compresses request bodies, so none is ever unpacked: no zip bombs, no decoder bugs (415).
+const parsers = { small: json({ limit: '64kb', verify, inflate: false }), normal: json({ limit: '256kb', verify, inflate: false }), document: json({ limit: '1mb', verify, inflate: false }), csv: json({ limit: '6mb', verify, inflate: false }), batch: json({ limit: '3mb', verify, inflate: false }) };
+
+/**
+ * Reading a body happens before any sign-in check, so a stranger only gets a small one. Files as
+ * JSON text (customer lists, bank statements) need a valid access token before we read megabytes.
+ */
+function jsonParser(req: Request, res: Response, next: NextFunction): void {
+  const path = req.path;
+  const pick = /^\/webhooks\/whatsapp/.test(path)
+    ? parsers.batch // Meta batches up to 3 MB; signed, and throttled by them
+    : /^\/(webhooks|auth|portal|radius(?!\/accounting\/batch)|onboarding)\//.test(path)
+      ? parsers.small
+      : /^\/(imports|payments\/statements)\//.test(path) && bearerIsValid(req)
+        ? parsers.csv
+        : /^\/assistant\/knowledge\//.test(path) && bearerIsValid(req)
+          ? parsers.document
+          : parsers.normal;
+  pick(req, res, next);
+}
+
 /** HTTP pipeline shared by main.ts and the e2e tests. Requires `bodyParser: false` at create time. */
 export function configureApp(app: NestExpressApplication): void {
   app.set('trust proxy', env.TRUST_PROXY);
@@ -44,17 +81,12 @@ export function configureApp(app: NestExpressApplication): void {
     }),
   );
   app.use(cookieParser());
-  // Statement imports carry CSV text in JSON; everything else is small.
-  app.useBodyParser('json', {
-    limit: '6mb',
-    // Webhook signatures are over the exact bytes received: keep them, only where needed.
-    verify: (req: IncomingMessage & { rawBody?: Buffer }, _res: unknown, buf: Buffer) => {
-      if (req.url?.startsWith('/webhooks/paystack/') || req.url?.startsWith('/webhooks/paystack-platform') || req.url?.startsWith('/webhooks/whatsapp')) req.rawBody = buf;
-    },
-  });
-  app.useBodyParser('urlencoded', { extended: false, limit: '100kb' });
+  // A NUL byte is never part of a real address; Postgres refuses to store one.
+  app.use((req: Request, _res: Response, next: NextFunction) => next(/%00/i.test(req.url) ? badRequest('INVALID_TEXT', 'The address contains a character we cannot accept') : undefined));
+  app.use(jsonParser);
+  app.useBodyParser('urlencoded', { extended: false, limit: '100kb', inflate: false });
   // Router discovery uploads are raw byte chunks (a UTF-8 character may span two chunks).
-  app.useBodyParser('raw', { type: (req: IncomingMessage) => !!req.url?.startsWith('/r/discovery/part/'), limit: '20kb' });
+  app.useBodyParser('raw', { type: (req: IncomingMessage) => !!req.url?.startsWith('/r/discovery/part/'), limit: '20kb', inflate: false });
   app.enableCors({
     origin: (origin, cb) => cb(null, corsOriginCheck(origin)),
     credentials: true,

@@ -49,7 +49,10 @@ function textOf(m: WaMessage): string {
   return `[The customer sent ${NON_TEXT[m.type] ?? 'a message type'} that can't be read here; ask them to type it.]`;
 }
 
-const safeEqual = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+const safeEqual = (a: string, b: string) => {
+  const [x, y] = [Buffer.from(a), Buffer.from(b)];
+  return x.length === y.length && timingSafeEqual(x, y);
+};
 
 /**
  * WhatsApp Cloud API webhook (one URL for every ISP). The phone-number-ID in each change maps

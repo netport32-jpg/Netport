@@ -2,7 +2,7 @@ import "./portal.css";
 import { OfflineError, PortalApiError, portalApi } from "./api";
 import { normalizePhone, t } from "./i18n";
 import { renderPortal } from "./render";
-import { loginHref, readRouterParams } from "./router";
+import { confirmLoginHost, loginHref, readRouterParams } from "./router";
 import type { Lang, PortalPackage, PortalState, RouterParams, Screen, SessionView } from "./types";
 
 /**
@@ -88,11 +88,11 @@ function settle(view: SessionView, ctx: { pkg?: PortalPackage; phone?: string })
   return go({ name: "paid_no_device" });
 }
 
-function poll(pkg: PortalPackage, phone: string, startedAt = Date.now()) {
+function poll(pkg: PortalPackage, phone: string, startedAt = Date.now(), now = false) {
   window.clearTimeout(pollTimer);
   const elapsed = Date.now() - startedAt;
   // Fast at first (most people approve within 20 s), then gentler; M-Pesa gives up after ~2 min.
-  const delay = elapsed < 30_000 ? 2_000 : elapsed < 180_000 ? 4_000 : 10_000;
+  const delay = now ? 0 : elapsed < 30_000 ? 2_000 : elapsed < 180_000 ? 4_000 : 10_000;
   pollTimer = window.setTimeout(async () => {
     if (!router || !sessionToken) return;
     try {
@@ -110,7 +110,7 @@ function poll(pkg: PortalPackage, phone: string, startedAt = Date.now()) {
   }, delay);
 }
 
-async function pay(pkg: PortalPackage, rawPhone: string, offers = false) {
+async function pay(pkg: PortalPackage, rawPhone: string, offers = false, verifiedToken?: string) {
   if (!router) return;
   const phone = normalizePhone(rawPhone);
   if (!phone) return go({ name: "buy", pkg, phone: rawPhone, error: s().phoneInvalid });
@@ -124,15 +124,25 @@ async function pay(pkg: PortalPackage, rawPhone: string, offers = false) {
       ...(state.promo ? { voucherCode: state.promo } : {}),
       // Opt-in only when ticked: never pre-checked, never assumed (§7.4).
       ...(offers ? { marketingConsent: true } : {}),
+      ...(verifiedToken ? { verifiedToken } : {}),
     });
     sessionToken = res.token;
     savePending({ token: res.token, pkgId: pkg.id, phone: rawPhone });
-    go({ name: "waiting", pkg, phone: rawPhone });
-    poll(pkg, rawPhone);
+    // Paid with credit (or free): there is no PIN to enter.
+    const done = res.paymentStatus === "success";
+    go(done ? { name: "connecting" } : { name: "waiting", pkg, phone: rawPhone });
+    poll(pkg, rawPhone, undefined, done);
   } catch (err) {
     // A definite refusal frees the key for a corrected retry; a network failure keeps it, so the
     // retry is the same purchase (the server answers with the prompt it already sent).
     if (err instanceof PortalApiError) purchaseKey = null;
+    // Credit on this number would pay: no M-Pesa prompt proves whose phone it is, so an SMS code does.
+    if (err instanceof PortalApiError && err.code === "PHONE_NOT_CONFIRMED" && !verifiedToken) {
+      return portalApi
+        .claim(router, phone)
+        .then(() => go({ name: "claim_code", phone: rawPhone, resume: { pkg, offers } }))
+        .catch((e) => go({ name: "buy", pkg, phone: rawPhone, error: messageOf(e) }));
+    }
     go({ name: "buy", pkg, phone: rawPhone, error: messageOf(err) });
   }
 }
@@ -141,6 +151,7 @@ async function load(attempt = 0) {
   if (!router) return set({ screen: { name: "error", message: s().unknownError } });
   try {
     const config = await portalApi.config(router);
+    confirmLoginHost(router, config.loginHost);
     const stored = localStorage.getItem("np-portal-lang") as Lang | null;
     set({ config, lang: stored ?? config.theme.defaultLanguage, screen: { name: "home" } });
     const pending = readPending();
@@ -267,6 +278,8 @@ root.addEventListener("submit", (e) => {
       .verify(router, phone, code)
       .then((view) => {
         sessionToken = view.token;
+        // Already online again with a running package: nothing left to buy.
+        if (sc.resume && !view.login) return pay(sc.resume.pkg, sc.phone, sc.resume.offers, view.token);
         settle(view, {});
       })
       .catch((err) => go({ ...sc, busy: false, error: messageOf(err) }));

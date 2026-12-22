@@ -1,5 +1,6 @@
-import { Body, Controller, Get, HttpCode, Param, Post, Req, Res } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpException, Param, Post, Req, Res } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
+import { ClientThrottle } from '../common/throttle/client-throttle';
 import type { Request, Response } from 'express';
 import { REFRESH_COOKIE, cookieOptions, respondWithSession } from './session.cookie';
 import { z } from 'zod';
@@ -15,6 +16,8 @@ import { SignInService } from './sign-in.service';
 import { respondWithOutcome } from './sign-in.response';
 
 export { REFRESH_COOKIE, cookieOptions, respondWithSession } from './session.cookie';
+
+const errorCode = (err: unknown) => (err instanceof HttpException ? (err.getResponse() as { error?: string }).error : undefined);
 
 const otpRequestSchema = z.object({ identifier: z.string().trim().min(4).max(120) }).strict();
 const otpVerifySchema = z
@@ -74,7 +77,7 @@ export class AuthController {
   // ---------------- Subscribers ----------------
 
   @Public()
-  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @ClientThrottle(10, 200)
   @Post('subscriber/login')
   @HttpCode(200)
   async subscriberLogin(
@@ -87,7 +90,7 @@ export class AuthController {
   }
 
   @Public()
-  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @ClientThrottle(5, 60)
   @Post('subscriber/forgot-password')
   @HttpCode(200)
   async subscriberForgot(
@@ -119,7 +122,7 @@ export class AuthController {
   }
 
   @Public()
-  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @ClientThrottle(5, 60)
   @Post('otp/request')
   @HttpCode(200)
   async requestOtp(@Req() req: Request, @Body(zBody(otpRequestSchema)) body: z.infer<typeof otpRequestSchema>) {
@@ -128,7 +131,7 @@ export class AuthController {
   }
 
   @Public()
-  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @ClientThrottle(10, 200)
   @Post('otp/verify')
   @HttpCode(200)
   async verifyOtp(
@@ -151,7 +154,7 @@ export class AuthController {
   }
 
   @Public()
-  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @ClientThrottle(10, 40)
   @Post('staff/login')
   @HttpCode(200)
   async staffLogin(
@@ -181,15 +184,16 @@ export class AuthController {
   // ---------------- Session lifecycle ----------------
 
   @Public()
-  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  @ClientThrottle(30, 3_000)
   @Post('refresh')
   @HttpCode(200)
   async refresh(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
     const token = (req.cookies as Record<string, string> | undefined)?.[REFRESH_COOKIE];
     try {
-      return this.respond(res, await this.sessions.refresh(token));
+      return this.respond(res, await this.sessions.refresh(token, await this.tenants.slugOfOrigin(req.header('origin'))));
     } catch (err) {
-      res.clearCookie(REFRESH_COOKIE, cookieOptions());
+      // The session is fine, only this page may not use it: leave it for its own address.
+      if (errorCode(err) !== 'WRONG_SITE') res.clearCookie(REFRESH_COOKIE, cookieOptions());
       throw err;
     }
   }
@@ -198,8 +202,8 @@ export class AuthController {
   @Post('logout')
   @HttpCode(200)
   async logout(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
-    await this.sessions.revokeByToken((req.cookies as Record<string, string> | undefined)?.[REFRESH_COOKIE]);
-    res.clearCookie(REFRESH_COOKIE, cookieOptions());
+    const ended = await this.sessions.revokeByToken((req.cookies as Record<string, string> | undefined)?.[REFRESH_COOKIE], await this.tenants.slugOfOrigin(req.header('origin')));
+    if (ended) res.clearCookie(REFRESH_COOKIE, cookieOptions());
     return { success: true };
   }
 
@@ -258,7 +262,7 @@ export class AuthController {
   async change(@CurrentPrincipal() p: Principal, @Body(zBody(changeSchema)) body: z.infer<typeof changeSchema>) {
     if (p.type === 'reseller') throw forbidden();
     const tenantId = p.type === 'platform_owner' ? null : p.tenantId;
-    await this.auth.changePassword(p.type, p.id, tenantId, body.currentPassword, body.newPassword);
+    await this.auth.changePassword(p.type, p.id, tenantId, body.currentPassword, body.newPassword, p.sessionId);
     return { success: true };
   }
 

@@ -61,14 +61,21 @@ All four solid colours pass WCAG AA (4.5:1) as text on white and on Paper. Use t
 | Role | Family | Where |
 |---|---|---|
 | UI / body | **Archivo Variable** 400 to 700 | Everything in the app |
-| Display | **Archivo Variable** 800, `font-stretch` 110 to 118% | Marketing headlines (`.mk-h1`, `.mk-h2`), the one big number on an empty dashboard. **Not** for in-app page or card titles |
+| Display | **Archivo Variable** 700 at normal width, tight letter spacing | Marketing headlines (`.mk-h1`, `.mk-h2`), the one big number on an empty dashboard. **Not** for in-app page or card titles |
 | Mono | **IBM Plex Mono** 400, 500 | M-Pesa receipt codes, account numbers, IPs, MACs, router names, prices on the landing page |
 
 Self-hosted through `@fontsource` packages imported in `src/main.tsx`: no Google Fonts request, so no third-party font host in the security policy and nothing leaks visitors' addresses. Classes: `font-sans` (default), `font-display`, `font-mono`.
 
 ### Marketing site
 
-`src/components/landing/landing.css`, scoped under `.mk`: 2px ink rules between sections, hard offset shadows on screenshots and buttons, yellow sections for the opening and the last call to action, real product screenshots in `public/site/` (demo ISP data, labelled), and CC0 photos credited in the footer. The page talks to ISP owners only: **Log in** and **Start free** in the header; staff and customers never start here.
+`src/components/landing/landing.css`, scoped under `.mk`. The page tells one story: a payment on a Sunday, followed along a yellow patch cord over a photo of Nairobi flats, then the jobs NetPort takes over. Rules:
+
+- The cord is the only decoration and the only big use of yellow. It moves once, can be replayed, and stays still for people who ask for less motion.
+- Headlines say what happens ("Paid on a Sunday. Back online. Nobody called you."), never adjectives. Sentences a busy ISP owner would say.
+- Real screenshots from `public/site/` with made-up data, and say so. No invented customers, numbers or logos. Photos are credited in the footer.
+- Pairs and lists instead of rows of icon cards. No gradients, glow, badges above headings or numbered steps.
+- For ISP owners only: **Log in** and **Start free** in the header; staff and customers never start here.
+- Nothing may shift while loading: Archivo is preloaded and `Archivo Fallback` in `src/index.css` has its measurements.
 
 ### Scale
 

@@ -33,7 +33,7 @@ export class SaasOpsService {
   /** Writes today's row and, because late payments and sessions arrive after midnight, yesterday's totals once more. */
   async snapshot(now = new Date()): Promise<number> {
     const stale = new Date(now.getTime() - env.ROUTER_HEARTBEAT_STALE_SECONDS * 1000);
-    return this.db.asSystem(async (tx) => {
+    return this.db.asMaintenance(async (tx) => {
       const totals = (daysBack: number) => sql`
         select t.id as tenant_id, d.day,
           (select coalesce(sum(coalesce(p.amount_received, p.amount)), 0)::int from payments p where p.tenant_id = t.id and p.status = 'success' and p.paid_at >= d.from_at and p.paid_at < d.to_at) as collections,
@@ -80,7 +80,7 @@ export class SaasOpsService {
   private async signals(now: Date): Promise<{ id: string; name: string; signals: HealthSignals }[]> {
     const stale = new Date(now.getTime() - env.ROUTER_HEARTBEAT_STALE_SECONDS * 1000);
     const weekAgo = new Date(now.getTime() - 7 * DAY);
-    const res = await this.db.asSystem((tx) =>
+    const res = await this.db.asMaintenance((tx) =>
       tx.execute<Record<string, string | number | null>>(sql`
         select t.id, t.name,
           floor(extract(epoch from ${now}::timestamptz - t.created_at) / 86400)::int as age_days,

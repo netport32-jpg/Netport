@@ -108,6 +108,30 @@ describe('RADIUS decision service (FreeRADIUS rlm_rest contract)', () => {
     expect((await authorize({ 'NAS-IP-Address': p.nasIp, 'User-Name': user })).body['control:Cleartext-Password']).toBe('S3cret-pw');
   });
 
+  it('takes session updates in batches: same rules as one by one, and a router only reaches its own sessions', async () => {
+    const pa = await provision(a, `ppp-${Date.now()}-ba`);
+    const pb = await provision(b, `ppp-${Date.now()}-bb`);
+    const of = (p: { nasIp: string }, user: string, sid: string, kind: string, secs: number, down: number) =>
+      rad({ 'NAS-IP-Address': p.nasIp, 'User-Name': user, 'Acct-Session-Id': sid, 'Acct-Status-Type': kind, 'Acct-Session-Time': secs, 'Acct-Input-Octets': 5, 'Acct-Output-Octets': down, 'Acct-Output-Gigawords': 1 });
+    await ctx.http().post('/radius/accounting').set(HUB).send(of(pa, 'x', 'same-id', 'Start', 0, 0)).expect(204);
+    await ctx.http().post('/radius/accounting').set(HUB).send(of(pb, 'y', 'same-id', 'Start', 0, 0)).expect(204);
+    const send = (events: unknown[]) => ctx.http().post('/radius/accounting/batch').set(HUB).send({ events });
+    const res = await send([
+      { attrs: of(pa, 'x', 'same-id', 'Interim-Update', 600, 700) },
+      { attrs: of(pa, 'x', 'first-seen', 'Interim-Update', 60, 50) }, // its Start was lost
+      { attrs: of({ nasIp: '10.99.99.1' }, 'x', 'same-id', 'Interim-Update', 9_999, 9_999) },
+    ]).expect(200);
+    expect(res.body).toEqual({ updated: 1, single: 2 });
+    await send([{ attrs: of(pa, 'x', 'same-id', 'Interim-Update', 300, 10) }]).expect(200); // late duplicate
+    const rows = (await ctx.admin.query(`select nas_id, acct_session_id sid, session_seconds secs, output_bytes::text down from radius_sessions where nas_id = any($1) order by sid, secs`, [[pa.nasId, pb.nasId]])).rows;
+    expect(rows).toEqual([
+      { nas_id: pa.nasId, sid: 'first-seen', secs: 60, down: String(2 ** 32 + 50) },
+      { nas_id: pb.nasId, sid: 'same-id', secs: 0, down: String(2 ** 32) },
+      { nas_id: pa.nasId, sid: 'same-id', secs: 600, down: String(2 ** 32 + 700) },
+    ]);
+    await ctx.http().post('/radius/accounting/batch').send({ events: [{ attrs: {} }] }).expect(401);
+  });
+
   it('walls an expired PPPoE subscriber (pay page only) instead of refusing them', async () => {
     const user = `ppp-${Date.now()}-e`;
     const p = await provision(a, user, { active: false });

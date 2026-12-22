@@ -20,6 +20,7 @@ import { RouterOsReleasesService } from '../network/updates/releases.service';
 import { RouterUpdatesService } from '../network/updates/router-updates.service';
 import { UsageService } from '../usage/usage.service';
 import { AssistantService } from '../assistant/assistant.service';
+import { RetentionService } from '../platform/retention.service';
 import { SaasOpsService } from '../platform/saas-ops.service';
 import { WhatsNewService } from '../whats-new/whats-new.service';
 
@@ -45,6 +46,7 @@ const SCHEDULES: { queue: QueueName; name: string; everyMs: number }[] = [
   { queue: QUEUES.assistant, name: 'purge-transcripts', everyMs: 24 * 60 * 60_000 },
   { queue: QUEUES.billing, name: 'tick', everyMs: 15 * 60_000 },
   { queue: QUEUES.billing, name: 'saas-ops', everyMs: 60 * 60_000 },
+  { queue: QUEUES.billing, name: 'retention', everyMs: 24 * 60 * 60_000 },
   { queue: QUEUES.billing, name: 'whats-new-digest', everyMs: 60 * 60_000 },
 ];
 
@@ -73,6 +75,7 @@ export class WorkerHost implements OnApplicationShutdown {
     private readonly assistant: AssistantService,
     private readonly saasOps: SaasOpsService,
     private readonly whatsNew: WhatsNewService,
+    private readonly retention: RetentionService,
   ) {}
 
   private handlers(): Record<QueueName, Handler> {
@@ -113,6 +116,7 @@ export class WorkerHost implements OnApplicationShutdown {
           const d = job.data as { tenantId: string; runId: string };
           return this.compensation.processApply(d.tenantId, d.runId);
         }
+        if (job.name === 'retention') return this.retention.run();
         if (job.name === 'saas-ops') return this.saasOps.runHourly();
         if (job.name === 'whats-new-digest') return this.whatsNew.sendDigests();
         return this.billing.handle(job.name, job.data as Record<string, unknown>);
@@ -121,7 +125,7 @@ export class WorkerHost implements OnApplicationShutdown {
   }
 
   async start(): Promise<void> {
-    const concurrency: Record<QueueName, number> = { payments: 10, access: 4, notifications: 10, 'billing-cycle': 2, assistant: 8 };
+    const concurrency: Record<QueueName, number> = { payments: 10, access: 4, notifications: 10, 'billing-cycle': 4, assistant: 8 };
     for (const [queue, handler] of Object.entries(this.handlers()) as [QueueName, Handler][]) {
       const worker = new Worker(
         queue,

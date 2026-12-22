@@ -47,7 +47,7 @@ export class DarajaService {
         responseType: 'Completed',
       });
       await this.settings.markC2bRegistration(tenantId, accountId, null);
-      return { ok: true, message: res.description, callbackUrls: urls };
+      return { ok: true, message: res.description };
     } catch (err) {
       const message = err instanceof DarajaError || err instanceof CredentialsUnavailableError ? err.message : 'Registration failed';
       await this.settings.markC2bRegistration(tenantId, accountId, message);

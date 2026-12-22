@@ -54,7 +54,8 @@ export interface CollectionAccountDto {
     paystackSecretKey: { configured: boolean; last4: string | null };
     paystackWebhookSecret: { configured: boolean };
   };
-  callbackUrls: { stk: string; c2bValidation: string; c2bConfirmation: string; paystack: string };
+  /** Only for Paystack accounts (pasted into their dashboard; those events are signed). */
+  paystackWebhookUrl: string | null;
   c2bRegisteredAt: string | null;
   c2bLastError: string | null;
   isDefault: boolean;
@@ -110,7 +111,9 @@ export function toCollectionDto(r: CollectionRow): CollectionAccountDto {
       paystackSecretKey: { configured: !!r.paystackSecretKeyEnc, last4: r.paystackSecretKeyLast4 },
       paystackWebhookSecret: { configured: !!r.paystackWebhookSecretEnc },
     },
-    callbackUrls: callbackUrlsFor(r.webhookToken),
+    // M-Pesa callback addresses are registered by NetPort and never shown: whoever knows one could
+    // report a payment that never happened.
+    paystackWebhookUrl: r.type === 'paystack' ? callbackUrlsFor(r.webhookToken).paystack : null,
     c2bRegisteredAt: r.c2bRegisteredAt?.toISOString() ?? null,
     c2bLastError: r.c2bLastError,
     isDefault: r.isDefault,

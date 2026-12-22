@@ -190,6 +190,7 @@ export const assistantConversations = pgTable(
     createdAt: createdAt(),
   },
   (t) => [
+    index('assistant_conversations_customer_id_fk_idx').on(t.customerId),
     index('assistant_conversations_inbox_idx').on(t.tenantId, t.status, t.lastMessageAt),
     index('assistant_conversations_customer_idx').on(t.tenantId, t.customerId).where(sql`customer_id is not null`),
     /** One open WhatsApp thread per number per ISP. */

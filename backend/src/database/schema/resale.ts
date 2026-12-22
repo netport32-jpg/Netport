@@ -82,6 +82,8 @@ export const resellerWalletLedger = pgTable(
     createdAt: createdAt(),
   },
   (t) => [
+    index('reseller_wallet_ledger_payment_id_fk_idx').on(t.paymentId),
+    index('reseller_wallet_ledger_reseller_id_fk_idx').on(t.resellerId),
     index('reseller_ledger_reseller_idx').on(t.tenantId, t.resellerId, t.createdAt),
     uniqueIndex('reseller_ledger_payment_uq').on(t.paymentId).where(sql`payment_id is not null`),
     uniqueIndex('reseller_ledger_idem_uq').on(t.tenantId, t.idempotencyKey).where(sql`idempotency_key is not null`),
@@ -156,6 +158,7 @@ export const accessVoucherBatches = pgTable(
     updatedAt: updatedAt(),
   },
   (t) => [
+    index('access_voucher_batches_reseller_id_fk_idx').on(t.resellerId),
     index('voucher_batches_tenant_idx').on(t.tenantId, t.createdAt),
     index('voucher_batches_reseller_idx').on(t.tenantId, t.resellerId),
     uniqueIndex('voucher_batches_client_key_uq').on(t.tenantId, t.clientKey).where(sql`client_key is not null`),
@@ -201,6 +204,8 @@ export const accessVouchers = pgTable(
     createdAt: createdAt(),
   },
   (t) => [
+    index('access_vouchers_redeemed_nas_id_fk_idx').on(t.redeemedNasId),
+    index('access_vouchers_reseller_id_fk_idx').on(t.resellerId),
     uniqueIndex('access_vouchers_code_uq').on(t.tenantId, t.codeHash),
     uniqueIndex('access_vouchers_serial_uq').on(t.batchId, t.serial),
     uniqueIndex('access_vouchers_sale_uq').on(t.tenantId, t.saleKey).where(sql`sale_key is not null`),

@@ -161,7 +161,7 @@ export async function setupTenant(ctx: TestContext, opts: { planPrice?: number; 
       isDefault: true,
     })
     .expect(201);
-  const webhookToken = String(account.body.callbackUrls.stk).split('/').pop()!;
+  const webhookToken = (await ctx.admin.query<{ t: string }>('select webhook_token t from tenant_collection_accounts where id = $1', [account.body.id])).rows[0].t;
   return { tenantId, slug, ownerEmail, ownerToken, planId: plan.body.id, planPrice, webhookToken, shortcode };
 }
 

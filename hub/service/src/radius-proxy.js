@@ -19,6 +19,14 @@ const STALE_SESSION_S = 3_600;
 const MIN_LEFT_S = 60;
 const MAX_LOGINS = 100_000;
 const MAX_SPOOL = 100_000;
+/** Session updates sent in one request. With a million customers online they are most of the traffic. */
+const BATCH = 200;
+const BATCH_TIMEOUT_MS = 10_000;
+/** All the API reads from an update; FreeRADIUS sends much more. */
+const KEPT = [
+  'Acct-Status-Type', 'Acct-Session-Id', 'User-Name', 'NAS-IP-Address', 'Packet-Src-IP-Address', 'Calling-Station-Id', 'Framed-IP-Address',
+  'Acct-Session-Time', 'Acct-Input-Octets', 'Acct-Output-Octets', 'Acct-Input-Gigawords', 'Acct-Output-Gigawords',
+];
 const FAILURES_TO_OPEN = 3;
 const OPEN_MS = 5_000;
 
@@ -68,7 +76,7 @@ export class RadiusProxy {
   }
 
   /** Throws when the API is unreachable, slow, or answers with an error of its own. */
-  async api(method, path, body, headers = {}) {
+  async api(method, path, body, headers = {}, timeoutMs = this.timeoutMs) {
     if (this.failures >= FAILURES_TO_OPEN && this.now() < this.openUntil) throw new Error('circuit open');
     // While it is down, one request at a time may test it; the rest use the cache at once.
     if (this.failures >= FAILURES_TO_OPEN) this.openUntil = this.now() + OPEN_MS;
@@ -77,7 +85,7 @@ export class RadiusProxy {
         method,
         headers: { authorization: `Bearer ${this.token}`, ...(body ? { 'content-type': 'application/json' } : {}), ...headers },
         body: body ? JSON.stringify(body) : undefined,
-        signal: AbortSignal.timeout(this.timeoutMs),
+        signal: AbortSignal.timeout(timeoutMs),
       });
       if (!res.ok && res.status !== 404 && res.status !== 400) throw new Error(`HTTP ${res.status}`);
       const text = await res.text();
@@ -134,38 +142,55 @@ export class RadiusProxy {
   /** Never fails: what the API can't take now is sent later. @param {Record<string, any>} attrs @returns {Promise<[number, any]>} */
   async accounting(attrs) {
     const at = this.now();
+    const kind = attr(attrs, 'Acct-Status-Type') ?? '';
+    const session = `${nasOf(attrs)}\n${attr(attrs, 'Acct-Session-Id') ?? this.seq++}`;
+    // Updates of running sessions can wait for the next `flush`; a login or logout goes at once.
+    if (kind === 'Interim-Update') {
+      const slim = Object.fromEntries(KEPT.map((k) => [k, attr(attrs, k)]).filter(([, v]) => v !== undefined));
+      this.put(this.spool, `${session}\n${kind}`, slim, MAX_SPOOL, at);
+      return [204, {}];
+    }
+    if (kind === 'Stop') this.spool.delete(`${session}\nInterim-Update`);
     try {
       await this.api('POST', '/radius/accounting', attrs);
     } catch {
-      const kind = attr(attrs, 'Acct-Status-Type') ?? '';
-      const session = `${nasOf(attrs)}\n${attr(attrs, 'Acct-Session-Id') ?? this.seq++}`;
       // Counters are running totals: only the newest update of a session is worth keeping.
       const k = `${session}\n${kind}`;
       this.spool.delete(k);
       this.put(this.spool, k, attrs, MAX_SPOOL, at);
-      if (kind === 'Stop') this.spool.delete(`${session}\nInterim-Update`);
     }
     return [204, {}];
   }
 
-  /** Sends kept accounting, oldest first; stops at the first failure. */
+  /** Sends gathered updates (in batches) and kept accounting, oldest first; stops at the first failure. */
   async flush() {
     if (this.flushing || !this.spool.size) return 0;
     this.flushing = true;
     let sent = 0;
     try {
-      for (const [k, e] of [...this.spool]) {
-        await this.api('POST', '/radius/accounting', e.body, { 'x-netport-event-time': new Date(e.at).toISOString() });
-        if (this.spool.get(k) === e) this.spool.delete(k);
+      const all = [...this.spool];
+      for (let i = 0; i < all.length; ) {
+        const group = [];
+        while (i < all.length && group.length < BATCH && all[i][0].endsWith('\nInterim-Update')) group.push(all[i++]);
+        if (group.length) {
+          const events = group.map(([, e]) => ({ attrs: e.body, at: new Date(e.at).toISOString() }));
+          const r = await this.api('POST', '/radius/accounting/batch', { events }, {}, BATCH_TIMEOUT_MS);
+          if (r.status !== 200) throw new Error(`batch refused: HTTP ${r.status}`);
+        } else {
+          const [, e] = all[i];
+          group.push(all[i++]);
+          await this.api('POST', '/radius/accounting', e.body, { 'x-netport-event-time': new Date(e.at).toISOString() });
+        }
+        for (const [k, e] of group) if (this.spool.get(k) === e) this.spool.delete(k);
         this.dirty = true;
-        sent++;
+        sent += group.length;
       }
     } catch {
       /* still down: next round */
     } finally {
       this.flushing = false;
     }
-    if (sent) this.log('info', 'kept accounting sent', { sent, left: this.spool.size });
+    if (this.spool.size > 1_000) this.log('warn', 'accounting is waiting', { sent, left: this.spool.size });
     return sent;
   }
 

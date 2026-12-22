@@ -441,11 +441,19 @@ export class ResellersService {
     const ok = await verifyPassword(r?.passwordHash, password);
     if (!r || !ok) {
       if (r) {
-        const failures = r.failedLoginCount + 1;
-        const locked = failures >= LOCK_AFTER_FAILURES;
-        await this.db.withTenant(tenant.id, (tx) =>
-          tx.update(resellers).set({ failedLoginCount: failures, lockedUntil: locked ? new Date(Date.now() + LOCK_MINUTES * 60_000) : null }).where(eq(resellers.id, r.id)),
+        // Counted in the database: guesses sent at the same moment must each count.
+        const [after] = await this.db.withTenant(tenant.id, (tx) =>
+          tx
+            .update(resellers)
+            .set({
+              failedLoginCount: sql`${resellers.failedLoginCount} + 1`,
+              lockedUntil: sql`case when ${resellers.failedLoginCount} + 1 >= ${LOCK_AFTER_FAILURES} then now() + make_interval(mins => ${LOCK_MINUTES}) end`,
+            })
+            .where(eq(resellers.id, r.id))
+            .returning({ failures: resellers.failedLoginCount }),
         );
+        const failures = after?.failures ?? r.failedLoginCount + 1;
+        const locked = failures >= LOCK_AFTER_FAILURES;
         await this.audit.record({ action: locked ? 'security.account_locked' : 'security.login_failed', targetType: 'reseller', targetId: r.id, tenantId: tenant.id, scope: 'tenant', metadata: { failures } });
       } else {
         await this.audit.record({ action: 'security.login_failed', targetType: 'reseller', tenantId: tenant.id, scope: 'tenant', metadata: { unknownUser: true } });
@@ -457,12 +465,13 @@ export class ResellersService {
     return this.sessions.issue('reseller', r.id, tenant.id);
   }
 
-  async changePassword(tenantId: string, id: string, current: string, next: string) {
+  async changePassword(tenantId: string, id: string, current: string, next: string, sessionId: string) {
     const [r] = await this.db.withTenant(tenantId, (tx) => tx.select().from(resellers).where(eq(resellers.id, id)));
     if (!(await verifyPassword(r?.passwordHash, current))) throw badRequest('INVALID_CREDENTIALS', 'Current password is incorrect');
     if (current === next) throw badRequest('PASSWORD_REUSED', 'Choose a new password');
     const passwordHash = await hashPassword(next);
     await this.db.withTenant(tenantId, (tx) => tx.update(resellers).set({ passwordHash, passwordMustChange: false }).where(eq(resellers.id, id)));
+    await this.sessions.revokeOthers('reseller', id, sessionId, 'password_changed');
   }
 
   async me(tenantId: string, id: string) {

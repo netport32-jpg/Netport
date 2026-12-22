@@ -51,8 +51,10 @@ Local docker already splits roles (`netport` owner + `netport_app` NOBYPASSRLS).
 1. **Render PITR** — On a paid Postgres plan, enable point-in-time recovery in the Render dashboard (primary recovery path).
 2. **Offsite dump cron** — Blueprint service `netport-backup` runs nightly (`0 2 * * *`) → `npm run backup:db` (`backend/scripts/backup-db.sh`).
    - If `S3_BUCKET` + `S3_ACCESS_KEY_ID` + `S3_SECRET_ACCESS_KEY` are set, uploads `db-backups/netport-*.dump`.
-   - Otherwise writes under `./backups/` and exits 0 (cron stays green while you wire S3).
-3. Cron needs `pg_dump` (+ AWS CLI for S3). Treat the blueprint entry as the schedule stub and verify the first successful dump in staging.
+   - Without them it **fails in production**: the cron's disk is thrown away, so there would be no backup.
+   - It reads through row security with `app.bypass_rls`, because Render's owner role is not a superuser, and refuses a dump with no ISPs in it.
+   - Restore test: `pg_restore --no-owner --exit-on-error -d <scratch database> file.dump`, then compare row counts. Do it before the first paying ISP and every month.
+3. Cron needs `pg_dump` (+ AWS CLI for S3). Not confirmed on Render's Node image: check the first run, and use a small Docker image with both tools if either is missing.
 
 ## M-Pesa callback IP allowlist
 
@@ -157,7 +159,7 @@ Setup checklist:
 2. Copy the SPA **Project ID** (and **Team ID** if applicable).
 3. Set `VERCEL_TOKEN`, `VERCEL_PROJECT_ID`, and optionally `VERCEL_TEAM_ID` on Render (`netport-shared` or the API service). Redeploy/restart the API.
 4. Confirm Admin → Settings → Custom domain no longer shows the “TLS automation not configured” banner.
-5. Add a test hostname, create the CNAME, click **Verify** — toast should mention Vercel attach / certificate.
+5. Add a test hostname, create the CNAME **and the TXT record shown beside it** (`_netport.<host>`, proof that the ISP owns the domain), click **Verify** — toast should mention Vercel attach / certificate.
 
 ## First boot
 

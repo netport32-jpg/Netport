@@ -2,6 +2,16 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Arial with Archivo's measurements, so nothing moves when the real font arrives. */
+@font-face {
+  font-family: "Archivo Fallback";
+  src: local("Arial"), local("Liberation Sans"), local("Roboto");
+  size-adjust: 98.7%;
+  ascent-override: 89%;
+  descent-override: 21.3%;
+  line-gap-override: 0%;
+}
+
 /* =========================================================
    NetPort design tokens. Full documentation: docs/DESIGN_SYSTEM.md
 

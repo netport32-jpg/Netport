@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { and, eq, isNull, sql } from 'drizzle-orm';
-import { DatabaseService } from '../database/database.service';
+import { DatabaseService, type Tx } from '../database/database.service';
 import { customers, platformUsers, resellers, sessions, staffRoleAssignments, staffRolePermissions, staffUsers, supportAccessGrants, tenants, type TenantStatus } from '../database/schema';
 import type { Principal } from '../common/principal';
 import { unauthorized, forbidden } from '../common/errors';
@@ -39,18 +39,19 @@ export class PrincipalLoader {
     };
   }
 
-  async load(claims: AccessClaims): Promise<Principal> {
-    const session = await this.db.asSystem((tx) =>
-      tx
-        .select({ id: sessions.id, revokedAt: sessions.revokedAt, expiresAt: sessions.expiresAt, stepUpAt: sessions.stepUpAt, supportGrantId: sessions.supportGrantId })
-        .from(sessions)
-        .where(and(eq(sessions.id, claims.sid), eq(sessions.principalId, claims.sub)))
-        .limit(1),
-    );
-    const s = session[0];
+  private async liveSession(tx: Tx, claims: AccessClaims) {
+    const [s] = await tx
+      .select({ id: sessions.id, revokedAt: sessions.revokedAt, expiresAt: sessions.expiresAt, stepUpAt: sessions.stepUpAt, supportGrantId: sessions.supportGrantId })
+      .from(sessions)
+      .where(and(eq(sessions.id, claims.sid), eq(sessions.principalId, claims.sub)))
+      .limit(1);
     if (!s || s.revokedAt || s.expiresAt < new Date()) throw unauthorized('Session revoked', 'SESSION_REVOKED');
+    return s;
+  }
 
+  async load(claims: AccessClaims): Promise<Principal> {
     if (claims.typ === 'platform_owner') {
+      const s = await this.db.asSystem((tx) => this.liveSession(tx, claims));
       const [u] = await this.db.asSystem((tx) =>
         tx.select().from(platformUsers).where(eq(platformUsers.id, claims.sub)).limit(1),
       );
@@ -58,8 +59,10 @@ export class PrincipalLoader {
       return { type: 'platform_owner', id: u.id, sessionId: s.id, email: u.email, name: u.fullName, stepUpAt: s.stepUpAt };
     }
 
+    // Runs on every signed-in request, so it is one transaction, inside the ISP's own scope.
     const tenantId = claims.tid!;
-    return this.db.withTenant(tenantId, async (tx) => {
+    const loaded = await this.db.withTenant(tenantId, async (tx): Promise<Principal | { supportGrantId: string; sessionId: string; tenantStatus: TenantStatus }> => {
+      const s = await this.liveSession(tx, claims);
       const [tenant] = await tx
         .select({ status: tenants.status, deletedAt: tenants.deletedAt })
         .from(tenants)
@@ -69,7 +72,7 @@ export class PrincipalLoader {
         throw forbidden('This ISP workspace is not available', 'TENANT_UNAVAILABLE');
       }
 
-      if (claims.typ === 'staff' && s.supportGrantId) return this.loadSupport(claims, s.id, s.supportGrantId, tenant.status);
+      if (claims.typ === 'staff' && s.supportGrantId) return { supportGrantId: s.supportGrantId, sessionId: s.id, tenantStatus: tenant.status };
 
       if (claims.typ === 'staff') {
         const [u] = await tx
@@ -136,5 +139,6 @@ export class PrincipalLoader {
         tenantStatus: tenant.status,
       };
     });
+    return 'supportGrantId' in loaded ? this.loadSupport(claims, loaded.sessionId, loaded.supportGrantId, loaded.tenantStatus) : loaded;
   }
 }

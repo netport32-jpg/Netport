@@ -1,24 +1,28 @@
 /*
- * NetPort's own website (landing and legal pages). Light only, on purpose: it is a printed-feeling
- * page of ink, white and patch-cord yellow. The app's tokens are not used here so the site can't
- * pick up an ISP's colour or the dark theme.
+ * NetPort's own website (landing and legal pages). Light only, on purpose. One idea runs through it:
+ * a yellow patch cord from an M-Pesa message to a customer who is back online. Yellow is kept for the
+ * cord and the main action; everything else is ink on white.
+ *
+ * This file loads after Tailwind, so a margin or padding set here silently beats the utility classes
+ * on the same element. Classes that are combined with utilities set neither.
  */
 .mk {
   --ink: #14171a;
-  --ink-2: #3d434b;
-  --muted: #5c636c;
-  --rule: #d9dce0;
+  --ink-2: #3a4149;
+  --muted: #59616a;
+  --rule: #dde1e4;
   --paper: #ffffff;
-  --tint: #f4f4f2;
+  --mist: #f1f4f5;
   --yellow: #ffd500;
-  --yellow-soft: #fff3b0;
+  --green: #1c7a4a;
   color: var(--ink);
   background: var(--paper);
   color-scheme: light;
-  font-family: "Archivo Variable", ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+  font-family: "Archivo Variable", "Archivo Fallback", ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+  font-size: 1.0625rem;
+  line-height: 1.6;
   -webkit-font-smoothing: antialiased;
 }
-
 .mk ::selection {
   background: var(--yellow);
   color: var(--ink);
@@ -26,44 +30,50 @@
 
 .mk-wrap {
   width: 100%;
-  max-width: 1200px;
-  margin: 0 auto;
-  padding: 0 20px;
+  max-width: 1248px;
+  margin-inline: auto;
+  padding-inline: 20px;
+}
+.mk-section {
+  padding-block: 72px;
 }
 @media (min-width: 768px) {
   .mk-wrap {
-    padding: 0 32px;
+    padding-inline: 40px;
+  }
+  .mk-section {
+    padding-block: 120px;
   }
 }
 
-/* Headings: wide and heavy, like a sign painted on a shop front. */
 .mk-h1,
 .mk-h2,
 .mk-h3 {
-  font-stretch: 118%;
-  font-weight: 800;
-  letter-spacing: -0.02em;
   text-wrap: balance;
+  letter-spacing: -0.03em;
 }
 .mk-h1 {
-  font-size: clamp(2.375rem, 5.2vw, 4.25rem);
+  font-size: clamp(2.5rem, 5.7vw, 5rem);
   line-height: 0.98;
+  font-weight: 700;
+  letter-spacing: -0.045em;
 }
 .mk-h2 {
-  font-size: clamp(2rem, 4.2vw, 3.25rem);
-  line-height: 1.02;
+  font-size: clamp(2rem, 3.9vw, 3.25rem);
+  line-height: 1.06;
+  font-weight: 680;
 }
 .mk-h3 {
-  font-size: 1.375rem;
-  line-height: 1.15;
-  font-stretch: 110%;
-  font-weight: 750;
+  font-size: 1.25rem;
+  line-height: 1.3;
+  font-weight: 680;
+  letter-spacing: -0.015em;
 }
 .mk-lede {
-  font-size: clamp(1.125rem, 1.6vw, 1.3125rem);
-  line-height: 1.5;
+  font-size: clamp(1.125rem, 1.5vw, 1.25rem);
+  line-height: 1.55;
   color: var(--ink-2);
-  max-width: 38rem;
+  max-width: 36rem;
 }
 .mk-mono {
   font-family: "IBM Plex Mono", ui-monospace, monospace;
@@ -72,37 +82,48 @@
   color: var(--muted);
 }
 
-/* Buttons: solid ink, or a ruled outline. Square-ish, never pills. */
+/* ---------------------------------------------------------------- actions */
+
 .mk-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 0.5rem;
-  min-height: 48px;
-  padding: 0 1.375rem;
-  border: 2px solid var(--ink);
-  border-radius: 6px;
-  font-weight: 700;
-  font-size: 1rem;
+  min-height: 52px;
+  padding-inline: 1.5rem;
+  border-radius: 8px;
+  font-weight: 650;
+  font-size: 1.0625rem;
   text-decoration: none;
-  transition: transform 120ms ease, box-shadow 120ms ease, background 120ms ease;
+  white-space: nowrap;
+  transition: background 140ms ease, box-shadow 140ms ease;
+}
+.mk-btn-sm {
+  min-height: 44px;
+  padding-inline: 1.125rem;
+  font-size: 1rem;
+}
+.mk-btn-go {
+  background: var(--yellow);
+  color: var(--ink);
+}
+.mk-btn-go:hover {
+  background: #ffe04d;
 }
 .mk-btn-ink {
   background: var(--ink);
   color: #fff;
 }
+.mk-btn-ink:hover {
+  background: #2b3138;
+}
 .mk-btn-line {
-  background: transparent;
+  box-shadow: inset 0 0 0 1.5px #868f97;
   color: var(--ink);
 }
-.mk-btn:hover {
-  transform: translate(-2px, -2px);
-  box-shadow: 3px 3px 0 var(--ink);
+.mk-btn-line:hover {
+  box-shadow: inset 0 0 0 2px var(--ink);
 }
-.mk-btn-ink:hover {
-  box-shadow: 3px 3px 0 var(--yellow);
-}
-.mk-btn:focus-visible,
 .mk a:focus-visible,
 .mk button:focus-visible,
 .mk input:focus-visible,
@@ -110,204 +131,338 @@
   outline: 3px solid var(--ink);
   outline-offset: 3px;
 }
-.mk-on-ink .mk-btn:focus-visible {
+.mk-dark a:focus-visible,
+.mk-dark button:focus-visible {
   outline-color: var(--yellow);
 }
-
 .mk-link {
-  color: var(--ink);
+  color: inherit;
   font-weight: 600;
   text-decoration: underline;
-  text-decoration-thickness: 2px;
-  text-decoration-color: var(--yellow);
+  text-decoration-thickness: 1.5px;
   text-underline-offset: 4px;
 }
 .mk-link:hover {
-  text-decoration-color: var(--ink);
+  text-decoration-thickness: 3px;
 }
 
-/* A real screen, framed like a print pasted on the page. */
-.mk-shot {
-  display: block;
+/* ---------------------------------------------------------------- the cord (first screen) */
+
+.mk-stage {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background: #aebfce;
+}
+.mk-stage > img {
+  position: absolute;
+  inset: 0;
+  z-index: -2;
   width: 100%;
-  height: auto;
-  border: 2px solid var(--ink);
-  border-radius: 10px;
+  height: 100%;
+  object-fit: cover;
+  object-position: 60% 100%;
+}
+.mk-chain {
+  position: relative;
+  display: grid;
+  gap: 28px;
+  padding-block: 40px 190px;
+}
+.mk-cord {
+  position: absolute;
+  z-index: -1;
+  fill: none;
+  stroke-linecap: round;
+  overflow: visible;
+  pointer-events: none;
+}
+.mk-cord path {
+  vector-effect: non-scaling-stroke;
+}
+.mk-cord-edge {
+  stroke: rgb(20 23 26 / 0.32);
+  stroke-width: 12;
+}
+.mk-cord-body {
+  stroke: var(--yellow);
+  stroke-width: 9;
+}
+.mk-cord-wide {
+  display: none;
+}
+.mk-cord-tall {
+  left: 36px;
+  top: 0;
+  width: 40px;
+  height: 100%;
+}
+.mk-event {
+  position: relative;
+  padding: 16px 18px 18px;
+  border-radius: 12px;
   background: #fff;
-  box-shadow: 10px 10px 0 var(--ink);
+  box-shadow: 0 1px 2px rgb(20 23 26 / 0.18), 0 14px 34px -14px rgb(20 23 26 / 0.45);
+  font-size: 0.9375rem;
+  line-height: 1.5;
 }
-.mk-phone {
-  border-radius: 22px;
-  border-width: 6px;
-  box-shadow: 8px 8px 0 var(--ink);
+.mk-event-who {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+  font-size: 0.875rem;
+  color: var(--muted);
 }
-
-.mk-section {
-  padding: 88px 0;
-  border-top: 2px solid var(--ink);
+.mk-event-who b {
+  color: var(--ink);
+  font-weight: 650;
 }
-@media (max-width: 767px) {
-  .mk-section {
-    padding: 64px 0;
+.mk-online {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 650;
+  color: var(--green);
+}
+.mk-online::before {
+  content: "";
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: currentColor;
+}
+@media (min-width: 1024px) {
+  .mk-chain {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    align-items: start;
+    gap: 32px;
+    min-height: 600px;
+    padding-block: 64px 0;
+  }
+  .mk-event:nth-of-type(2) {
+    margin-top: 92px;
+  }
+  .mk-event:nth-of-type(3) {
+    margin-top: 28px;
+  }
+  .mk-event:nth-of-type(4) {
+    margin-top: 124px;
+  }
+  .mk-cord-tall {
+    display: none;
+  }
+  .mk-cord-wide {
+    display: block;
+    left: 0;
+    top: 0;
+    width: 100%;
+    height: 420px;
   }
 }
-.mk-yellow {
-  background: var(--yellow);
+
+/* Plays once when the page opens and on request. Without motion everything is simply there. */
+@media (prefers-reduced-motion: no-preference) {
+  .mk-chain .mk-cord {
+    animation: mk-draw 3s cubic-bezier(0.45, 0, 0.3, 1) both;
+  }
+  .mk-chain .mk-event {
+    animation: mk-arrive 420ms ease-out both;
+  }
+  .mk-chain .mk-event:nth-of-type(2) {
+    animation-delay: 800ms;
+  }
+  .mk-chain .mk-event:nth-of-type(3) {
+    animation-delay: 1600ms;
+  }
+  .mk-chain .mk-event:nth-of-type(4) {
+    animation-delay: 2400ms;
+  }
 }
-.mk-tint {
-  background: var(--tint);
+@keyframes mk-draw {
+  from {
+    clip-path: inset(-20px 100% 0 -20px);
+  }
+  to {
+    clip-path: inset(-20px -20px 0 -20px);
+  }
 }
-.mk-on-ink {
+@keyframes mk-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+
+/* ---------------------------------------------------------------- sections */
+
+.mk-mist {
+  background: var(--mist);
+}
+.mk-dark {
   background: var(--ink);
   color: #fff;
 }
-.mk-on-ink .mk-muted,
-.mk-on-ink .mk-lede {
-  color: #c4c8cd;
+.mk-dark .mk-muted,
+.mk-dark .mk-lede {
+  color: #bcc3ca;
 }
 
-/* Small ink label before a section title: sentence case, not tracked capitals. */
-.mk-kicker {
-  display: inline-block;
-  margin-bottom: 1rem;
-  padding: 0.125rem 0.5rem;
-  background: var(--ink);
-  color: var(--yellow);
-  font-family: "IBM Plex Mono", ui-monospace, monospace;
-  font-size: 0.875rem;
-  font-weight: 500;
+/* Pairs: a thing on the left, what happens on the right. */
+.mk-pairs > div {
+  display: grid;
+  gap: 6px 48px;
+  padding-block: 22px;
+  border-top: 1px solid var(--rule);
+}
+.mk-pairs > div:last-child {
+  border-bottom: 1px solid var(--rule);
+}
+.mk-dark .mk-pairs > div {
+  border-color: #363c43;
+}
+@media (min-width: 768px) {
+  .mk-pairs > div {
+    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+    padding-block: 26px;
+  }
 }
 
 .mk-list {
   display: grid;
   gap: 0.75rem;
-  margin: 0;
-  padding: 0;
   list-style: none;
 }
 .mk-list li {
   position: relative;
-  padding-left: 1.5rem;
-  line-height: 1.5;
+  padding-left: 1.75rem;
 }
 .mk-list li::before {
   content: "";
   position: absolute;
-  left: 0;
-  top: 0.55em;
-  width: 0.625rem;
-  height: 0.625rem;
-  background: var(--yellow);
-  border: 2px solid var(--ink);
+  left: 0.125rem;
+  top: 0.5em;
+  width: 0.75rem;
+  height: 0.4rem;
+  border: solid var(--ink);
+  border-width: 0 0 2px 2px;
+  transform: rotate(-45deg);
 }
 
-.mk-steps {
-  counter-reset: step;
-  display: grid;
-  gap: 0;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-@media (min-width: 900px) {
-  .mk-steps {
-    grid-template-columns: repeat(4, 1fr);
-  }
-}
-.mk-steps li {
-  counter-increment: step;
-  padding: 1.5rem 1.5rem 1.75rem 0;
-  border-top: 2px solid var(--ink);
-}
-@media (min-width: 900px) {
-  .mk-steps li + li {
-    padding-left: 1.5rem;
-    border-left: 2px solid var(--ink);
-  }
-}
-.mk-steps li::before {
-  content: counter(step);
+.mk-shot {
   display: block;
-  font-family: "IBM Plex Mono", ui-monospace, monospace;
-  font-size: 2.5rem;
-  font-weight: 500;
-  line-height: 1;
-  margin-bottom: 1rem;
-}
-
-.mk-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.mk-chips li {
-  padding: 0.375rem 0.75rem;
-  border: 2px solid var(--ink);
-  border-radius: 4px;
+  width: 100%;
+  height: auto;
+  border-radius: 12px;
   background: #fff;
-  font-weight: 600;
-  font-size: 0.9375rem;
+  box-shadow: 0 0 0 1px rgb(20 23 26 / 0.1), 0 30px 60px -30px rgb(20 23 26 / 0.35);
+}
+.mk-phone {
+  border: 7px solid var(--ink);
+  border-radius: 30px;
 }
 
 .mk-faq details {
-  border-top: 2px solid var(--ink);
+  border-top: 1px solid #cfd5d9;
 }
 .mk-faq details:last-child {
-  border-bottom: 2px solid var(--ink);
+  border-bottom: 1px solid #cfd5d9;
 }
 .mk-faq summary {
   display: flex;
   justify-content: space-between;
-  gap: 1rem;
+  align-items: center;
+  gap: 1.5rem;
   padding: 1.25rem 0;
   cursor: pointer;
   list-style: none;
-  font-size: 1.1875rem;
-  font-weight: 700;
+  font-size: 1.125rem;
+  font-weight: 620;
 }
 .mk-faq summary::-webkit-details-marker {
   display: none;
 }
 .mk-faq summary::after {
-  content: "+";
-  font-family: "IBM Plex Mono", ui-monospace, monospace;
-  font-size: 1.5rem;
-  line-height: 1;
+  content: "";
+  flex: none;
+  width: 0.6rem;
+  height: 0.6rem;
+  margin-right: 0.35rem;
+  border: solid var(--ink);
+  border-width: 0 2px 2px 0;
+  transform: translateY(-25%) rotate(45deg);
+  transition: transform 160ms ease;
 }
 .mk-faq details[open] summary::after {
-  content: "–";
+  transform: translateY(25%) rotate(225deg);
 }
 .mk-faq details > div {
-  padding: 0 2.5rem 1.5rem 0;
+  padding: 0 3rem 1.5rem 0;
   color: var(--ink-2);
-  line-height: 1.6;
-  max-width: 46rem;
+  max-width: 44rem;
 }
+
+/* ---------------------------------------------------------------- price calculator */
 
 .mk input[type="range"] {
   width: 100%;
+  height: 28px;
   accent-color: var(--ink);
+  cursor: pointer;
 }
 .mk-num {
-  width: 9rem;
-  height: 44px;
-  padding: 0 0.75rem;
-  border: 2px solid var(--ink);
-  border-radius: 6px;
+  width: 8.5rem;
+  height: 48px;
+  padding: 0 0.875rem;
+  border: 1.5px solid #868f97;
+  border-radius: 8px;
   font: inherit;
-  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
   background: #fff;
   color: var(--ink);
 }
+.mk-plans {
+  display: grid;
+  overflow: hidden;
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: 0 0 0 1px var(--rule);
+  list-style: none;
+}
+.mk-plans > li {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  padding: 28px;
+  border-top: 1px solid var(--rule);
+}
+.mk-plans > li:first-child {
+  border-top: 0;
+}
+.mk-plans > li[data-best="true"]::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 6px;
+  background: var(--yellow);
+}
+@media (min-width: 1024px) {
+  .mk-plans {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .mk-plans > li {
+    padding: 36px 32px 32px;
+    border-top: 0;
+    border-left: 1px solid var(--rule);
+  }
+  .mk-plans > li:first-child {
+    border-left: 0;
+  }
+}
 
 @media (prefers-reduced-motion: reduce) {
-  .mk-btn {
+  .mk-btn,
+  .mk-faq summary::after {
     transition: none;
-  }
-  .mk-btn:hover {
-    transform: none;
   }
 }

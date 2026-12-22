@@ -342,7 +342,7 @@ export class UsageService {
   async rollupAndPurge(batch = 5000): Promise<number> {
     let total = 0;
     for (;;) {
-      const moved = await this.db.asSystem(async (tx) => {
+      const moved = await this.db.asMaintenance(async (tx) => {
         const res = await tx.execute<{ n: number }>(sql`
           with old as (
             select id from radius_sessions

@@ -46,6 +46,18 @@ export function changelogSecurity(text: string): { security: boolean; cves: stri
   return { security: cves.length > 0 || /\bsecurity\b/i.test(text), cves };
 }
 
+/**
+ * Oldest versions without the holes attackers used against routers from September 2026
+ * (CVE-2026-86060, CVE-2026-67279, CVE-2026-67278). Holds even when no changelog was fetched yet.
+ */
+export function knownExploitable(version: string | null | undefined): boolean {
+  const v = parseVersion(version);
+  if (!v) return false;
+  if (v.major < 7) return compareVersions(version, '6.49.21') < 0;
+  if (v.major > 7) return false;
+  return compareVersions(version, v.minor === 23 ? '7.23.6' : '7.24.3') < 0;
+}
+
 export type UpdateStatus = 'up_to_date' | 'update_available' | 'security_update' | 'unsupported' | 'unknown';
 
 export interface ReleaseLite {
@@ -68,7 +80,7 @@ export function updateStatus(installed: string | null | undefined, channel: Rele
     return { status: 'up_to_date', latest };
   }
   const latest = newer.sort((a, b) => compareVersions(b.version, a.version))[0].version;
-  return { status: newer.some((r) => r.security) ? 'security_update' : 'update_available', latest };
+  return { status: knownExploitable(installed) || newer.some((r) => r.security) ? 'security_update' : 'update_available', latest };
 }
 
 /** Is local time (HH:MM in `tz`) inside [start, end)? Handles windows across midnight. */

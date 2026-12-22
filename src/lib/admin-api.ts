@@ -284,6 +284,9 @@ export interface CustomDomain {
   lastError: string | null;
   createdAt: string;
   cnameTarget: string;
+  /** TXT record that proves the domain belongs to this ISP. */
+  txtName: string;
+  txtValue: string;
   /** True when API has VERCEL_TOKEN + VERCEL_PROJECT_ID. */
   tlsAutomationConfigured: boolean;
   /** Outcome of last verify→Vercel attach (null if not attempted). */
@@ -310,7 +313,8 @@ export interface CollectionAccount {
     paystackSecretKey: { configured: boolean; last4: string | null };
     paystackWebhookSecret: { configured: boolean };
   };
-  callbackUrls: { stk: string; c2bValidation: string; c2bConfirmation: string; paystack: string };
+  /** Paystack accounts only: the address to paste into the Paystack dashboard. */
+  paystackWebhookUrl: string | null;
   c2bRegisteredAt: string | null;
   c2bLastError: string | null;
   isDefault: boolean;
@@ -471,7 +475,7 @@ export const adminApi = {
   updateCollectionAccount: (id: UUID, patch: Partial<CollectionAccountInput>) =>
     api.patch<CollectionAccount>(`/tenant/collection-accounts/${id}`, patch),
   registerC2b: (id: UUID) =>
-    api.post<{ ok: boolean; message: string; callbackUrls: CollectionAccount["callbackUrls"] }>(`/tenant/collection-accounts/${id}/register-c2b`),
+    api.post<{ ok: boolean; message: string }>(`/tenant/collection-accounts/${id}/register-c2b`),
   testCollectionAccount: (id: UUID) => api.post<{ ok: boolean; message: string }>(`/tenant/collection-accounts/${id}/test`),
   /** Create/update return the full, refreshed list. */
   listBankAccounts: () => api.list<BankAccount>("/tenant/bank-accounts"),

@@ -2,10 +2,10 @@ import type { PackageChannel } from '../database/schema';
 import { HttpStatus, Injectable, Logger } from '@nestjs/common';
 import { PackageCatalogService } from '../plans/package-catalog.service';
 import { PaymentRoutingService, stkAccountOf } from './payment-routing.service';
-import { and, desc, eq, gte, ilike, inArray, isNull, lte, or, sql, type SQL } from 'drizzle-orm';
+import { and, desc, eq, gt, gte, ilike, inArray, isNull, lte, ne, or, sql, type SQL } from 'drizzle-orm';
 import { DatabaseService, type Tx } from '../database/database.service';
 import { customers, invoices, payments, tenants, voucherRedemptions, type PaymentStatus } from '../database/schema';
-import { AppError, badRequest, conflict, forbidden, notFound } from '../common/errors';
+import { AppError, badRequest, conflict, forbidden, notFound, tooMany } from '../common/errors';
 import type { Principal, StaffPrincipal, SubscriberPrincipal } from '../common/principal';
 import { offsetOf, paged } from '../common/pagination';
 import { csvRow } from '../common/csv';
@@ -29,6 +29,11 @@ import { AlertsService } from '../alerts/alerts.service';
  */
 export const STK_QUERY_DELAYS_MS = [45_000, 120_000, 300_000, 900_000];
 export const STK_EXPIRY_MS = 16 * 60_000;
+/** How long the callback gets before "paid" from a status query is enough to credit. */
+const CALLBACK_WAIT_MS = 90_000;
+/** A prompt that expired while M-Pesa was down is asked about again, for a day. */
+export const STK_RECHECK_WINDOW_MS = 24 * 3_600_000;
+export const STK_RECHECK_MAX_QUERIES = 16;
 
 export interface InitiateInput {
   idempotencyKey: string;
@@ -66,6 +71,20 @@ export interface ListPaymentsQuery {
 
 const ACTIVE_TENANT_STATUSES = ['trial', 'active', 'past_due'];
 
+/** Unpaid prompts one phone may get in ten minutes: enough for mistakes, useless for harassment. */
+const MAX_UNPAID_PROMPTS = 5;
+
+async function assertPromptsAllowed(tx: Tx, tenantId: string, phone: string): Promise<void> {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`stk:${tenantId}:${phone}`}, 0))`);
+  const [{ n }] = await tx
+    .select({ n: sql<number>`count(*)::int` })
+    .from(payments)
+    .where(and(eq(payments.tenantId, tenantId), eq(payments.phone, phone), eq(payments.method, 'stk'), ne(payments.status, 'success'), gt(payments.createdAt, sql`now() - interval '10 minutes'`)));
+  if (n >= MAX_UNPAID_PROMPTS) throw tooMany('This phone has had several payment prompts already. Wait a few minutes, then try again.', 600);
+}
+
+export const phoneNotConfirmed = () => forbidden('Confirm this phone number with the code we send by SMS.', 'PHONE_NOT_CONFIRMED');
+
 @Injectable()
 export class PaymentsService {
   private readonly logger = new Logger(PaymentsService.name);
@@ -95,7 +114,7 @@ export class PaymentsService {
   // ------------------------------------------------------------------ STK
 
   /** `channel`: where a subscriber is buying (app by default; the captive portal passes 'portal'). */
-  async initiate(principal: SubscriberPrincipal | StaffPrincipal, input: InitiateInput, opts: { channel?: PackageChannel } = {}): Promise<PaymentDto> {
+  async initiate(principal: SubscriberPrincipal | StaffPrincipal, input: InitiateInput, opts: { channel?: PackageChannel; phoneVerified?: boolean } = {}): Promise<PaymentDto> {
     const tenantId = principal.tenantId;
     let customerId: string;
     if (principal.type === 'subscriber') {
@@ -142,6 +161,9 @@ export class PaymentsService {
         const credit = await this.billing.balance(tx, customerId);
         amount = Math.max(0, invoice.amount - Math.max(0, credit));
         if (amount === 0) {
+          // On the captive portal the M-Pesa prompt is what proves the phone. Nothing to pay means no
+          // prompt: without a code from that phone, anyone could type its number and use its credit.
+          if (opts.channel === 'portal' && !opts.phoneVerified) throw phoneNotConfirmed();
           // Fully covered by credit or a 100% voucher: settle without M-Pesa.
           const [p] = await tx
             .insert(payments)
@@ -177,6 +199,9 @@ export class PaymentsService {
       const route = await this.routing.resolve(tx, tenantId, { customerId, nasId: input.nasId });
       const account = stkAccountOf(route);
 
+      const phone = input.phone ?? customer.phone;
+      await assertPromptsAllowed(tx, tenantId, phone);
+
       const inserted = await tx
         .insert(payments)
         .values({
@@ -190,7 +215,7 @@ export class PaymentsService {
           method: 'stk',
           status: 'pending',
           amount,
-          phone: input.phone ?? customer.phone,
+          phone,
           accountReference: customer.accountNumber,
           idempotencyKey,
           description: invoice?.description ?? 'Account top-up',
@@ -295,13 +320,14 @@ export class PaymentsService {
     }
   }
 
-  /** Worker: poll Daraja for a processing STK payment. */
-  async queryStk(tenantId: string, paymentId: string): Promise<'final' | 'pending'> {
+  /** Worker: poll Daraja for a processing STK payment; `recheck` also asks about an expired one. */
+  async queryStk(tenantId: string, paymentId: string, recheck = false): Promise<'final' | 'pending'> {
     const payment = await this.db.withTenant(tenantId, async (tx) => {
       const [p] = await tx.select().from(payments).where(eq(payments.id, paymentId));
       return p;
     });
-    if (!payment || payment.status !== 'processing' || !payment.checkoutRequestId || !payment.collectionAccountId) return 'final';
+    const open = payment?.status === 'processing' || (recheck && payment?.status === 'expired');
+    if (!payment || !open || !payment.checkoutRequestId || !payment.collectionAccountId) return 'final';
     const row = await this.settings.getCollectionRow(tenantId, payment.collectionAccountId);
     if (row.type === 'paystack') return this.verifyPaystack(tenantId, payment, row);
     const account = asDarajaAccount(row);
@@ -321,15 +347,25 @@ export class PaymentsService {
     );
     if (result.resultCode === null) return 'pending';
     if (result.resultCode === '0') {
-      // Query success carries no receipt/amount: wait for the callback (or C2B confirmation) to credit.
-      await this.db.withTenant(tenantId, async (tx) => {
+      // The callback carries the M-Pesa code, so it gets a head start. After that Safaricom's own
+      // answer is proof enough: the customer paid and must not wait for a callback that was lost.
+      // A callback or C2B confirmation that still arrives only adds its code.
+      const credit = Date.now() - payment.createdAt.getTime() >= CALLBACK_WAIT_MS;
+      const outcome = await this.db.withTenant(tenantId, async (tx) => {
         const p = await this.ledger.lock(tx, paymentId);
-        if (p) await this.ledger.event(tx, p, 'query_success', p.status, { resultDesc: result.resultDesc });
+        if (!p) return null;
+        await this.ledger.event(tx, p, 'query_success', p.status, { resultDesc: result.resultDesc });
+        return credit ? this.ledger.confirm(tx, paymentId, { amountReceived: p.amount, raw: { confirmedBy: 'stk_query' } }) : null;
       });
-      return 'pending';
+      if (outcome) await this.ledger.notifyCredited(outcome);
+      return credit ? 'final' : 'pending';
     }
     const status = result.resultCode === '1032' ? 'cancelled' : 'failed';
-    await this.db.withTenant(tenantId, (tx) => this.ledger.fail(tx, paymentId, status, result.resultDesc || `Result ${result.resultCode}`));
+    await this.db.withTenant(tenantId, async (tx) => {
+      await this.ledger.fail(tx, paymentId, status, result.resultDesc || `Result ${result.resultCode}`);
+      // Answered: stop asking about an expired prompt.
+      if (payment.status === 'expired') await tx.update(payments).set({ queryAttempts: STK_RECHECK_MAX_QUERIES }).where(eq(payments.id, paymentId));
+    });
     return 'final';
   }
 

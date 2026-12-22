@@ -125,6 +125,8 @@ export const legacyPayments = pgTable(
     createdAt: createdAt(),
   },
   (t) => [
+    index('legacy_payments_import_run_id_fk_idx').on(t.importRunId),
+    index('legacy_payments_customer_id_fk_idx').on(t.customerId),
     index('legacy_payments_customer_idx').on(t.tenantId, t.customerId, t.paidAt),
     uniqueIndex('legacy_payments_ref_uq').on(t.tenantId, t.sourceSystem, t.externalRef).where(sql`external_ref is not null`),
   ],

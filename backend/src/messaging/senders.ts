@@ -73,6 +73,10 @@ export class SmtpEmail extends EmailSender {
     host: env.SMTP_HOST,
     port: env.SMTP_PORT,
     secure: env.SMTP_SECURE,
+    // Nodemailer's defaults wait minutes for a dead mail server.
+    connectionTimeout: 10_000,
+    greetingTimeout: 10_000,
+    socketTimeout: 20_000,
     auth: env.SMTP_USER ? { user: env.SMTP_USER, pass: env.SMTP_PASS } : undefined,
   });
   async send(msg: EmailMessage): Promise<void> {

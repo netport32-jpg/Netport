@@ -44,14 +44,14 @@ jobs:
           [[ "$KEY_NAME" =~ ^[A-Z0-9_]{1,40}$ ]] || { echo "Bad key name"; exit 1; }
           [[ -n "$API_URL" ]] || { echo "Set the NETPORT_API_URL repository variable"; exit 1; }
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
         with:
           distribution: temurin
           java-version: "17"
 
-      - uses: android-actions/setup-android@v3
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3.2.2
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "22"
 
@@ -86,7 +86,7 @@ jobs:
           bubblewrap build --skipPwaValidation --manifest=./twa-manifest.json
           rm -f android.keystore
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ${{ inputs.slug }}-android
           path: |

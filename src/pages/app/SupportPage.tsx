@@ -3,9 +3,9 @@ import { Link } from "react-router-dom";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  ArrowLeft, MessageCircle, Phone, Mail, Loader2, Send, CheckCircle2, Clock,
+  ArrowLeft, MessageCircle, Phone, Mail, Loader2, Send, CheckCircle2, Clock, ChevronRight,
 } from "lucide-react";
-import * as Icons from "lucide-react";
+import { categoryIcon } from "@/components/customer/category-icons";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -155,13 +155,13 @@ export default function SupportPage() {
             className="flex items-center gap-3 rounded-xl border border-primary/30 bg-primary/5 p-4 transition-colors hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-primary text-primary-foreground">
-              <Icons.MessageCircle className="h-5 w-5" aria-hidden />
+              <MessageCircle className="h-5 w-5" aria-hidden />
             </span>
             <span className="min-w-0 flex-1">
               <span className="block font-semibold">Chat with us</span>
               <span className="block text-sm text-muted-foreground">Quick answers, payments and fault checks, any time.</span>
             </span>
-            <Icons.ChevronRight className="h-5 w-5 text-muted-foreground" aria-hidden />
+            <ChevronRight className="h-5 w-5 text-muted-foreground" aria-hidden />
           </Link>
           {(wa || phone || email) && (
             <section className="grid gap-3 sm:grid-cols-3">
@@ -275,7 +275,7 @@ export default function SupportPage() {
           ) : (
             <div className="grid gap-3 sm:grid-cols-2">
               {activeCategories.map((c) => {
-                const Icon = ((Icons as unknown) as Record<string, typeof MessageCircle>)[c.icon] ?? MessageCircle;
+                const Icon = categoryIcon(c.icon);
                 return (
                   <button
                     key={c.id}

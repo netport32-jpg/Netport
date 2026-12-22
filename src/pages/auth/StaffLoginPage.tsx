@@ -1,10 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { ArrowRight } from "lucide-react";
 import {
   currentTenantSlug,
   errorMessage,
-  getCaptchaConfig,
   isApiError,
   platformLogin,
   rememberTenantSlug,
@@ -16,10 +15,8 @@ import { isSignInStep, type Session, type SignInStep } from "@/lib/types";
 import { SignInSteps } from "@/components/auth/SignInSteps";
 import { detectHostContext, isTenantSurface } from "@/lib/tenant-host";
 import { safeRedirect } from "@/components/auth/guards";
-import { TurnstileWidget } from "@/components/auth/TurnstileWidget";
+import { useCaptcha } from "@/components/auth/useCaptcha";
 import { AuthHeading, Field, FormError, SubmitButton } from "./shared";
-
-const viteCaptchaSiteKey = (import.meta.env.VITE_CAPTCHA_SITE_KEY as string | undefined)?.trim() || null;
 
 /**
  * Email-first sign-in for ISP staff (`variant="staff"`) and NetPort platform owners
@@ -45,54 +42,33 @@ export default function StaffLoginPage({ variant = "staff" }: { variant?: "staff
   const [error, setError] = useState<string | null>(null);
   const [unverified, setUnverified] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [captchaEnabled, setCaptchaEnabled] = useState(false);
-  const [captchaSiteKey, setCaptchaSiteKey] = useState<string | null>(viteCaptchaSiteKey);
-  const [captchaToken, setCaptchaToken] = useState<string | null>(null);
+  const captcha = useCaptcha();
 
   useEffect(() => {
     if (queryTenant && /^[a-z0-9-]{2,40}$/.test(queryTenant)) rememberTenantSlug(queryTenant);
   }, [queryTenant]);
 
-  useEffect(() => {
-    let cancelled = false;
-    void getCaptchaConfig()
-      .then((cfg) => {
-        if (cancelled) return;
-        setCaptchaEnabled(cfg.enabled && cfg.provider === "turnstile");
-        setCaptchaSiteKey(cfg.siteKey || viteCaptchaSiteKey);
-      })
-      .catch(() => {
-        /* keep vite fallback; captcha optional until API is up */
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  const onCaptchaToken = useCallback((token: string | null) => setCaptchaToken(token), []);
-
   /** Known only on a tenant host or from an invite deep link; otherwise the email finds it. */
   const slug = initialSlug ?? undefined;
-  const needCaptcha = captchaEnabled && !!captchaSiteKey;
 
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     setUnverified(false);
     if (!email || !password) return setError("Enter your email and password");
-    if (needCaptcha && !captchaToken) return setError("Complete the captcha and try again");
+    if (captcha.missing) return setError("Complete the captcha and try again");
     setBusy(true);
     try {
       const result = isPlatform
-        ? await platformLogin(email.trim(), password, captchaToken ?? undefined)
-        : await staffLogin(email.trim(), password, slug, captchaToken ?? undefined);
+        ? await platformLogin(email.trim(), password, captcha.token)
+        : await staffLogin(email.trim(), password, slug, captcha.token);
       setPassword("");
       if (isSignInStep(result)) setNext(result);
       else finish(result);
     } catch (err) {
       if (isApiError(err) && err.code === "EMAIL_NOT_VERIFIED") setUnverified(true);
       setError(errorMessage(err, "Invalid email or password"));
-      setCaptchaToken(null);
+      captcha.reset();
     } finally {
       setBusy(false);
     }
@@ -111,7 +87,7 @@ export default function StaffLoginPage({ variant = "staff" }: { variant?: "staff
         onSession={finish}
         onRestart={(reason) => {
           setNext(null);
-          setCaptchaToken(null);
+          captcha.reset();
           setError(reason ?? null);
         }}
       />
@@ -146,7 +122,7 @@ export default function StaffLoginPage({ variant = "staff" }: { variant?: "staff
           value={password}
           onChange={(e) => setPassword(e.target.value)}
         />
-        {needCaptcha && captchaSiteKey && <TurnstileWidget siteKey={captchaSiteKey} onToken={onCaptchaToken} />}
+        {captcha.widget}
         <FormError message={error} />
         {unverified && (
           <button type="button" onClick={onResend} className="text-sm font-medium text-primary hover:underline">

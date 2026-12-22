@@ -85,6 +85,8 @@ export const tickets = pgTable(
     updatedAt: updatedAt(),
   },
   (t) => [
+    index('tickets_incident_id_fk_idx').on(t.incidentId),
+    index('tickets_customer_id_fk_idx').on(t.customerId),
     index('tickets_incident_idx').on(t.tenantId, t.incidentId).where(sql`incident_id is not null`),
     index('tickets_tenant_status_idx').on(t.tenantId, t.status, t.createdAt),
     index('tickets_customer_idx').on(t.tenantId, t.customerId),
@@ -131,7 +133,7 @@ export const notifications = pgTable(
     createdAt: createdAt(),
   },
   (t) => [
-    index('notifications_customer_idx').on(t.tenantId, t.customerId, t.createdAt),
+    index('notifications_customer_idx').on(t.customerId, t.createdAt),
     uniqueIndex('notifications_dedupe_uq').on(t.tenantId, t.dedupeKey),
   ],
 );

@@ -128,3 +128,7 @@ Broadcasts never claim “sent” without a sender. If SMS was requested but no 
 - Multi-provider SMS webhooks / arbitrary BYO gateways  
 - M-Pesa STK auto top-up for SMS credits (manual platform credit in v1)  
 - DLR / delivery-report reconciliation UI  
+
+## Slow providers
+
+One-time codes are sent after the database transaction commits, and mail connections give up after 10 to 20 seconds, so a slow SMS or mail provider cannot use up the database connections that payments need.

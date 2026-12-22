@@ -467,7 +467,7 @@ export class RouterOnboardingService {
   /** Retention: drops raw heartbeat samples older than the configured window. */
   async pruneHeartbeats(): Promise<number> {
     const cutoff = new Date(Date.now() - env.ROUTER_HEARTBEAT_RETENTION_DAYS * 86_400_000);
-    const res = await this.db.asSystem((tx) => tx.delete(routerHeartbeats).where(lt(routerHeartbeats.receivedAt, cutoff)).returning({ id: routerHeartbeats.id }));
+    const res = await this.db.asMaintenance((tx) => tx.delete(routerHeartbeats).where(lt(routerHeartbeats.receivedAt, cutoff)).returning({ id: routerHeartbeats.id }));
     return res.length;
   }
 }

@@ -122,13 +122,10 @@ export class SignInService {
   }
 
   async chooseWorkspace(token: string, slug: string): Promise<SignInOutcome> {
-    const ch = await this.mfa.getChallenge(token, 'workspace');
+    const ch = await this.mfa.attemptChallenge(token, 'workspace');
     const list = (ch.data.candidates ?? []) as { tenantId: string; staffId: string; slug: string }[];
     const pick = list.find((c) => c.slug === slug);
-    if (!pick) {
-      await this.mfa.failChallenge(ch.id);
-      throw forbidden('Choose one of the workspaces listed', 'WORKSPACE_NOT_ALLOWED');
-    }
+    if (!pick) throw forbidden('Choose one of the workspaces listed', 'WORKSPACE_NOT_ALLOWED');
     if (!(await this.mfa.consumeChallenge(ch.id))) throw unauthorized('This sign-in expired. Start again.', 'CHALLENGE_EXPIRED');
     const [user] = await this.db.withTenant(pick.tenantId, (tx) => tx.select().from(staffUsers).where(eq(staffUsers.id, pick.staffId)).limit(1));
     if (!user) throw unauthorized('This sign-in expired. Start again.', 'CHALLENGE_EXPIRED');
@@ -139,9 +136,6 @@ export class SignInService {
     if (user.status === 'suspended') throw forbidden('Your account is suspended', 'ACCOUNT_SUSPENDED');
     if (user.status !== 'active') throw forbidden('Accept your invitation first', 'INVITE_PENDING');
     if (!user.emailVerifiedAt) throw forbidden('Verify your email address to continue', 'EMAIL_NOT_VERIFIED');
-    await this.db.withTenant(user.tenantId, (tx) =>
-      tx.update(staffUsers).set({ failedLoginCount: 0, lockedUntil: null }).where(eq(staffUsers.id, user.id)),
-    );
     return this.secondStep({ type: 'staff', id: user.id, tenantId: user.tenantId }, user.mfaGraceUntil);
   }
 
@@ -183,7 +177,6 @@ export class SignInService {
       throw unauthorized('Incorrect email or password', 'INVALID_CREDENTIALS');
     }
     if (user.status !== 'active') throw forbidden('Account disabled', 'ACCOUNT_DISABLED');
-    await this.db.asSystem((tx) => tx.update(platformUsers).set({ failedLoginCount: 0, lockedUntil: null }).where(eq(platformUsers.id, user.id)));
     return this.secondStep({ type: 'platform_owner', id: user.id, tenantId: null }, user.mfaGraceUntil);
   }
 
@@ -230,12 +223,15 @@ export class SignInService {
   }
 
   async verifyMfa(token: string, proof: MfaProof): Promise<SignInOutcome> {
-    const ch = await this.mfa.getChallenge(token, 'mfa');
+    const ch = await this.mfa.attemptChallenge(token, 'mfa');
+    await this.assertNotLocked(ch.subject);
     let method: MfaMethod;
     try {
       method = await this.mfa.verify(ch.subject, proof);
     } catch (err) {
-      await this.mfa.failChallenge(ch.id);
+      // Counts toward the account lock, like a wrong password: whoever knows the password must
+      // not be able to try codes by starting the sign-in over and over.
+      await this.withUser(ch.subject, (tx, table) => this.recordFailure(tx, table, ch.subject.id, 0));
       await this.audit.record({
         action: 'security.mfa_failed',
         targetType: this.targetType(ch.subject),
@@ -262,14 +258,8 @@ export class SignInService {
   }
 
   async enrollTotpConfirm(token: string, factorId: string, code: string): Promise<SignInOutcome> {
-    const ch = await this.mfa.getChallenge(token, 'enroll');
-    let codes: string[] | null;
-    try {
-      ({ recoveryCodes: codes } = await this.mfa.confirmTotp(ch.subject, factorId, code));
-    } catch (err) {
-      await this.mfa.failChallenge(ch.id);
-      throw err;
-    }
+    const ch = await this.mfa.attemptChallenge(token, 'enroll');
+    const { recoveryCodes: codes } = await this.mfa.confirmTotp(ch.subject, factorId, code);
     return this.finishEnrolment(ch, 'totp', codes);
   }
 
@@ -280,14 +270,8 @@ export class SignInService {
   }
 
   async enrollPasskeyVerify(token: string, challengeId: string, response: RegistrationResponseJSON, label?: string): Promise<SignInOutcome> {
-    const ch = await this.mfa.getChallenge(token, 'enroll');
-    let codes: string[] | null;
-    try {
-      ({ recoveryCodes: codes } = await this.mfa.verifyPasskeyRegistration(ch.subject, challengeId, response, label));
-    } catch (err) {
-      await this.mfa.failChallenge(ch.id);
-      throw err;
-    }
+    const ch = await this.mfa.attemptChallenge(token, 'enroll');
+    const { recoveryCodes: codes } = await this.mfa.verifyPasskeyRegistration(ch.subject, challengeId, response, label);
     return this.finishEnrolment(ch, 'passkey', codes);
   }
 
@@ -307,14 +291,20 @@ export class SignInService {
 
   // ----------------------------------------------------------------- helpers
 
+  private withUser<T>(who: MfaSubject, fn: (tx: Tx, table: typeof staffUsers | typeof platformUsers) => Promise<T>): Promise<T> {
+    return who.type === 'staff' ? this.db.withTenant(who.tenantId!, (tx) => fn(tx, staffUsers)) : this.db.asSystem((tx) => fn(tx, platformUsers));
+  }
+
+  private async assertNotLocked(who: MfaSubject): Promise<void> {
+    const [u] = await this.withUser(who, (tx, table) => tx.select({ lockedUntil: table.lockedUntil }).from(table).where(eq(table.id, who.id)).limit(1));
+    if (u?.lockedUntil && u.lockedUntil > new Date()) throw tooMany('Account temporarily locked after failed attempts', Math.ceil((u.lockedUntil.getTime() - Date.now()) / 1000));
+  }
+
   /** Issues the session, records the sign-in and warns the person about a new browser. */
   private async finish(who: MfaSubject, proof: SessionProof): Promise<IssuedSession> {
     const session = await this.sessions.issue(who.type, who.id, who.tenantId, undefined, proof);
-    if (who.type === 'staff') {
-      await this.db.withTenant(who.tenantId!, (tx) => tx.update(staffUsers).set({ lastLoginAt: new Date() }).where(eq(staffUsers.id, who.id)));
-    } else {
-      await this.db.asSystem((tx) => tx.update(platformUsers).set({ lastLoginAt: new Date() }).where(eq(platformUsers.id, who.id)));
-    }
+    // Failures are forgiven only here, after every factor was right.
+    await this.withUser(who, (tx, table) => tx.update(table).set({ lastLoginAt: new Date(), failedLoginCount: 0, lockedUntil: null }).where(eq(table.id, who.id)));
     await this.audit.record({
       action: 'security.login',
       targetType: this.targetType(who),
@@ -394,13 +384,16 @@ export class SignInService {
 
   /** Returns true when this failure triggered a lockout. */
   private async recordFailure(tx: Tx, table: typeof staffUsers | typeof platformUsers, id: string, previous: number): Promise<boolean> {
-    const count = previous + 1;
-    const locked = count >= LOCK_AFTER_FAILURES;
-    await tx
+    // Counted in the database: guesses sent at the same moment must each count.
+    const [row] = await tx
       .update(table)
-      .set({ failedLoginCount: count, lockedUntil: locked ? new Date(Date.now() + LOCK_MINUTES * 60_000) : null })
-      .where(eq(table.id, id));
-    return locked;
+      .set({
+        failedLoginCount: sql`${table.failedLoginCount} + 1`,
+        lockedUntil: sql`case when ${table.failedLoginCount} + 1 >= ${LOCK_AFTER_FAILURES} then now() + make_interval(mins => ${LOCK_MINUTES}) end`,
+      })
+      .where(eq(table.id, id))
+      .returning({ count: table.failedLoginCount });
+    return (row?.count ?? previous + 1) >= LOCK_AFTER_FAILURES;
   }
 }
 

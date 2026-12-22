@@ -97,6 +97,7 @@ export const equipmentItems = pgTable(
     updatedAt: updatedAt(),
   },
   (t) => [
+    index('equipment_items_customer_id_fk_idx').on(t.customerId),
     uniqueIndex('equipment_serial_uq').on(t.tenantId, t.serial).where(sql`${t.serial} is not null`),
     index('equipment_status_idx').on(t.tenantId, t.status),
     index('equipment_customer_idx').on(t.customerId).where(sql`${t.customerId} is not null`),

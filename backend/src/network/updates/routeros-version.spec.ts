@@ -1,4 +1,4 @@
-import { changelogSecurity, compareVersions, inWindow, parseNewest, parseVersion, sameVersion, updateStatus } from './routeros-version';
+import { changelogSecurity, compareVersions, inWindow, parseNewest, parseVersion, sameVersion, updateStatus, knownExploitable } from './routeros-version';
 
 describe('RouterOS versions', () => {
   it('parses heartbeat and release forms', () => {
@@ -38,6 +38,12 @@ describe('RouterOS versions', () => {
     expect(updateStatus('7.24.8', stable)).toEqual({ status: 'security_update', latest: '7.25.3' });
     expect(updateStatus('6.49.10', stable)).toEqual({ status: 'unsupported', latest: null });
     expect(updateStatus(null, stable)).toEqual({ status: 'unknown', latest: null });
+  });
+
+  it('flags versions that attackers are known to break into, whatever the changelog says', () => {
+    for (const v of ['7.16.2', '7.22.9', '7.23.5', '7.24', '7.24.2', '6.49.20']) expect(knownExploitable(v)).toBe(true);
+    for (const v of ['7.23.6', '7.24.3', '7.25.1', '6.49.21', null]) expect(knownExploitable(v)).toBe(false);
+    expect(updateStatus('7.24.2', [{ version: '7.24.3', security: false }]).status).toBe('security_update');
   });
 
   it('checks the maintenance window in local time, across midnight too', () => {

@@ -22,9 +22,22 @@ It runs three things:
    ListenPort = 51820
    PrivateKey = $(cat /etc/wireguard/hub.key)
    SaveConfig = true
+   # Routers of different ISPs must never reach each other, only this hub.
+   PostUp = iptables -I FORWARD -i wg0 -j DROP
+   PostDown = iptables -D FORWARD -i wg0 -j DROP
    CONF
    systemctl enable --now wg-quick@wg0
    ```
+   A router may only use RADIUS and ping on the hub, nothing else that runs there. Allow your own SSH address first, or you lock yourself out:
+   ```sh
+   ufw default deny incoming
+   ufw allow from <your IP> to any port 22 proto tcp
+   ufw allow 51820/udp
+   ufw allow in on wg0 to any port 1812,1813 proto udp
+   ufw allow from <API egress IP> to any port 443 proto tcp
+   ufw enable
+   ```
+   ufw lets ping through by default. Sign in with SSH keys only, and turn on automatic updates (`apt install unattended-upgrades`).
 3. **Secrets**: generate two 48-character tokens (`openssl rand -hex 24`):
    - `NETPORT_HUB_TOKEN` = the API's `HUB_API_TOKEN` (hub → API).
    - `HUB_CONTROL_TOKEN` = the API's `VPN_RELAY_TOKEN` (API → hub).
@@ -59,5 +72,5 @@ cd hub/service && node --test                                  # validation / SS
 ## Failure behaviour
 
 - **One hub down**: people online stay online. New logins go to the other hub; suspends and router calls from NetPort switch over too.
-- **API down, hub up**: the control service answers FreeRADIUS from its cache (`127.0.0.1:8788`). Someone who logged in before gets in again for as long as their package was paid when last checked; everyone else gets no answer and the router retries. Accounting is kept and sent later with its original time. Logins are cached in the `hub-cache` volume, encrypted with a key made from `HUB_CONTROL_TOKEN`. `GET /healthz` shows `"api": false` while this is happening.
+- **API down, hub up**: the control service answers FreeRADIUS from its cache (`127.0.0.1:8788`). Someone who logged in before gets in again for as long as their package was paid when last checked; everyone else gets no answer and the router retries. Accounting is kept and sent later with its original time (session updates always go in batches, every 10 seconds). Logins are cached in the `hub-cache` volume, encrypted with a key made from `HUB_CONTROL_TOKEN`. `GET /healthz` shows `"api": false` while this is happening.
 - **No hub reachable**: after 3 minutes the router lets in paid-up customers from the list it saved (refreshed every 6 hours), and drops that list as soon as a hub answers. Vouchers and packages with fixed hours wait. A suspension made during the outage takes effect when the hub is back.

@@ -1,11 +1,13 @@
-import { Body, Controller, Get, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Post, Query, Req } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { z } from 'zod';
 import { env } from '../config/env';
 import { Public } from '../common/decorators';
 import { forbidden } from '../common/errors';
 import { zBody, zEmail, zPassword, zPhone, zSlug } from '../common/zod.pipe';
+import type { Request } from 'express';
 import { AuthService } from '../auth/auth.service';
+import { CaptchaService } from '../auth/captcha.service';
 import { hashPassword } from '../auth/passwords';
 import { AuditService } from '../audit/audit.service';
 import { ProvisioningService } from './provisioning.service';
@@ -19,6 +21,7 @@ const signupSchema = z
     ownerPhone: zPhone,
     password: zPassword,
     country: z.string().trim().length(2).toUpperCase().default('KE'),
+    captchaToken: z.string().trim().min(1).max(2048).optional(),
     acceptTerms: z.literal(true, { message: 'You must accept the terms' }),
   })
   .strict();
@@ -33,6 +36,7 @@ export class OnboardingController {
     private readonly provisioning: ProvisioningService,
     private readonly auth: AuthService,
     private readonly audit: AuditService,
+    private readonly captcha: CaptchaService,
   ) {}
 
   @Public()
@@ -48,8 +52,9 @@ export class OnboardingController {
   @Public()
   @Throttle({ default: { limit: 3, ttl: 60_000 } })
   @Post('signup')
-  async signup(@Body(zBody(signupSchema)) body: z.infer<typeof signupSchema>) {
+  async signup(@Req() req: Request, @Body(zBody(signupSchema)) body: z.infer<typeof signupSchema>) {
     if (!env.SIGNUP_ENABLED) throw forbidden('Self-service signup is currently closed', 'SIGNUP_CLOSED');
+    await this.captcha.verify(body.captchaToken, req.ip);
     const result = await this.provisioning.provision({
       name: body.companyName,
       slug: body.slug,

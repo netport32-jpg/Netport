@@ -60,6 +60,10 @@ export const voucherRedemptions = pgTable(
     redeemedAt: createdAt(),
   },
   (t) => [
+    index('voucher_redemptions_payment_id_fk_idx').on(t.paymentId),
+    index('voucher_redemptions_invoice_id_fk_idx').on(t.invoiceId),
+    index('voucher_redemptions_customer_id_fk_idx').on(t.customerId),
+    index('voucher_redemptions_voucher_id_fk_idx').on(t.voucherId),
     index('voucher_redemptions_voucher_idx').on(t.tenantId, t.voucherId),
     index('voucher_redemptions_customer_idx').on(t.tenantId, t.customerId),
   ],
@@ -110,6 +114,8 @@ export const referrals = pgTable(
     createdAt: createdAt(),
   },
   (t) => [
+    index('referrals_referee_customer_id_fk_idx').on(t.refereeCustomerId),
+    index('referrals_referrer_customer_id_fk_idx').on(t.referrerCustomerId),
     uniqueIndex('referrals_tenant_code_uq').on(t.tenantId, sql`upper(${t.code})`),
     index('referrals_referrer_idx').on(t.tenantId, t.referrerCustomerId),
   ],
@@ -133,7 +139,8 @@ export const referralRewards = pgTable(
     expiresAt: ts('expires_at'),
     createdAt: createdAt(),
   },
-  (t) => [uniqueIndex('referral_rewards_referral_uq').on(t.referralId)],
+  (t) => [
+    index('referral_rewards_customer_id_fk_idx').on(t.customerId),uniqueIndex('referral_rewards_referral_uq').on(t.referralId)],
 );
 
 /**
@@ -205,6 +212,7 @@ export const campaignEvents = pgTable(
     createdAt: createdAt(),
   },
   (t) => [
+    index('campaign_events_campaign_id_fk_idx').on(t.campaignId),
     index('campaign_events_campaign_idx').on(t.tenantId, t.campaignId, t.event),
     uniqueIndex('campaign_events_offer_notified_uq')
       .on(t.tenantId, t.campaignId, t.customerId)
@@ -233,6 +241,7 @@ export const feedbackRequests = pgTable(
     createdAt: createdAt(),
   },
   (t) => [
+    index('feedback_requests_customer_id_fk_idx').on(t.customerId),
     index('feedback_requests_customer_idx').on(t.tenantId, t.customerId, t.status),
     uniqueIndex('feedback_requests_ticket_uq')
       .on(t.tenantId, t.subjectType, t.subjectId)
@@ -263,6 +272,7 @@ export const feedbackResponses = pgTable(
     submittedAt: createdAt(),
   },
   (t) => [
+    index('feedback_responses_customer_id_fk_idx').on(t.customerId),
     index('feedback_responses_tenant_idx').on(t.tenantId, t.submittedAt),
     index('feedback_responses_staff_idx').on(t.tenantId, t.staffId, t.submittedAt),
     uniqueIndex('feedback_responses_request_uq').on(t.requestId),

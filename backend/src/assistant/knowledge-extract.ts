@@ -1,3 +1,5 @@
+import { Worker } from 'node:worker_threads';
+import { inflateRawSync } from 'node:zlib';
 import axios from 'axios';
 import { assertSafeUrl, guardedHttpAgent, guardedHttpsAgent, OutboundBlockedError } from '../common/outbound';
 
@@ -29,7 +31,7 @@ export function cleanText(s: string): string {
  * enough context to answer from. A very long paragraph is cut on sentence ends.
  */
 export function chunkText(text: string, size = CHUNK_CHARS): string[] {
-  const parts = text.split(/\n{2,}/).flatMap((p) => (p.length <= size ? [p] : p.match(new RegExp(`[^]{1,${size}}(?:[.!?](?=\\s)|$|\\s)`, 'g')) ?? [p]));
+  const parts = text.split(/\n{2,}/).flatMap((p) => cutLong(p, size));
   const out: string[] = [];
   let cur = '';
   for (const raw of parts) {
@@ -45,16 +47,72 @@ export function chunkText(text: string, size = CHUNK_CHARS): string[] {
   return out;
 }
 
-/** Readable text from an HTML page: drop scripts, styles, navigation chrome and tags. */
+/** Pieces of at most `size`, cut after a sentence, else at a space, else anywhere. Loses nothing. */
+function cutLong(text: string, size: number): string[] {
+  const out: string[] = [];
+  let at = 0;
+  while (text.length - at > size) {
+    const window = text.slice(at, at + size);
+    const sentence = Math.max(window.lastIndexOf('. '), window.lastIndexOf('! '), window.lastIndexOf('? '));
+    const space = window.lastIndexOf(' ');
+    const cut = sentence > size / 2 ? sentence + 1 : space > 0 ? space : size;
+    out.push(text.slice(at, at + cut));
+    at += cut;
+  }
+  out.push(text.slice(at));
+  return out;
+}
+
+/** Elements whose content is never part of the page's text. */
+const DROP = new Set(['script', 'style', 'noscript', 'svg', 'iframe', 'template', 'nav', 'footer', 'header', 'form']);
+const LINE_BREAK = new Set(['br', '/p', '/div', '/li', '/h1', '/h2', '/h3', '/h4', '/h5', '/h6', '/tr', '/section', '/article']);
+
+/**
+ * Readable text from an HTML page: drop scripts, styles, navigation chrome and tags. One pass from
+ * left to right, never going back: pages come from strangers, and a pattern that re-scans the rest
+ * of the document at every `<` can be made to run for hours.
+ */
 export function htmlToText(html: string): { title: string; text: string } {
-  const title = (/<title[^>]*>([^<]{1,200})<\/title>/i.exec(html)?.[1] ?? '').trim();
-  const body = html
-    .replace(/<(script|style|noscript|svg|iframe|template|nav|footer|header|form)\b[^]*?<\/\1>/gi, ' ')
-    .replace(/<!--[^]*?-->/g, ' ')
-    .replace(/<(br|\/p|\/div|\/li|\/h[1-6]|\/tr|\/section|\/article)\b[^>]*>/gi, '\n')
-    .replace(/<li\b[^>]*>/gi, '\n• ')
-    .replace(/<[^>]+>/g, ' ');
-  return { title: decodeEntities(title), text: cleanText(decodeEntities(body)) };
+  const lower = html.toLowerCase();
+  // Where each closing tag next appears; a tag that is never closed is looked for only once.
+  const missing = new Set<string>();
+  const find = (needle: string, from: number): number => {
+    if (missing.has(needle)) return -1;
+    const at = lower.indexOf(needle, from);
+    if (at < 0) missing.add(needle);
+    return at;
+  };
+  const out: string[] = [];
+  let title = '';
+  let i = 0;
+  while (i < html.length) {
+    const open = find('<', i);
+    if (open < 0) {
+      out.push(html.slice(i));
+      break;
+    }
+    out.push(html.slice(i, open), ' ');
+    if (lower.startsWith('<!--', open)) {
+      const end = find('-->', open + 4);
+      if (end < 0) break;
+      i = end + 3;
+      continue;
+    }
+    const close = find('>', open + 1);
+    if (close < 0) break;
+    const name = /^\/?[a-z][a-z0-9]{0,15}/.exec(lower.slice(open + 1, open + 18))?.[0] ?? '';
+    i = close + 1;
+    if (DROP.has(name)) {
+      const end = find(`</${name}`, i);
+      if (end >= 0) i = Math.max(i, (find('>', end) + 1) || html.length);
+    } else if (name === 'title') {
+      const end = find('</title', i);
+      if (end >= 0 && !title) title = html.slice(i, Math.min(end, i + 200)).trim();
+      if (end >= 0) i = end;
+    } else if (LINE_BREAK.has(name)) out.push('\n');
+    else if (name === 'li') out.push('\n• ');
+  }
+  return { title: decodeEntities(title), text: cleanText(decodeEntities(out.join(''))) };
 }
 
 function decodeEntities(s: string): string {
@@ -86,15 +144,77 @@ export function sniffDocument(name: string, buf: Buffer): DocKind {
   throw new KnowledgeError('Upload a PDF, Word (.docx), text, Markdown or CSV file');
 }
 
-interface UnpdfModule {
-  getDocumentProxy(data: Uint8Array): Promise<unknown>;
-  extractText(pdf: unknown, opts: { mergePages: true }): Promise<{ totalPages: number; text: string }>;
+/** What a document may unpack to. A 5 MB upload can hold gigabytes of repeated bytes. */
+const MAX_UNPACKED_BYTES = 40 * 1024 * 1024;
+const EXTRACT_TIMEOUT_MS = 20_000;
+
+/** Unpacks every part of a zip against one budget before a library that has none opens it. */
+export function assertZipIsSmall(buf: Buffer): void {
+  const tooLarge = () => new KnowledgeError('That document is too large once opened');
+  const eocd = buf.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+  if (eocd < 0 || eocd + 22 > buf.length) throw new KnowledgeError('That Word file is damaged');
+  let at = buf.readUInt32LE(eocd + 16);
+  let left = MAX_UNPACKED_BYTES;
+  for (let n = 0; at + 46 <= buf.length && buf.readUInt32LE(at) === 0x02014b50; n++) {
+    if (n > 2_000) throw tooLarge();
+    const method = buf.readUInt16LE(at + 10);
+    const size = buf.readUInt32LE(at + 20);
+    const local = buf.readUInt32LE(at + 42);
+    if (local + 30 > buf.length) throw new KnowledgeError('That Word file is damaged');
+    const start = local + 30 + buf.readUInt16LE(local + 26) + buf.readUInt16LE(local + 28);
+    if (method === 8) {
+      try {
+        left -= inflateRawSync(buf.subarray(start, start + size), { maxOutputLength: Math.max(1, left) }).length;
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'ERR_BUFFER_TOO_LARGE') throw tooLarge();
+        throw new KnowledgeError('That Word file is damaged');
+      }
+    } else left -= size;
+    if (left <= 0) throw tooLarge();
+    at += 46 + buf.readUInt16LE(at + 28) + buf.readUInt16LE(at + 30) + buf.readUInt16LE(at + 32);
+  }
 }
 
-// unpdf ships as an ES module only; load it lazily from this CommonJS build. The body is a fixed
-// string (no user input), so this is not an eval of untrusted code.
-// eslint-disable-next-line @typescript-eslint/no-implied-eval
-const importEsm = new Function('s', 'return import(s)') as (s: string) => Promise<unknown>;
+/**
+ * PDF and Word parsers run in their own thread with a memory cap and a deadline: whatever a file
+ * does to them, the server keeps answering. Plain JavaScript, so it runs the same from `dist` and
+ * from the tests. `unpdf` is an ES module, hence the dynamic import.
+ */
+const WORKER = `
+const { parentPort, workerData } = require('node:worker_threads');
+const { pathToFileURL } = require('node:url');
+(async () => {
+  const bytes = workerData.bytes;
+  if (workerData.kind === 'pdf') {
+    const unpdf = await import(pathToFileURL(workerData.module).href);
+    const pdf = await unpdf.getDocumentProxy(new Uint8Array(bytes));
+    if (pdf.numPages > 500) throw new Error('pages');
+    return (await unpdf.extractText(pdf, { mergePages: true })).text;
+  }
+  return (await require(workerData.module).extractRawText({ buffer: Buffer.from(bytes) })).value;
+})().then((text) => parentPort.postMessage({ text: text.slice(0, 2000000) }), () => parentPort.postMessage({ failed: true }));
+`;
+
+function parseInWorker(kind: 'pdf' | 'docx', buf: Buffer): Promise<string> {
+  const worker = new Worker(WORKER, {
+    eval: true,
+    workerData: { kind, bytes: new Uint8Array(buf), module: require.resolve(kind === 'pdf' ? 'unpdf' : 'mammoth') },
+    resourceLimits: { maxOldGenerationSizeMb: 256, maxYoungGenerationSizeMb: 32 },
+    env: {}, // the parser has no business with our secrets
+  });
+  return new Promise<string>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new KnowledgeError('That document takes too long to read. Paste the text instead.')), EXTRACT_TIMEOUT_MS);
+    worker.once('message', (m: { text?: string }) => {
+      clearTimeout(timer);
+      if (m.text === undefined) reject(new Error('unreadable'));
+      else resolve(m.text);
+    });
+    worker.once('error', (err: Error) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+  }).finally(() => void worker.terminate());
+}
 
 export async function extractDocument(name: string, buf: Buffer): Promise<string> {
   if (buf.length > MAX_SOURCE_BYTES) throw new KnowledgeError('That file is over 5 MB');
@@ -102,12 +222,10 @@ export async function extractDocument(name: string, buf: Buffer): Promise<string
   let text: string;
   try {
     if (kind === 'pdf') {
-      const unpdf = (await importEsm('unpdf')) as UnpdfModule;
-      const pdf = await unpdf.getDocumentProxy(new Uint8Array(buf));
-      text = (await unpdf.extractText(pdf, { mergePages: true })).text;
+      text = await parseInWorker('pdf', buf);
     } else if (kind === 'docx') {
-      const mammoth = await import('mammoth');
-      text = (await mammoth.extractRawText({ buffer: buf })).value;
+      assertZipIsSmall(buf);
+      text = await parseInWorker('docx', buf);
     } else if (kind === 'html') {
       text = htmlToText(buf.toString('utf8')).text;
     } else {

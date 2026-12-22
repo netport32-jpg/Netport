@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { and, eq, gt, isNull, sql } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNull, ne, sql } from 'drizzle-orm';
 import { env } from '../config/env';
 import { DatabaseService } from '../database/database.service';
 import {
@@ -22,7 +22,7 @@ import { AuditService } from '../audit/audit.service';
 import type { PublicTenant } from '../tenancy/tenant-resolver.service';
 import { hashPassword, verifyPassword } from './passwords';
 import { SessionService, type IssuedSession } from './session.service';
-import { OtpService, otpInvalid } from './otp.service';
+import { OtpService, otpInvalid, steadyAnswer } from './otp.service';
 import { SignInService, type SignInOutcome } from './sign-in.service';
 
 const LOCK_AFTER_FAILURES = 5;
@@ -158,20 +158,16 @@ export class AuthService {
   async subscriberForgotPassword(tenant: PublicTenant, identifier: string): Promise<{ success: true; message: string }> {
     const message = 'If an account exists for that identifier, a reset link has been sent.';
     const auth = await this.loadAuthSettings(tenant.id);
-    const customer = await this.db.withTenant(tenant.id, (tx) => this.findCustomerByIdentifier(tx, tenant.id, identifier.trim(), auth));
-    if (!customer) return { success: true, message };
+    // Answer after the same time whether or not the account exists, and before any SMS provider does.
+    await steadyAnswer(this.sendSubscriberReset(tenant, identifier, auth), (err) => this.logger.error({ err, tenantId: tenant.id }, 'Password reset link failed'));
+    return { success: true, message };
+  }
 
-    const token = randomToken(32);
-    await this.db.asSystem((tx) =>
-      tx.insert(authTokens).values({
-        tenantId: tenant.id,
-        purpose: 'password_reset',
-        principalType: 'subscriber',
-        principalId: customer.id,
-        tokenHash: hashToken(token),
-        expiresAt: new Date(Date.now() + RESET_TTL_MINUTES * 60_000),
-      }),
-    );
+  private async sendSubscriberReset(tenant: PublicTenant, identifier: string, auth: TenantAuthSettings): Promise<void> {
+    const customer = await this.db.withTenant(tenant.id, (tx) => this.findCustomerByIdentifier(tx, tenant.id, identifier.trim(), auth));
+    if (!customer) return;
+    const token = await this.newLinkToken({ tenantId: tenant.id, purpose: 'password_reset', principalType: 'subscriber', principalId: customer.id, ttlMs: RESET_TTL_MINUTES * 60_000 });
+    if (!token) return;
     const link = await this.subscriberAuthLink(tenant, 'reset-password', token);
     const body = `Reset your ${tenant.name} password (expires in ${RESET_TTL_MINUTES} minutes, single use):\n${link}\n\nIf this wasn't you, ignore this message.`;
 
@@ -184,7 +180,36 @@ export class AuthService {
     } else if (auth.allowSmsPasswordReset) {
       await this.deliverSubscriberAuthSms(tenant.id, customer.phone, body);
     }
-    return { success: true, message };
+  }
+
+  /**
+   * A single-use link token, or null when this person was already sent enough of them in the last
+   * hour: nobody may fill someone's inbox, or spend an ISP's SMS credits, from a public form.
+   */
+  private async newLinkToken(input: Pick<typeof authTokens.$inferInsert, 'tenantId' | 'purpose' | 'principalType' | 'principalId'> & { ttlMs: number }): Promise<string | null> {
+    const { ttlMs, ...row } = input;
+    return this.db.asSystem(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`link:${row.principalId}`}, 0))`);
+      const [{ n }] = await tx
+        .select({ n: sql<number>`count(*)::int` })
+        .from(authTokens)
+        .where(and(eq(authTokens.principalId, row.principalId), eq(authTokens.purpose, row.purpose), gt(authTokens.createdAt, sql`now() - interval '1 hour'`)));
+      if (n >= env.OTP_MAX_SENDS_PER_HOUR) {
+        this.logger.warn({ tenantId: row.tenantId, purpose: row.purpose }, 'Link not sent: hourly limit for this person');
+        return null;
+      }
+      const token = randomToken(32);
+      await tx.insert(authTokens).values({ ...row, tokenHash: hashToken(token), expiresAt: new Date(Date.now() + ttlMs) });
+      return token;
+    });
+  }
+
+  /** The password changed: links that could change it again stop working. */
+  private async voidPasswordLinks(tx: Tx, principalId: string): Promise<void> {
+    await tx
+      .update(authTokens)
+      .set({ usedAt: new Date() })
+      .where(and(eq(authTokens.principalId, principalId), inArray(authTokens.purpose, ['password_reset', 'password_set']), isNull(authTokens.usedAt)));
   }
 
   /** Consume a password_set token (first-time / imported customers) and issue a session. */
@@ -205,7 +230,8 @@ export class AuthService {
         )
         .returning();
       if (!t) throw badRequest('TOKEN_INVALID', 'This set-password link is invalid or has expired');
-      await tx
+      await this.voidPasswordLinks(tx, t.principalId);
+      const [c] = await tx
         .update(customers)
         .set({
           passwordHash,
@@ -214,9 +240,12 @@ export class AuthService {
           failedLoginCount: 0,
           lockedUntil: null,
         })
-        .where(eq(customers.id, t.principalId));
+        .where(and(eq(customers.id, t.principalId), isNull(customers.deletedAt), ne(customers.status, 'suspended')))
+        .returning({ id: customers.id });
+      if (!c) throw badRequest('TOKEN_INVALID', 'This set-password link is invalid or has expired');
       return t;
     });
+    await this.sessions.revokeAllFor('subscriber', row.principalId, 'password_set');
     await this.audit.record({
       action: 'password.set',
       targetType: 'customer',
@@ -331,44 +360,32 @@ export class AuthService {
       resendAfterSeconds: env.OTP_RESEND_COOLDOWN_SECONDS,
     };
 
-    // Small constant delay so missing accounts aren't instantly distinguishable by timing.
-    const missPad = () => new Promise<void>((r) => setTimeout(r, 250 + Math.floor(Math.random() * 150)));
-
-    return this.db.withTenant(tenant.id, async (tx) => {
+    const deliver = await this.db.withTenant(tenant.id, async (tx) => {
       const customer = await this.findCustomerByIdentifier(tx, tenant.id, trimmed, auth);
-      if (!customer) {
-        await missPad();
-        return generic;
-      }
-
-      const dest = channel === 'email' ? customer.email! : customer.phone;
-      if (!dest) {
-        await missPad();
-        return generic;
-      }
-      await this.otp.issue(tx, { tenantId: tenant.id, customerId: customer.id, channel, destination: dest }, (code, minutes) => ({
+      const dest = channel === 'email' ? customer?.email : customer?.phone;
+      if (!customer || !dest) return null;
+      return this.otp.issue(tx, { tenantId: tenant.id, customerId: customer.id, channel, destination: dest }, (code, minutes) => ({
         text: `${code} is your ${tenant.name} login code. It expires in ${minutes} min. Never share it.`,
         subject: `${tenant.name} login code`,
       }));
-      return generic;
     });
+    // After the transaction: a slow SMS provider must hold neither a database connection nor the
+    // answer, which would tell a stranger that the account exists.
+    await steadyAnswer(deliver?.());
+    return generic;
   }
 
   async verifyOtp(tenant: PublicTenant, identifier: string, code: string): Promise<IssuedSession> {
     const auth = await this.loadAuthSettings(tenant.id);
     if (!auth.otpLogin) throw forbidden('One-time code login is disabled for this provider', 'OTP_LOGIN_DISABLED');
 
-    const customerId = await this.db.withTenant(tenant.id, async (tx): Promise<{ id: string } | { error: number }> => {
+    const customerId = await this.db.withTenant(tenant.id, async (tx): Promise<{ id: string } | null> => {
       const customer = await this.findCustomerByIdentifier(tx, tenant.id, identifier.trim(), auth);
-      if (!customer) throw badRequest('OTP_INVALID', 'Invalid or expired code');
-      const r = await this.otp.consume(tx, customer.id, code);
-      if (!r.ok) return { error: r.attemptsRemaining };
+      if (!customer || !(await this.otp.consume(tx, customer.id, code))) return null;
       await tx.update(customers).set({ lastLoginAt: new Date() }).where(eq(customers.id, customer.id));
       return { id: customer.id };
     });
-    if ('error' in customerId) {
-      throw otpInvalid(customerId.error);
-    }
+    if (!customerId) throw otpInvalid();
     return this.sessions.issue('subscriber', customerId.id, tenant.id);
   }
 
@@ -409,13 +426,16 @@ export class AuthService {
   }
 
   private async recordCustomerFailure(tx: Tx, id: string, previous: number): Promise<boolean> {
-    const count = previous + 1;
-    const locked = count >= LOCK_AFTER_FAILURES;
-    await tx
+    // Counted in the database: guesses sent at the same moment must each count.
+    const [row] = await tx
       .update(customers)
-      .set({ failedLoginCount: count, lockedUntil: locked ? new Date(Date.now() + LOCK_MINUTES * 60_000) : null })
-      .where(eq(customers.id, id));
-    return locked;
+      .set({
+        failedLoginCount: sql`${customers.failedLoginCount} + 1`,
+        lockedUntil: sql`case when ${customers.failedLoginCount} + 1 >= ${LOCK_AFTER_FAILURES} then now() + make_interval(mins => ${LOCK_MINUTES}) end`,
+      })
+      .where(eq(customers.id, id))
+      .returning({ count: customers.failedLoginCount });
+    return (row?.count ?? previous + 1) >= LOCK_AFTER_FAILURES;
   }
 
   private async subscriberPortalBase(tenant: PublicTenant): Promise<string> {
@@ -551,14 +571,17 @@ export class AuthService {
         const [u] = await tx
           .update(staffUsers)
           .set({ passwordHash, status: 'active', emailVerifiedAt: new Date(), ...(fullName ? { fullName } : {}) })
-          .where(and(eq(staffUsers.id, i.principalId), eq(staffUsers.tenantId, i.tenantId!)))
+          // Suspended after being invited: the link in their inbox must not let them back in.
+          .where(and(eq(staffUsers.id, i.principalId), eq(staffUsers.tenantId, i.tenantId!), ne(staffUsers.status, 'suspended')))
           .returning({ id: staffUsers.id });
         if (!u) throw badRequest('INVITE_INVALID', 'This invitation is no longer valid');
       } else {
-        await tx
+        const [u] = await tx
           .update(platformUsers)
           .set({ passwordHash, status: 'active', ...(fullName ? { fullName } : {}) })
-          .where(eq(platformUsers.id, i.principalId));
+          .where(and(eq(platformUsers.id, i.principalId), ne(platformUsers.status, 'disabled')))
+          .returning({ id: platformUsers.id });
+        if (!u) throw badRequest('INVITE_INVALID', 'This invitation is no longer valid');
       }
       return i;
     });
@@ -575,17 +598,8 @@ export class AuthService {
   // ======================= Email verification =======================
 
   async sendEmailVerification(tenantId: string, staffId: string, email: string, workspaceName: string): Promise<void> {
-    const token = randomToken(32);
-    await this.db.asSystem((tx) =>
-      tx.insert(authTokens).values({
-        tenantId,
-        purpose: 'email_verify',
-        principalType: 'staff',
-        principalId: staffId,
-        tokenHash: hashToken(token),
-        expiresAt: new Date(Date.now() + VERIFY_TTL_HOURS * 3_600_000),
-      }),
-    );
+    const token = await this.newLinkToken({ tenantId, purpose: 'email_verify', principalType: 'staff', principalId: staffId, ttlMs: VERIFY_TTL_HOURS * 3_600_000 });
+    if (!token) return;
     const link = `${env.PUBLIC_APP_URL}/auth/verify-email?token=${encodeURIComponent(token)}`;
     await this.messaging.queueEmail({
       to: email,
@@ -651,17 +665,8 @@ export class AuthService {
       if (u) target = { ...u, tenantId: input.tenant.id };
     }
     if (!target) return;
-    const token = randomToken(32);
-    await this.db.asSystem((tx) =>
-      tx.insert(authTokens).values({
-        tenantId: target.tenantId,
-        purpose: 'password_reset',
-        principalType: input.principal,
-        principalId: target.id,
-        tokenHash: hashToken(token),
-        expiresAt: new Date(Date.now() + RESET_TTL_MINUTES * 60_000),
-      }),
-    );
+    const token = await this.newLinkToken({ tenantId: target.tenantId, purpose: 'password_reset', principalType: input.principal, principalId: target.id, ttlMs: RESET_TTL_MINUTES * 60_000 });
+    if (!token) return;
     const link = `${env.PUBLIC_APP_URL}/auth/reset-password?token=${encodeURIComponent(token)}`;
     await this.messaging.queueEmail({
       to: target.email,
@@ -679,6 +684,7 @@ export class AuthService {
         .where(and(eq(authTokens.tokenHash, hashToken(token)), eq(authTokens.purpose, 'password_reset'), isNull(authTokens.usedAt), gt(authTokens.expiresAt, new Date())))
         .returning();
       if (!row) throw badRequest('TOKEN_INVALID', 'This reset link is invalid or has expired');
+      await this.voidPasswordLinks(tx, row.principalId);
       if (row.principalType === 'staff') {
         await tx.update(staffUsers).set({ passwordHash, failedLoginCount: 0, lockedUntil: null }).where(eq(staffUsers.id, row.principalId));
       } else if (row.principalType === 'platform_owner') {
@@ -707,13 +713,21 @@ export class AuthService {
     });
   }
 
+  /** Changing a password also signs out every other device and voids reset links already sent. */
   async changePassword(
     type: 'staff' | 'platform_owner' | 'subscriber',
     id: string,
     tenantId: string | null,
     current: string,
     next: string,
+    sessionId: string,
   ): Promise<void> {
+    await this.replacePassword(type, id, tenantId, current, next);
+    await this.db.asSystem((tx) => this.voidPasswordLinks(tx, id));
+    await this.sessions.revokeOthers(type, id, sessionId, 'password_changed');
+  }
+
+  private async replacePassword(type: 'staff' | 'platform_owner' | 'subscriber', id: string, tenantId: string | null, current: string, next: string): Promise<void> {
     if (type === 'subscriber') {
       if (!tenantId) throw badRequest('TENANT_REQUIRED', 'Subscriber password change requires a tenant');
       const [u] = await this.db.withTenant(tenantId, (tx) =>

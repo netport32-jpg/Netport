@@ -54,6 +54,8 @@ export class DevicesService {
         .where(eq(subscriberDevices.id, existing.id));
       return 'already';
     }
+    // One device at a time per account, or devices joining together would pass the limit.
+    await tx.select({ id: serviceAccounts.id }).from(serviceAccounts).where(eq(serviceAccounts.id, input.serviceAccountId)).for('update');
     const [{ n }] = await tx
       .select({ n: count() })
       .from(subscriberDevices)

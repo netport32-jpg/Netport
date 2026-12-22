@@ -385,6 +385,7 @@ export interface SignupInput {
   ownerPhone: string;
   password: string;
   country?: string;
+  captchaToken?: string;
   acceptTerms: true;
 }
 export const signupIsp = (input: SignupInput) =>

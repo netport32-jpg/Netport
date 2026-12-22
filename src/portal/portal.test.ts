@@ -1,6 +1,6 @@
 import { normalizePhone, validityText } from "./i18n";
 import { esc, onColor, renderPortal, themeStyle } from "./render";
-import { loginHref, readRouterParams } from "./router";
+import { confirmLoginHost, loginHref, readRouterParams } from "./router";
 import type { PortalConfig, PortalState, PortalTheme } from "./types";
 
 const NAS = "6f1c8f7e-0000-4000-8000-000000000001";
@@ -152,6 +152,16 @@ describe("router parameters and login", () => {
 
   it("logs in with a GET to the router's own login URL", () => {
     const r = readRouterParams({ pathname: `/hotspot/${NAS}`, search: "?login=http%3A%2F%2Fhotspot.lan%2Flogin&orig=http%3A%2F%2Fexample.com%2Fnews" })!;
+    // Credentials go to the router only: never to a site named in a link someone shared.
+    for (const login of ["https://evil.example/login", "http://10.5.50.1.evil.example/login", "http://8.8.8.8/login"]) {
+      const x = readRouterParams({ pathname: `/hotspot/${NAS}`, search: `?login=${encodeURIComponent(login)}` })!;
+      expect(x.loginUrl).toBeNull();
+      confirmLoginHost(x, "wifi.myisp.co.ke");
+      expect(x.loginUrl).toBeNull();
+    }
+    const own = readRouterParams({ pathname: `/hotspot/${NAS}`, search: `?login=${encodeURIComponent("http://wifi.myisp.co.ke/login")}` })!;
+    confirmLoginHost(own, "wifi.myisp.co.ke");
+    expect(own.loginUrl).toBe("http://wifi.myisp.co.ke/login");
     const href = new URL(loginHref(r, { username: "AA:BB:CC:DD:EE:FF", password: "abc", chap: true })!);
     expect(href.origin + href.pathname).toBe("http://hotspot.lan/login");
     expect(Object.fromEntries(href.searchParams)).toEqual({ username: "AA:BB:CC:DD:EE:FF", password: "abc", dst: "http://example.com/news" });

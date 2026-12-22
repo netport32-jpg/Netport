@@ -329,7 +329,7 @@ export class PlatformLifecycleService {
 
       try {
         // Hard-delete: FK cascades remove tenant-scoped rows (RLS bypass via asSystem).
-        await this.db.asSystem((tx) => tx.delete(tenants).where(eq(tenants.id, t.id)));
+        await this.db.asMaintenance((tx) => tx.delete(tenants).where(eq(tenants.id, t.id)));
       } catch (err) {
         this.logger.error({ err, tenantId: t.id }, 'Hard purge failed — soft-deleting instead');
         await this.db.asSystem((tx) =>

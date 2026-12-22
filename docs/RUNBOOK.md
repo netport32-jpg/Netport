@@ -55,7 +55,7 @@ cd backend; npm run db:migrate
 
 ## Stuck STK
 
-Worker schedules STK query retries. Import Org statement CSV under admin payments if callback was lost. Till suspense: staff approve from payments queue.
+Lost and failed callbacks recover by themselves (see [MPESA.md](./MPESA.md#when-a-callback-is-lost)). For Paybill payments made while the API was down, import the Org statement CSV under admin payments. Till suspense: staff approve from payments queue.
 
 ## Deploy
 
@@ -70,4 +70,8 @@ Worker schedules STK query retries. Import Org statement CSV under admin payment
 | Staff land on subscriber portal | Session `role` must be `staff`; guards use `homePathFor` |
 | RLS leaks | Confirm `DATABASE_URL` role has `rolbypassrls = false` |
 | Callbacks 503 | Web service not Free / sleeping; path must stay `/webhooks/lnm/...` |
+| `503 TEMPORARILY_UNAVAILABLE` | Database down, full or too slow: check Render Postgres CPU, connections and slow queries. The API reconnects by itself. |
+| "Counting rate limits in memory" in logs | Redis unreachable. Payments and logins work; messages and router commands wait until it is back. |
+| ISP got "disconnections are on hold" | Check that ISP's M-Pesa callbacks before anyone suspends customers by hand. |
+| Backup cron red | Read its log: no S3 settings, or the dump was empty. |
 | Router commands fail | `VPN_RELAY_URL` reachable; hub tunnel up |

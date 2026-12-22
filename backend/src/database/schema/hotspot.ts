@@ -35,7 +35,10 @@ export const subscriberDevices = pgTable(
     lastSeenAt: ts('last_seen_at').notNull().defaultNow(),
     createdAt: createdAt(),
   },
-  (t) => [uniqueIndex('subscriber_devices_tenant_mac_uq').on(t.tenantId, t.mac), index('subscriber_devices_account_idx').on(t.tenantId, t.serviceAccountId)],
+  (t) => [
+    index('subscriber_devices_last_nas_id_fk_idx').on(t.lastNasId),
+    index('subscriber_devices_service_account_id_fk_idx').on(t.serviceAccountId),
+    index('subscriber_devices_customer_id_fk_idx').on(t.customerId),uniqueIndex('subscriber_devices_tenant_mac_uq').on(t.tenantId, t.mac), index('subscriber_devices_account_idx').on(t.tenantId, t.serviceAccountId)],
 );
 
 /** awaiting_payment → paid | failed | expired; `verified` = returning customer proved their phone by SMS code. */
@@ -69,6 +72,9 @@ export const portalSessions = pgTable(
     updatedAt: updatedAt(),
   },
   (t) => [
+    index('portal_sessions_payment_id_fk_idx').on(t.paymentId),
+    index('portal_sessions_customer_id_fk_idx').on(t.customerId),
+    index('portal_sessions_nas_id_fk_idx').on(t.nasId),
     uniqueIndex('portal_sessions_token_uq').on(t.tokenHash),
     // One portal session per payment: a retried purchase re-issues the token instead of duplicating.
     uniqueIndex('portal_sessions_payment_uq').on(t.paymentId).where(sql`payment_id is not null`),

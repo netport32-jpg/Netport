@@ -9,6 +9,8 @@ import { LoggerModule } from 'nestjs-pino';
 import { isTest } from './config/env';
 import { loggerParams } from './logging';
 import { getRedis } from './infra/redis';
+import { throttlers } from './common/throttle/client-throttle';
+import { ResilientThrottlerStorage } from './common/throttle/resilient-storage';
 import { CoreModule } from './core.module';
 import { AuthModule } from './auth/auth.module';
 import { AuthGuard } from './auth/auth.guard';
@@ -82,9 +84,9 @@ export const DOMAIN_MODULES = [
       useFactory: () => {
         const redis = getRedis();
         return {
-          throttlers: [{ name: 'default', ttl: 60_000, limit: 120 }],
+          throttlers: throttlers(),
           // Shared counters across instances; in-memory only when Redis is absent (tests).
-          storage: redis ? new ThrottlerStorageRedisService(redis) : undefined,
+          storage: redis ? new ResilientThrottlerStorage(new ThrottlerStorageRedisService(redis)) : undefined,
           skipIf: () => isTest,
         };
       },

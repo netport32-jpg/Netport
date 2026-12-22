@@ -5,7 +5,7 @@ import { env } from '../config/env';
 import type { Tx } from '../database/database.service';
 import { otpCodes, tenantSettings } from '../database/schema';
 import { hashToken, randomDigits, safeEqualHex } from '../common/crypto';
-import { badRequest, tooMany } from '../common/errors';
+import { badRequest } from '../common/errors';
 import { MessagingService } from '../messaging/messaging.service';
 
 export interface OtpTarget {
@@ -25,8 +25,13 @@ export class OtpService {
 
   constructor(private readonly messaging: MessagingService) {}
 
-  /** Issues a code and sends it; `message(code, minutes)` is the text. Delivery failures are logged, never surfaced. */
-  async issue(tx: Tx, target: OtpTarget, message: (code: string, minutes: number) => { text: string; subject: string }): Promise<void> {
+  /**
+   * Issues a code; `message(code, minutes)` is the text. Returns the delivery, which the caller runs
+   * after its transaction commits, or null when this person was sent a code moments ago or too many
+   * this hour. Callers answer the same either way: "please wait" would prove the account exists.
+   */
+  async issue(tx: Tx, target: OtpTarget, message: (code: string, minutes: number) => { text: string; subject: string }): Promise<(() => Promise<void>) | null> {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`otp:${target.customerId}`}, 0))`);
     const recent = await tx
       .select({ createdAt: otpCodes.createdAt })
       .from(otpCodes)
@@ -34,11 +39,9 @@ export class OtpService {
       .orderBy(desc(otpCodes.createdAt));
     if (recent[0]) {
       const elapsed = (Date.now() - recent[0].createdAt.getTime()) / 1000;
-      if (elapsed < env.OTP_RESEND_COOLDOWN_SECONDS) {
-        throw tooMany('Please wait before requesting another code', Math.ceil(env.OTP_RESEND_COOLDOWN_SECONDS - elapsed));
-      }
+      if (elapsed < env.OTP_RESEND_COOLDOWN_SECONDS) return null;
     }
-    if (recent.length >= env.OTP_MAX_SENDS_PER_HOUR) throw tooMany('Too many codes requested. Try again later.', 3600);
+    if (recent.length >= env.OTP_MAX_SENDS_PER_HOUR) return null;
 
     const code = randomDigits(6);
     const id = randomUUID();
@@ -58,22 +61,26 @@ export class OtpService {
     });
 
     const { text, subject } = message(code, Math.round(env.OTP_TTL_SECONDS / 60));
+    const [settings] = await tx.select({ senderId: tenantSettings.smsSenderId }).from(tenantSettings).limit(1);
+    return () => this.deliver(target, { id, text, subject, senderId: settings?.senderId });
+  }
+
+  private async deliver(target: OtpTarget, m: { id: string; text: string; subject: string; senderId?: string | null }): Promise<void> {
     try {
       if (target.channel === 'sms') {
-        const [settings] = await tx.select({ senderId: tenantSettings.smsSenderId }).from(tenantSettings).limit(1);
         // Debits prepaid credits; soft-fails unpaid without revealing account existence.
         const r = await this.messaging.sendAuthSms({
           tenantId: target.tenantId,
           to: target.destination,
-          message: text,
-          senderId: settings?.senderId,
+          message: m.text,
+          senderId: m.senderId,
           messageClass: 'otp',
           relatedType: 'otp',
-          relatedId: id,
+          relatedId: m.id,
         });
         if (!r.sent) this.logger.warn({ tenantId: target.tenantId, reason: r.reason }, 'OTP SMS not sent');
       } else {
-        await this.messaging.sendEmailNow({ to: target.destination, subject, text }, { tenantId: target.tenantId, messageClass: 'otp' });
+        await this.messaging.sendEmailNow({ to: target.destination, subject: m.subject, text: m.text }, { tenantId: target.tenantId, messageClass: 'otp' });
       }
     } catch (err) {
       // Log only: a delivery error must not prove the account exists.
@@ -82,30 +89,41 @@ export class OtpService {
   }
 
   /**
-   * Consumes the latest code for `customerId`. Expired / locked codes throw; a wrong code is
-   * returned (not thrown) so the caller's transaction commits the attempt counter, then
-   * `otpInvalid()` is thrown outside it.
+   * Consumes the latest code for `customerId`. False for a wrong, expired or used-up code (not
+   * thrown, so the caller's transaction commits the attempt counter); the caller then throws
+   * `otpInvalid()`, the same answer as for a number nobody has.
    */
-  async consume(tx: Tx, customerId: string, code: string): Promise<{ ok: true } | { ok: false; attemptsRemaining: number }> {
+  async consume(tx: Tx, customerId: string, code: string): Promise<boolean> {
     const [otp] = await tx
       .select()
       .from(otpCodes)
       .where(and(eq(otpCodes.customerId, customerId), isNull(otpCodes.consumedAt)))
       .orderBy(desc(otpCodes.createdAt))
-      .limit(1);
-    if (!otp || otp.expiresAt < new Date()) throw badRequest('OTP_EXPIRED', 'This code has expired. Request a new one.');
-    if (otp.attempts >= otp.maxAttempts) throw tooMany('Too many wrong attempts. Request a new code.');
+      .limit(1)
+      // One guess at a time, or parallel guesses would share one attempt.
+      .for('update');
+    if (!otp || otp.expiresAt < new Date() || otp.attempts >= otp.maxAttempts) return false;
     if (!safeEqualHex(otp.codeHash, hashToken(`${otp.id}:${code}`))) {
       const attempts = otp.attempts + 1;
       await tx
         .update(otpCodes)
         .set({ attempts, consumedAt: attempts >= otp.maxAttempts ? new Date() : null })
         .where(eq(otpCodes.id, otp.id));
-      return { ok: false, attemptsRemaining: Math.max(0, otp.maxAttempts - attempts) };
+      return false;
     }
     await tx.update(otpCodes).set({ consumedAt: new Date() }).where(eq(otpCodes.id, otp.id));
-    return { ok: true };
+    return true;
   }
 }
 
-export const otpInvalid = (attemptsRemaining: number) => badRequest('OTP_INVALID', 'Incorrect code', { attemptsRemaining });
+export const otpInvalid = () => badRequest('OTP_INVALID', 'That code is wrong or has expired. Check the latest one, or ask for a new code.');
+
+/**
+ * Public "send me a code / a link" forms answer after the same short time, whatever happened:
+ * quick for an unknown person and slow while a provider sends would give the customer list away.
+ * The work carries on after the answer; it must handle (or hand over) its own errors.
+ */
+export async function steadyAnswer(work: Promise<void> | undefined, onError: (err: unknown) => void = () => undefined): Promise<void> {
+  work?.catch(onError);
+  await new Promise<void>((resolve) => setTimeout(resolve, 300));
+}

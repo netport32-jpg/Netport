@@ -1,8 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import { Injectable, Logger } from '@nestjs/common';
-import { and, desc, eq, inArray } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, ne, sql } from 'drizzle-orm';
 import { AuditService } from '../audit/audit.service';
-import { badRequest, conflict, notFound } from '../common/errors';
+import { badRequest, conflict, notFound, tooMany } from '../common/errors';
 import { DatabaseService, type Tx } from '../database/database.service';
 import {
   platformInvoices,
@@ -428,6 +428,13 @@ export class PlatformPaymentsService {
   }
 
   private async pushStk(staff: StaffPrincipal, input: Quote & { phone: string }) {
+    const [{ n }] = await this.db.asSystem((tx) =>
+      tx
+        .select({ n: sql<number>`count(*)::int` })
+        .from(platformPayments)
+        .where(and(eq(platformPayments.phone, input.phone), eq(platformPayments.method, 'stk'), ne(platformPayments.status, 'success'), gt(platformPayments.createdAt, sql`now() - interval '10 minutes'`))),
+    );
+    if (n >= 5) throw tooMany('This phone has had several payment prompts already. Wait a few minutes, then try again.', 600);
     const resolved = await this.receiving.resolveCredentials();
     const [p] = await this.db.asSystem((tx) =>
       tx

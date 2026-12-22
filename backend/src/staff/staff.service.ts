@@ -1,6 +1,7 @@
 import { EntitlementsService } from '../entitlements/entitlements.service';
 import { Injectable } from '@nestjs/common';
 import { and, asc, desc, eq, inArray, isNotNull, sql } from 'drizzle-orm';
+import { currentStore } from '../common/context';
 import { DatabaseService, type Tx } from '../database/database.service';
 import { auditLogs, mfaFactors, permissions, staffRoleAssignments, staffRolePermissions, staffRoles, staffUsers, tenants } from '../database/schema';
 import { badRequest, conflict, forbidden, notFound } from '../common/errors';
@@ -89,6 +90,20 @@ export class StaffService {
     if (beyond.length) throw forbidden(`You can't grant permissions you don't have: ${beyond.join(', ')}`, 'PRIVILEGE_ESCALATION');
   }
 
+  /**
+   * Non-owners cannot act on the account of someone who may do things they may not: suspending
+   * the administrators, or stripping their two-step sign-in, is a way to take a workspace over.
+   */
+  private async assertNotAbove(tx: Tx, actor: StaffPrincipal, staffId: string) {
+    if (actor.isOwner || actor.id === staffId) return;
+    const perms = await tx
+      .selectDistinct({ code: staffRolePermissions.permissionCode })
+      .from(staffRoleAssignments)
+      .innerJoin(staffRolePermissions, eq(staffRolePermissions.roleId, staffRoleAssignments.roleId))
+      .where(eq(staffRoleAssignments.staffId, staffId));
+    if (perms.some((p) => !actor.permissions.has(p.code))) throw forbidden('This person has permissions you do not have. Ask the owner or an administrator.', 'PRIVILEGE_ESCALATION');
+  }
+
   private async setRoles(tx: Tx, tenantId: string, staffId: string, roleIds: string[]) {
     await tx.delete(staffRoleAssignments).where(eq(staffRoleAssignments.staffId, staffId));
     if (roleIds.length) {
@@ -170,6 +185,7 @@ export class StaffService {
       const { roleIds, ...profile } = input;
       if (roleIds) {
         if (s.isOwner) throw forbidden("The owner always keeps Super Admin; roles can't be changed", 'OWNER_PROTECTED');
+        await this.assertNotAbove(tx, actor, id);
         await this.assertGrantable(tx, actor, roleIds);
         await this.setRoles(tx, actor.tenantId, id, roleIds);
       }
@@ -187,6 +203,7 @@ export class StaffService {
       if (!s) throw notFound('Staff member', 'STAFF_NOT_FOUND');
       if (s.isOwner) throw forbidden("The owner account can't be suspended", 'OWNER_PROTECTED');
       if (s.id === actor.id) throw forbidden("You can't change your own status", 'SELF_ACTION');
+      await this.assertNotAbove(tx, actor, s.id);
       if (status === 'active' && s.status === 'invited') throw conflict('STAFF_NOT_ACCEPTED', 'They must accept the invitation first');
       if (status === 'active' && s.status === 'suspended') await this.entitlements.assertCanAdd(tx, actor.tenantId, 'staff');
       const [u] = await tx.update(staffUsers).set({ status }).where(eq(staffUsers.id, id)).returning();
@@ -226,6 +243,7 @@ export class StaffService {
     const s = await this.staffRow(id);
     if (s.id === actor.id) throw forbidden('Use Account security to change your own sign-in methods', 'SELF_ACTION');
     if (s.isOwner) throw forbidden("The owner's two-step sign-in can only be reset by NetPort support", 'OWNER_PROTECTED');
+    await this.db.tx((tx) => this.assertNotAbove(tx, actor, s.id));
     await this.mfa.resetFor({ type: 'staff', id: s.id, tenantId: s.tenantId });
     // They must enrol at their next sign-in, without the grace period.
     await this.db.tx((tx) => tx.update(staffUsers).set({ mfaGraceUntil: new Date() }).where(eq(staffUsers.id, s.id)));
@@ -296,7 +314,8 @@ export class StaffService {
       if (!r) throw notFound('Role', 'ROLE_NOT_FOUND');
       if (r.isPreset && r.slug === 'super_admin') throw forbidden('Super Admin always has every permission', 'ROLE_PROTECTED');
       if (!actor.isOwner) {
-        const beyond = codes.filter((c) => !actor.permissions.has(c));
+        const held = (await tx.select({ code: staffRolePermissions.permissionCode }).from(staffRolePermissions).where(eq(staffRolePermissions.roleId, roleId))).map((p) => p.code);
+        const beyond = [...new Set([...codes, ...held])].filter((c) => !actor.permissions.has(c));
         if (beyond.length) throw forbidden(`You can't grant permissions you don't have: ${beyond.join(', ')}`, 'PRIVILEGE_ESCALATION');
       }
       await tx.delete(staffRolePermissions).where(eq(staffRolePermissions.roleId, roleId));
@@ -327,7 +346,10 @@ export class StaffService {
 
   async audit(q: { page: number; limit: number; actorId?: string; action?: string; targetType?: string }) {
     return this.db.tx(async (tx) => {
+      const tenantId = currentStore()?.tenantId;
       const where = and(
+        // RLS already limits the rows; naming the ISP lets Postgres use the index on this shared table.
+        tenantId ? eq(auditLogs.tenantId, tenantId) : undefined,
         q.actorId ? eq(auditLogs.actorId, q.actorId) : undefined,
         q.action ? sql`${auditLogs.action} like ${`${q.action}%`}` : undefined,
         q.targetType ? eq(auditLogs.targetType, q.targetType) : undefined,

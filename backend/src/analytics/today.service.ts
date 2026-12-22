@@ -180,6 +180,7 @@ export class TodayService {
 
   // ----------------------------------------------------------------- renewals "remind everyone"
 
+  /** At most 2,000 at a time, without those the button already reached today: pressing again takes the next ones. */
   private async expiring(tx: Tx, tenantId: string, window: 'today' | 'tomorrow'): Promise<ReminderTarget[]> {
     const tz = await this.timezone(tx, tenantId);
     const day = sql`(date_trunc('day', now() at time zone ${tz}) at time zone ${tz})`;
@@ -190,7 +191,8 @@ export class TodayService {
       .from(subscriptions)
       .innerJoin(customers, eq(customers.id, subscriptions.customerId))
       .leftJoin(plans, eq(plans.id, subscriptions.planId))
-      .where(and(eq(subscriptions.status, 'active'), gt(subscriptions.expiresAt, sql`${from}`), lt(subscriptions.expiresAt, sql`${to}`), sql`${customers.deletedAt} is null`))
+      .where(and(eq(subscriptions.status, 'active'), gt(subscriptions.expiresAt, sql`${from}`), lt(subscriptions.expiresAt, sql`${to}`), sql`${customers.deletedAt} is null`, sql`not exists (select 1 from notifications n where n.tenant_id = ${tenantId} and n.dedupe_key = 'manual-remind:' || ${subscriptions.id} || ${`:${nairobiDate(new Date())}`}::text)`))
+      .orderBy(subscriptions.expiresAt, subscriptions.id)
       .limit(2000);
   }
 

@@ -249,7 +249,15 @@ describe('Hotspot captive portal (S4: purchase → auto-login, devices, themes)'
     await ctx.http().post(`/portal/${hsB.nasId}/connect`).send({ mac }).expect(404);
     // Existing customer (created by staff) buys on the portal: same account, no duplicate.
     const c = await createCustomer(ctx, a, a.planId);
-    await buy(a, hsA, c.phone, nextMac());
+    // They are on a home package, so a stranger typing their number must not be able to change it: the code comes first.
+    const device = nextMac();
+    const purchase = { phone: c.phone, planId: hsA.planId, mac: device, ip: '10.5.50.10' };
+    const refused = await ctx.http().post(`/portal/${hsA.nasId}/purchase`).send({ ...purchase, idempotencyKey: uniq('pl-') }).expect(403);
+    expect(refused.body.error).toBe('PHONE_NOT_CONFIRMED');
+    await ctx.http().post(`/portal/${hsA.nasId}/claim`).send({ phone: c.phone }).expect(200);
+    const proof = await ctx.http().post(`/portal/${hsA.nasId}/claim/verify`).send({ phone: c.phone, code: ctx.sms.lastCodeFor(c.phone), mac: device }).expect(200);
+    await ctx.http().post(`/portal/${hsA.nasId}/purchase`).send({ ...purchase, verifiedToken: proof.body.token, idempotencyKey: uniq('pl-') }).expect(201);
+    await paid(a, c.phone);
     const { rows } = await ctx.admin.query(`select count(*)::int n from customers where phone = $1 and tenant_id = $2`, [c.phone, a.tenantId]);
     expect(rows[0].n).toBe(1);
   });

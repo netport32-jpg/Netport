@@ -16,6 +16,26 @@ function webUrl(raw: string | null): string | null {
   }
 }
 
+/**
+ * The router's own login page: an address on the local network, or a local name (MikroTik's default
+ * and ours end in .local). Device credentials go there, so a link that names any other site is ignored.
+ */
+export function routerUrl(raw: string | null): string | null {
+  const url = webUrl(raw);
+  if (!url) return null;
+  const host = new URL(url).hostname;
+  const local =
+    /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/.test(host) && IPV4.test(host)
+      ? true
+      : /^[a-z0-9-]+(\.[a-z0-9-]+)*\.(local|lan|home|internal|hotspot|wifi)$/i.test(host) || !host.includes(".");
+  return local ? url : null;
+}
+
+/** Accepts a login address with a public-looking name once the API says it is this router's. */
+export function confirmLoginHost(r: RouterParams, host: string | null | undefined): void {
+  if (!r.loginUrl && r.unconfirmedLoginUrl && host && new URL(r.unconfirmedLoginUrl).hostname === host.toLowerCase()) r.loginUrl = r.unconfirmedLoginUrl;
+}
+
 /** Reads what the router's login.html passed: `/hotspot/<nasId>?mac=…&ip=…&login=…&orig=…&err=…&cid=…&cch=…`. */
 export function readRouterParams(loc: Pick<Location, "pathname" | "search">): RouterParams | null {
   const nasId = loc.pathname.split("/").filter(Boolean)[1] ?? "";
@@ -30,7 +50,8 @@ export function readRouterParams(loc: Pick<Location, "pathname" | "search">): Ro
     nasId,
     mac: mac && MAC.test(mac) ? mac.toUpperCase().replace(/-/g, ":") : null,
     ip: ip && IPV4.test(ip) ? ip : null,
-    loginUrl: webUrl(get("login")),
+    loginUrl: routerUrl(get("login")),
+    unconfirmedLoginUrl: webUrl(get("login")),
     origUrl: webUrl(get("orig")),
     error: get("err")?.slice(0, 200) ?? null,
     chapId: cid && HEX.test(cid) ? cid : null,

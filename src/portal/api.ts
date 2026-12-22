@@ -42,7 +42,7 @@ const id = (s: string) => encodeURIComponent(s);
 
 export const portalApi = {
   config: (r: RouterParams) => call<PortalConfig>("GET", `/portal/${id(r.nasId)}/config${r.mac ? `?mac=${id(r.mac)}` : ""}`),
-  purchase: (r: RouterParams, b: { phone: string; planId: string; idempotencyKey: string; voucherCode?: string; marketingConsent?: boolean }) =>
+  purchase: (r: RouterParams, b: { phone: string; planId: string; idempotencyKey: string; voucherCode?: string; marketingConsent?: boolean; verifiedToken?: string }) =>
     call<{ token: string; paymentStatus: string }>("POST", `/portal/${id(r.nasId)}/purchase`, { ...b, mac: r.mac ?? "", ip: r.ip ?? "" }),
   status: (r: RouterParams, token: string) => call<SessionView>("POST", "/portal/session/status", { token, ...chap(r) }),
   removeDevice: (r: RouterParams, token: string, deviceId: string) => call<SessionView>("POST", "/portal/session/remove-device", { token, deviceId, ...chap(r) }),

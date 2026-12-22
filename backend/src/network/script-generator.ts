@@ -14,7 +14,7 @@ import type { NasMode, NasRole } from '../database/schema';
  */
 
 /** Bump when the generated script changes; heartbeats report it so the update centre can flag old scripts. */
-export const SCRIPT_VERSION = 3;
+export const SCRIPT_VERSION = 4;
 
 /** Saved customer list; on flash so it survives a power cut during the outage. */
 export const GRACE_FILE = 'flash/np-grace.rsc';
@@ -164,6 +164,9 @@ export function generateOnboardingScript(input: ScriptInput): string {
       ...replaceAll('/ip firewall nat', 'expired', [
         { chain: 'dstnat', 'src-address-list': 'np-expired', protocol: 'tcp', 'dst-port': '80', action: 'redirect', 'to-ports': '8099' },
       ]),
+      // The proxy only serves redirected, expired customers; nobody else (the internet included) may reach it.
+      ...replaceAll('/ip firewall filter', 'proxy-guard', [{ chain: 'input', protocol: 'tcp', 'dst-port': '8099', 'src-address-list': '!np-expired', action: 'drop' }]),
+      `:do { /ip firewall filter move ${findTagged('proxy-guard')} destination=0 } on-error={}`,
       '/ip proxy set enabled=yes port=8099',
       ...replaceAll('/ip proxy access', 'expired', [
         { action: 'deny', 'redirect-to': `${portalHost}/expired?nas=${nas.id}` },

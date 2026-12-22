@@ -66,6 +66,14 @@ See [DEPLOYMENT.md](./DEPLOYMENT.md).
 4. If tenant compromise suspected: suspend staff user, rotate Daraja credentials (re-save → new AAD ciphertext), review tenant audit log.
 5. Record outcome in the platform audit / your runbook.
 
+## Threats to act on now
+
+- **MikroTik routers are being broken into** (since September 2026, through SSH open to the internet: CVE-2026-86060 with CVE-2026-67279). Every router needs RouterOS 7.24.3, or 7.23.6 long-term, or newer. The update centre marks older ones as a security update. Tell each ISP to close SSH, Winbox, WebFig and the bandwidth test to the internet; NetPort doesn't need them. After an attack, reset the router and change its passwords; don't restore a full backup.
+- **Hijacked npm packages.** `.npmrc` refuses releases younger than 7 days (needs npm 11.10 or newer), GitHub Actions are pinned to exact commits, and `npm ci` installs only what is in the lock file. Never run `npm install` on a server.
+- **The GitHub repository is public.** It holds no keys, but it shows attackers how everything works. Make it private.
+- **M-Pesa callbacks are not signed by Safaricom.** Ask Daraja support for their current sending addresses and set `MPESA_CALLBACK_IP_ALLOWLIST`. Lists found online are unofficial. Until then the secret address and the amount checks are the protection.
+- **Same people, same passwords.** Two-step sign-in is forced for owners; also turn it on for GitHub, Render, Vercel, the domain registrar, email, Safaricom and Paystack. Losing the registrar or email account loses everything else.
+
 ## External penetration test
 
 Scope, staging setup and booking steps: [PEN_TEST_SCOPE.md](./PEN_TEST_SCOPE.md). `public/.well-known/security.txt` tells researchers where to report; renew its `Expires` date each year.

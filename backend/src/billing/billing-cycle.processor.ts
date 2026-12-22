@@ -1,11 +1,13 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { and, eq, gt, inArray, isNull, lt, lte, or, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, isNull, lt, lte, not, or, sql } from 'drizzle-orm';
 import { AuditService } from '../audit/audit.service';
 import { DatabaseService } from '../database/database.service';
 import {
   customers,
   incidentAffected,
   incidents,
+  invoices,
+  notifications,
   plans,
   subscriptionChanges,
   subscriptions,
@@ -29,6 +31,8 @@ const QUIET_END_HOUR = 7;
 /** Pause automatic suspensions when one run would cut off more than 20% of active subscribers. */
 const BLAST_RADIUS_RATIO = 0.2;
 const BLAST_RADIUS_MIN = 10;
+/** Rows read at a time. Every list below is read to its end: an ISP can have any number of customers. */
+const PAGE = 1_000;
 
 export function isQuietHour(d: Date, timeZone = 'Africa/Nairobi'): boolean {
   const hour = Number(new Intl.DateTimeFormat('en-GB', { timeZone, hour: '2-digit', hourCycle: 'h23' }).format(d));
@@ -111,7 +115,16 @@ export class BillingCycleProcessor {
       tx
         .select()
         .from(subscriptions)
-        .where(and(eq(subscriptions.status, 'active'), eq(subscriptions.autoRenew, true), lt(subscriptions.expiresAt, new Date(now.getTime() + leadMs))))
+        .where(
+          and(
+            eq(subscriptions.status, 'active'),
+            eq(subscriptions.autoRenew, true),
+            lt(subscriptions.expiresAt, new Date(now.getTime() + leadMs)),
+            // Already invoiced: leave them out here, or they fill the list and later ones are never reached.
+            sql`not exists (select 1 from ${invoices} i where i.customer_id = ${subscriptions.customerId} and i.subscription_id = ${subscriptions.id} and i.status = 'open')`,
+          ),
+        )
+        .orderBy(asc(subscriptions.expiresAt))
         .limit(2000),
     );
     for (const sub of due) {
@@ -125,8 +138,10 @@ export class BillingCycleProcessor {
     }
 
     // 2. Reminders 3 days and 1 day before expiry (templates + channel prefs).
-    const expiring = await this.db.withTenant(tenantId, (tx) =>
-      tx
+    //    Read page by page, leaving out those already told, so it stays cheap every 15 minutes.
+    for (let after = '00000000-0000-0000-0000-000000000000'; ; ) {
+      const expiring = await this.db.withTenant(tenantId, (tx) =>
+        tx
         .select({
           sub: subscriptions,
           phone: customers.phone,
@@ -137,53 +152,82 @@ export class BillingCycleProcessor {
         .from(subscriptions)
         .innerJoin(customers, eq(customers.id, subscriptions.customerId))
         .leftJoin(plans, eq(plans.id, subscriptions.planId))
-        .where(and(eq(subscriptions.status, 'active'), gt(subscriptions.expiresAt, now), lt(subscriptions.expiresAt, new Date(now.getTime() + 3 * DAY))))
-        .limit(5000),
-    );
-    for (const target of expiring) {
-      const left = target.sub.expiresAt!.getTime() - now.getTime();
-      if (await this.reminders.remind(tenantId, target, left <= DAY ? '1d' : '3d', paybillCode)) summary.reminders++;
+          .where(
+            and(
+              eq(subscriptions.status, 'active'),
+              gt(subscriptions.id, after),
+              gt(subscriptions.expiresAt, now),
+              lt(subscriptions.expiresAt, new Date(now.getTime() + 3 * DAY)),
+              // Same key as RenewalRemindersService.remind.
+              sql`not exists (select 1 from ${notifications} n where n.tenant_id = ${tenantId} and n.dedupe_key = 'expiry:' || ${subscriptions.id} || ':'
+                || to_char(${subscriptions.expiresAt} at time zone 'Africa/Nairobi', 'YYYY-MM-DD') || ':'
+                || case when ${subscriptions.expiresAt} <= ${new Date(now.getTime() + DAY)} then '1d' else '3d' end)`,
+            ),
+          )
+          .orderBy(asc(subscriptions.id))
+          .limit(PAGE),
+      );
+      for (const target of expiring) {
+        const left = target.sub.expiresAt!.getTime() - now.getTime();
+        if (await this.reminders.remind(tenantId, target, left <= DAY ? '1d' : '3d', paybillCode)) summary.reminders++;
+      }
+      if (expiring.length < PAGE) break;
+      after = expiring[expiring.length - 1].sub.id;
     }
 
     // 3. Expire and suspend after the grace period: never en masse, and day/month packages never
     //    overnight. Hourly and hotspot packages always end on time (a quiet night would be free).
     const quiet = isQuietHour(now, settings.timezone);
-    const lapsed = await this.db.withTenant(tenantId, (tx) =>
-      tx
-        .select({ sub: subscriptions })
-        .from(subscriptions)
-        .innerJoin(plans, eq(plans.id, subscriptions.planId))
-        .where(
-          and(
-            eq(subscriptions.status, 'active'),
-            lt(subscriptions.expiresAt, new Date(now.getTime() - graceMs)),
-            quiet ? or(inArray(plans.validityUnit, ['minutes', 'hours']), eq(plans.kind, 'hotspot')) : undefined,
-            // Never cut off someone caught in an open outage: they can't even reach the pay page (§8.2 step 5).
-            sql`not exists (select 1 from ${incidentAffected} ia join ${incidents} i on i.id = ia.incident_id
-              where ia.customer_id = ${subscriptions.customerId} and i.pause_suspensions and i.status <> 'resolved')`,
-          ),
-        )
-        .limit(2000)
-        .then((rows) => rows.map((r) => r.sub)),
+    const short = or(inArray(plans.validityUnit, ['minutes', 'hours']), eq(plans.kind, 'hotspot'))!;
+    const isLapsed = and(
+      eq(subscriptions.status, 'active'),
+      lt(subscriptions.expiresAt, new Date(now.getTime() - graceMs)),
+      // Never cut off someone caught in an open outage: they can't even reach the pay page (§8.2 step 5).
+      sql`not exists (select 1 from ${incidentAffected} ia join ${incidents} i on i.id = ia.incident_id
+        where ia.customer_id = ${subscriptions.customerId} and i.pause_suspensions and i.status <> 'resolved')`,
     );
-    if (lapsed.length > BLAST_RADIUS_MIN) {
+    // Hour and hotspot packages end by the hundred on a normal day: only day/month ones are guarded.
+    // Count all of them, not the page we are about to read: a big ISP with a payment outage must trip this.
+    const guarded = quiet
+      ? 0
+      : (
+          await this.db.withTenant(tenantId, (tx) =>
+            tx
+              .select({ n: sql<number>`count(*)::int` })
+              .from(subscriptions)
+              .innerJoin(plans, eq(plans.id, subscriptions.planId))
+              .where(and(isLapsed, not(short))),
+          )
+        )[0].n;
+    let paused = false;
+    if (guarded > BLAST_RADIUS_MIN) {
       const [{ n: activeCount }] = await this.db.withTenant(tenantId, (tx) =>
         tx.select({ n: sql<number>`count(*)::int` }).from(subscriptions).where(eq(subscriptions.status, 'active')),
       );
-      if (lapsed.length > activeCount * BLAST_RADIUS_RATIO) {
-        this.logger.warn({ tenantId, lapsed: lapsed.length, active: activeCount }, 'Suspensions paused: blast radius exceeded');
+      if (guarded > activeCount * BLAST_RADIUS_RATIO) {
+        paused = true;
+        this.logger.warn({ tenantId, lapsed: guarded, active: activeCount }, 'Suspensions paused: blast radius exceeded');
         await this.audit.record({
           action: 'access.suspensions_paused',
           targetType: 'tenant',
           targetId: tenantId,
           tenantId,
           scope: 'tenant',
-          metadata: { lapsed: lapsed.length, active: activeCount, ratio: BLAST_RADIUS_RATIO },
+          metadata: { lapsed: guarded, active: activeCount, ratio: BLAST_RADIUS_RATIO },
         });
-        return this.finish(tenantId, { ...summary, paused: true });
+        await this.warnOwner(tenantId, guarded, activeCount, now);
       }
     }
-    for (const sub of lapsed) {
+    const lapsed = await this.db.withTenant(tenantId, (tx) =>
+      tx
+        .select({ sub: subscriptions })
+        .from(subscriptions)
+        .innerJoin(plans, eq(plans.id, subscriptions.planId))
+        .where(and(isLapsed, quiet || paused ? short : undefined))
+        .orderBy(asc(subscriptions.expiresAt))
+        .limit(2000),
+    );
+    for (const { sub } of lapsed) {
       const changed = await this.db.withTenant(tenantId, async (tx) => {
         const [u] = await tx
           .update(subscriptions)
@@ -223,7 +267,27 @@ export class BillingCycleProcessor {
       return 0;
     });
 
-    return this.finish(tenantId, summary);
+    return this.finish(tenantId, paused ? { ...summary, paused } : summary);
+  }
+
+  /** Once a day while it lasts: otherwise nobody knows customers are online without paying. */
+  private async warnOwner(tenantId: string, lapsed: number, active: number, now: Date) {
+    const [t] = await this.db.withTenant(tenantId, (tx) => tx.select({ email: tenants.ownerEmail, name: tenants.name }).from(tenants).where(eq(tenants.id, tenantId)));
+    if (!t) return;
+    await this.messaging
+      .queueEmail(
+        {
+          to: t.email,
+          subject: `${t.name}: ${lapsed} disconnections are on hold`,
+          text:
+            `${lapsed} of your ${active} active customers are past their paid time, which is more than one in five. ` +
+            `That usually means payments are not coming through, so NetPort has not disconnected them.\n\n` +
+            `Please check Payments for M-Pesa problems. If these customers really have not paid, suspend them from the Customers page or contact NetPort support.`,
+        },
+        `suspensions-paused-${tenantId}-${nairobiDate(now)}`,
+        { tenantId, messageClass: 'other' },
+      )
+      .catch((err: Error) => this.logger.warn({ tenantId, err: err.message }, 'Could not warn the ISP about paused suspensions'));
   }
 
   private finish<T extends { invoices: number; reminders: number; expired: number; planChanges?: number }>(tenantId: string, summary: T): T {

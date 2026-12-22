@@ -75,7 +75,7 @@ export const ISP_DOC_GUIDES: DocGuide[] = [
       {
         heading: "Custom domain (optional)",
         body: [
-          "Only needed for portal.yourisp.co.ke white-label. Expand Settings → Custom domain, add a CNAME, verify.",
+          "Only needed for portal.yourisp.co.ke white-label. Expand Settings → Custom domain, add the CNAME and the TXT record shown there at your domain company, then press Verify. The TXT record proves the domain is yours.",
           "Keep the NetPort subdomain as the everyday share link until DNS is verified.",
           "See docs/PWA_EMBED.md and docs/WHITELABEL.md.",
         ],
@@ -128,6 +128,14 @@ export const ISP_DOC_GUIDES: DocGuide[] = [
           "In Routers, add the device with its VPN IP and credentials, then run a connectivity check.",
           "Suspend a test account and confirm the PPP secret or hotspot user is disabled on the NAS.",
           "Restore and confirm the user comes back online within a minute.",
+        ],
+      },
+      {
+        heading: "Keep the router safe",
+        body: [
+          "Update RouterOS to 7.24.3 or newer (7.23.6 on the long-term channel). Attackers are breaking into older ones. Router updates shows which of yours need it.",
+          "Close SSH, Winbox, the web page and the bandwidth test to the internet. NetPort doesn't need any of them open.",
+          "Set up before 20 December 2026? Run the setup line again: the newer script also protects the page expired customers see.",
         ],
       },
     ],
@@ -393,6 +401,12 @@ export const ISP_DOC_GUIDES: DocGuide[] = [
         heading: "Agent sales",
         body: [
           "Hotspot → Agent sales shows, for any dates, how many vouchers each agent was given, how many customers used, their value, what is still unsold and what the agent has paid you, with a breakdown by package.",
+        ],
+      },
+      {
+        heading: "When a customer buys on the Wi-Fi page",
+        body: [
+          "Paying with M-Pesa only needs their phone number. To spend credit or reuse an account, NetPort first sends a code to that number, so nobody can spend someone else's credit by typing their number.",
         ],
       },
     ],

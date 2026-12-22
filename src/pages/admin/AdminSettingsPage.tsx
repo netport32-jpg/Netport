@@ -294,7 +294,7 @@ export default function AdminSettingsPage() {
                   {uploadLogo.isPending ? "Uploading…" : "Upload logo file"}
                   <input
                     type="file"
-                    accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                    accept="image/png,image/jpeg,image/webp"
                     className="sr-only"
                     disabled={uploadLogo.isPending}
                     onChange={(e) => {
@@ -1153,8 +1153,9 @@ function DomainsSection({
                 </li>
               )}
               <li>
-                Enter the hostname below, then click{" "}
-                <span className="font-medium text-foreground">Verify</span>.
+                Add the hostname below. We then show a{" "}
+                <span className="font-medium text-foreground">TXT</span> record that proves the domain is yours:
+                create it, then click <span className="font-medium text-foreground">Verify</span>.
               </li>
             </ol>
           </div>
@@ -1217,6 +1218,14 @@ function DomainsSection({
                     <p className="mt-1 text-2xs text-muted-foreground">
                       CNAME → <span className="font-mono">{d.cnameTarget}</span>
                     </p>
+                    {d.status !== "active" && (
+                      <p className="mt-1 break-all text-2xs text-muted-foreground">
+                        TXT <span className="font-mono">{d.txtName}</span> →{" "}
+                        <button type="button" className="inline-flex items-center gap-1 text-left font-mono text-foreground hover:underline" onClick={() => copy(d.txtValue)}>
+                          {d.txtValue} <Copy className="h-3 w-3 shrink-0" />
+                        </button>
+                      </p>
+                    )}
                   </div>
                   <div className="flex shrink-0 gap-2">
                     {d.status !== "active" && (
@@ -1393,7 +1402,7 @@ function CollectionAccountsSection({
                       {!a.credentials.paystackWebhookSecret.configured &&
                         " · no webhook signing secret (legacy signatures only)"}
                     </p>
-                    <WebhookUrl url={a.callbackUrls.paystack} />
+                    <WebhookUrl url={a.paystackWebhookUrl ?? ""} />
                   </>
                 ) : (
                   <>

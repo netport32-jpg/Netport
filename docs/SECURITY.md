@@ -86,9 +86,40 @@ Helmet, CORS allowlist (+ optional tenant subdomain), Zod validation, Redis thro
 
 ## Callbacks
 
-Webhook paths: `/webhooks/lnm/...` (no forbidden Daraja path tokens).
+Webhook paths: `/webhooks/lnm/...` (no forbidden Daraja path tokens). The address holds a secret token, so it is never shown in the console, returned by the API or written to logs.
 `MPESA_CALLBACK_IP_ALLOWLIST` empty = accept + log warning (pilot). Non-empty = **fail closed** (non-allowlisted IPs ignored; still HTTP 200 Accepted so Daraja does not retry). Always reconcile via STK query / pull / statement CSV.
+
+## Request bodies
+
+- 64 KB before sign-in, 256 KB normally. Only a signed-in person can send more (imports and statements 6 MB, documents 1 MB).
+- Compressed bodies are refused (415). Nothing that calls us needs them, and unpacking has been a way to crash Express (CVE-2026-111181).
+- Uploaded PDF and Word files are read in a separate worker with a memory and time limit. Logos are checked by their bytes; SVG is refused.
 
 ## OTP privacy
 
 `POST /auth/otp/request` returns the same body for known and unknown accounts (`destinationHint` always `null`). Delivery failures are logged only — never `OTP_DELIVERY_FAILED` (existence oracle). Login / verify copy must not claim the code was sent.
+
+## Limits that hold under attack and behind shared addresses
+
+- Failed sign-ins and one-time code tries are counted inside the database, so guesses sent at the same moment each count (5 failures lock for 15 minutes).
+- Rate limits count per signed-in person, then per account or device at an address, with a higher ceiling per address (`src/common/throttle`). One address can serve a whole ISP behind CGNAT. If Redis is away they are counted in memory per instance.
+- Every query has a time limit. A database that is down or frozen gives `503 TEMPORARILY_UNAVAILABLE` with `Retry-After`, not a hanging request.
+- New tables with a required `tenant_id` must use the policy `tenant_id >= app_rls_lo() AND tenant_id <= app_rls_hi()`; a test fails otherwise. The older `bypass OR …` form made every ISP's queries read all ISPs' rows.
+
+## Found and fixed in the December 2026 attack test
+
+We attacked a local copy as a stranger, a subscriber, a weak staff member, a reseller and a rival ISP. Two test files keep it that way: `backend/test/pentest-sweep.e2e-spec.ts` (every route, with another ISP's ids and with every wrong role) and `backend/test/pentest.e2e-spec.ts` (targeted attacks).
+
+| Was possible | Now |
+| --- | --- |
+| On the Wi-Fi page, typing someone's number could spend their credit | A code sent to that number comes first |
+| Flooding a phone with M-Pesa prompts | At most 5 unpaid prompts per phone in 10 minutes, per ISP |
+| Guessing authenticator codes by restarting the sign-in | Wrong codes lock the account, and parallel guesses each count |
+| Adding another company's domain before them | A DNS TXT record must prove ownership |
+| A crafted Word, PDF or HTML file freezing the server | Linear parser, separate worker, hard limits |
+| Staff resetting two-step sign-in of, or giving roles to, people above them | Refused |
+| Old sessions surviving a password change; old reset links still working | Both end at once |
+| A session from one ISP's site used on another's | Refused |
+| Setup links and tokens readable in logs | Removed from logged addresses |
+
+Between ISPs no leak was found. **No system is hack-proof**: this was our own test of our own code. An independent one is still needed ([PEN_TEST_SCOPE.md](./PEN_TEST_SCOPE.md)).

@@ -26,6 +26,29 @@ export abstract class QueueService {
 
 export const QUEUE_PREFIX = 'netport';
 
+/** BullMQ waits for Redis without a limit; a web request must not. */
+const ENQUEUE_TIMEOUT_MS = 3_000;
+
+async function within<T>(work: Promise<T>, ms: number): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('The job queue did not answer in time')), ms);
+  });
+  try {
+    return await Promise.race([work, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * BullMQ refuses ids with a colon (unless they have exactly three parts), and the job is lost.
+ * Our ids are written as `kind:id:part:part`, so they are changed here, for every caller.
+ */
+export function bullJobId(id: string): string {
+  return id.replace(/:/g, '-');
+}
+
 @Injectable()
 export class BullQueueService extends QueueService implements OnModuleDestroy {
   private readonly logger = new Logger(BullQueueService.name);
@@ -52,8 +75,9 @@ export class BullQueueService extends QueueService implements OnModuleDestroy {
   }
 
   async add(queue: QueueName, name: string, data: Record<string, unknown>, opts?: JobsOptions): Promise<void> {
+    const safe = opts?.jobId ? { ...opts, jobId: bullJobId(opts.jobId) } : opts;
     try {
-      await this.queue(queue).add(name, data, opts);
+      await within(this.queue(queue).add(name, data, safe), ENQUEUE_TIMEOUT_MS);
     } catch (err) {
       // A deterministic jobId that already exists is a no-op, not an error.
       this.logger.error({ err, queue, name }, 'Failed to enqueue job');

@@ -117,3 +117,9 @@ Prefer DB receiving config. Optional fallback for STK consumer key/secret:
 - [PRICING_UNIT_ECONOMICS.md](./PRICING_UNIT_ECONOMICS.md)  
 - [COMMS.md](./COMMS.md) — SMS prepaid ledger  
 - [MPESA.md](./MPESA.md) — subscriber collection (separate from this flow)  
+
+## Deleting an ISP
+
+`purgeDueTenants` deletes in one statement on the maintenance connection (15-minute limit). Every foreign key to customers, payments, invoices and similar has its own index (migration 0031): an ISP with 700 customers and 11,200 sessions takes about 7 seconds.
+
+When more than one in five active customers would be cut off at once, disconnections pause and the ISP owner gets an email, once a day while it lasts. Hour and hotspot packages are not counted and end as normal.

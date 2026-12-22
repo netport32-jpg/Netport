@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { and, eq, inArray, isNull, lt, sql } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNull, lt, ne, sql } from 'drizzle-orm';
 import { DatabaseService, type Tx } from '../database/database.service';
 import {
   customers,
@@ -21,10 +21,10 @@ import type { SubscriberPrincipal } from '../common/principal';
 import { BillingService } from '../billing/billing.service';
 import { PackageCatalogService } from '../plans/package-catalog.service';
 import { toPublicPlanDto } from '../plans/plan.dto';
-import { PaymentsService } from '../payments/payments.service';
+import { PaymentsService, phoneNotConfirmed } from '../payments/payments.service';
 import { PaymentRoutingService, stkAccountOf } from '../payments/payment-routing.service';
 import { CredentialsService } from '../network/credentials/credentials.service';
-import { OtpService, otpInvalid } from '../auth/otp.service';
+import { OtpService, otpInvalid, steadyAnswer } from '../auth/otp.service';
 import { ConsentService } from '../messaging/consent.service';
 import { IncidentsService } from '../incidents/incidents.service';
 import { MessagingService } from '../messaging/messaging.service';
@@ -32,6 +32,7 @@ import { TenantSettingsService } from '../tenancy/tenant-settings.service';
 import { DevicesService, toDeviceDto, type BindResult } from './devices.service';
 import { DeviceSessionsService } from './device-sessions.service';
 import { DEFAULT_PORTAL_THEME, withAllBlocks, type PortalTheme } from './portal-theme';
+import type { NasNetworkConfig } from '../network/network-config';
 import { chapResponse } from './chap';
 import { AccessVouchersService } from '../resale/access-vouchers.service';
 
@@ -57,7 +58,7 @@ export function deviceLogin(mac: string, chap: ChapParams): { username: string; 
   return { username: mac, password: mac, chap: false };
 }
 
-type NasRow = { id: string; tenantId: string; siteId: string | null; tenantName: string };
+type NasRow = { config: NasNetworkConfig | null; id: string; tenantId: string; siteId: string | null; tenantName: string };
 
 /**
  * Captive-portal backend (MASTER_PLAN §5.1, §5.3, §5.6). Public: every call is scoped by the
@@ -88,7 +89,7 @@ export class PortalService {
   private async nas(nasId: string): Promise<NasRow> {
     const row = await this.db.asSystem(async (tx) => {
       const [r] = await tx
-        .select({ id: nasDevices.id, tenantId: nasDevices.tenantId, siteId: nasDevices.siteId, tenantName: tenants.name, tenantStatus: tenants.status })
+        .select({ config: nasDevices.networkConfig, id: nasDevices.id, tenantId: nasDevices.tenantId, siteId: nasDevices.siteId, tenantName: tenants.name, tenantStatus: tenants.status })
         .from(nasDevices)
         .innerJoin(tenants, eq(tenants.id, nasDevices.tenantId))
         .where(eq(nasDevices.id, nasId));
@@ -143,6 +144,8 @@ export class PortalService {
         theme,
         packages: entries.map((e) => ({ ...toPublicPlanDto(e.plan), isCurrent: e.availability === 'renew' })),
         device: known,
+        /** Name the router's login page answers to, if it is not a local one: the only other place credentials may go. */
+        loginHost: nas.config?.hotspot?.dnsName ?? null,
         payments: { stk: route.account?.collectionMode === 'stk_live' },
         /** Outage on this router: the portal shows it above the packages (§8.2 step 2). */
         notice: await this.incidents.noticeForNas(tx, nasId),
@@ -154,9 +157,9 @@ export class PortalService {
    * Buy a package: phone → customer (created on first purchase) → hotspot account → STK push.
    * Idempotent per `idempotencyKey` (one per page load): a retry never sends a second prompt.
    */
-  async purchase(nasId: string, input: { phone: string; planId: string; mac: string | null; ip: string | null; idempotencyKey: string; voucherCode?: string; marketingConsent?: boolean }) {
+  async purchase(nasId: string, input: { phone: string; planId: string; mac: string | null; ip: string | null; idempotencyKey: string; voucherCode?: string; marketingConsent?: boolean; verifiedToken?: string }) {
     const nas = await this.nas(nasId);
-    const customer = await this.db.withTenant(nas.tenantId, async (tx) => {
+    const { customer, verified } = await this.db.withTenant(nas.tenantId, async (tx) => {
       // Refuse before creating anything: a portal visitor must not leave accounts behind when
       // this router cannot take payment, or for a package the portal does not sell (the `portal`
       // channel also feeds the ISP's website, which lists PPPoE plans too).
@@ -174,12 +177,28 @@ export class PortalService {
         // Lost a race with a parallel first purchase from the same phone.
         if (!c) [c] = await tx.select().from(customers).where(eq(customers.phone, input.phone));
       }
+      const verified = !!input.verifiedToken && (await this.provesPhone(tx, input.verifiedToken, nasId, c.id));
+      // A stranger may type any number. Someone on a home package must not find it replaced, or
+      // their open invoice swapped, by a Wi-Fi purchase they did not start.
+      if (!verified) {
+        const [other] = await tx
+          .select({ kind: plans.kind })
+          .from(subscriptions)
+          .innerJoin(plans, eq(plans.id, subscriptions.planId))
+          .where(and(eq(subscriptions.customerId, c.id), ne(plans.kind, 'hotspot')))
+          .limit(1);
+        if (other) {
+          await this.credentials.ensureAccount(tx, nas.tenantId, { type: 'hotspot', customerId: c.id, nasId, active: c.status === 'active' });
+          return { customer: null, verified };
+        }
+      }
       if (c.status === 'suspended') throw forbidden('This account is suspended. Please contact your provider.', 'ACCOUNT_SUSPENDED');
       // Only an explicit tick opts in; leaving it unticked never withdraws consent given elsewhere.
       if (input.marketingConsent) await this.consent.set(tx, nas.tenantId, c.id, true, 'portal', { type: 'customer', id: c.id }, 'Ticked on the Wi-Fi portal');
       await this.credentials.ensureAccount(tx, nas.tenantId, { type: 'hotspot', customerId: c.id, nasId, active: c.status === 'active' });
-      return c;
+      return { customer: c, verified };
     });
+    if (!customer) throw phoneNotConfirmed();
 
     const principal: SubscriberPrincipal = {
       type: 'subscriber',
@@ -192,7 +211,7 @@ export class PortalService {
       tenantStatus: 'active',
     };
     const payment = await runForTenant(nas.tenantId, () =>
-      this.payments.initiate(principal, { idempotencyKey: `portal:${input.idempotencyKey}`, planId: input.planId, nasId, phone: input.phone, voucherCode: input.voucherCode }, { channel: 'portal' }),
+      this.payments.initiate(principal, { idempotencyKey: `portal:${input.idempotencyKey}`, planId: input.planId, nasId, phone: input.phone, voucherCode: input.voucherCode }, { channel: 'portal', phoneVerified: verified }),
     );
 
     const token = randomToken(32);
@@ -204,6 +223,23 @@ export class PortalService {
         .onConflictDoUpdate({ target: portalSessions.paymentId, targetWhere: sql`payment_id is not null`, set: { tokenHash: hashToken(token), mac: input.mac, ip: input.ip } }),
     );
     return { token, paymentStatus: payment.status, customerMessage: payment.customerMessage ?? null };
+  }
+
+  /** True when `token` came from a code sent to this customer's phone, on this router, moments ago. */
+  private async provesPhone(tx: Tx, token: string, nasId: string, customerId: string): Promise<boolean> {
+    const [s] = await tx
+      .select({ id: portalSessions.id })
+      .from(portalSessions)
+      .where(
+        and(
+          eq(portalSessions.tokenHash, hashToken(token)),
+          eq(portalSessions.nasId, nasId),
+          eq(portalSessions.customerId, customerId),
+          eq(portalSessions.status, 'verified'),
+          gt(portalSessions.expiresAt, new Date()),
+        ),
+      );
+    return !!s;
   }
 
   /** Session by token (tenant unknown until found). */
@@ -279,7 +315,7 @@ export class PortalService {
   /** Remove one of the account's devices from the portal (paid or verified sessions only), then bind this one. */
   async removeDevice(token: string, deviceId: string, chap: ChapParams) {
     const s = await this.session(token);
-    if (s.status !== 'paid' && s.status !== 'verified') throw forbidden('Confirm your phone first.', 'PORTAL_NOT_VERIFIED');
+    if ((s.status !== 'paid' && s.status !== 'verified') || s.expiresAt < new Date()) throw forbidden('Confirm your phone first.', 'PORTAL_NOT_VERIFIED');
     const { view, removedMac } = await this.db.withTenant(s.tenantId, async (tx) => {
       const gone = await this.devices.remove(tx, s.customerId, deviceId);
       const binding = await this.bindSessionDevice(tx, s);
@@ -297,19 +333,20 @@ export class PortalService {
    */
   async claimStart(nasId: string, phone: string) {
     const nas = await this.nas(nasId);
-    await this.db.withTenant(nas.tenantId, async (tx) => {
+    const deliver = await this.db.withTenant(nas.tenantId, async (tx) => {
       const [c] = await tx
         .select({ id: customers.id })
         .from(customers)
         .innerJoin(serviceAccounts, and(eq(serviceAccounts.customerId, customers.id), eq(serviceAccounts.type, 'hotspot')))
         .where(and(eq(customers.phone, phone), isNull(customers.deletedAt)))
         .limit(1);
-      if (!c) return;
-      await this.otp.issue(tx, { tenantId: nas.tenantId, customerId: c.id, channel: 'sms', destination: phone }, (code, minutes) => ({
+      if (!c) return null;
+      return this.otp.issue(tx, { tenantId: nas.tenantId, customerId: c.id, channel: 'sms', destination: phone }, (code, minutes) => ({
         text: `${code} is your ${nas.tenantName} Wi-Fi code. It expires in ${minutes} min. Never share it.`,
         subject: `${nas.tenantName} Wi-Fi code`,
       }));
     });
+    await steadyAnswer(deliver?.());
     return { sent: true };
   }
 
@@ -323,19 +360,17 @@ export class PortalService {
         .innerJoin(serviceAccounts, and(eq(serviceAccounts.customerId, customers.id), eq(serviceAccounts.type, 'hotspot')))
         .where(and(eq(customers.phone, input.phone), isNull(customers.deletedAt)))
         .limit(1);
-      if (!c) return { invalid: 0 };
-      const r = await this.otp.consume(tx, c.id, input.code);
-      if (!r.ok) return { invalid: r.attemptsRemaining };
+      if (!c || !(await this.otp.consume(tx, c.id, input.code))) return null;
       const [s] = await tx
         .insert(portalSessions)
         .values({ tenantId: nas.tenantId, tokenHash: hashToken(token), nasId, mac: input.mac, ip: input.ip, customerId: c.id, status: 'verified', expiresAt: new Date(Date.now() + CLAIM_TTL_MS) })
         .returning();
       const binding = await this.bindSessionDevice(tx, s);
       await tx.update(portalSessions).set({ binding }).where(eq(portalSessions.id, s.id));
-      return { view: await this.sessionView(tx, { ...s, binding }, chap) };
+      return this.sessionView(tx, { ...s, binding }, chap);
     });
-    if ('invalid' in result) throw otpInvalid(result.invalid ?? 0);
-    return { token, ...result.view };
+    if (!result) throw otpInvalid();
+    return { token, ...result };
   }
 
   /** A device already bound with a live package, shown the portal anyway: log it straight in. */

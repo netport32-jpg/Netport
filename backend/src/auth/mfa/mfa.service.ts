@@ -480,15 +480,26 @@ export class MfaService {
 
   /** Looks up a live challenge. Pre-authentication, so it runs as system (the token is the key). */
   async getChallenge(token: string, purpose: AuthChallengePurpose) {
-    const [ch] = await this.db.asSystem((tx) =>
-      tx
-        .select()
-        .from(authChallenges)
-        .where(and(eq(authChallenges.tokenHash, hashToken(token)), eq(authChallenges.purpose, purpose), isNull(authChallenges.consumedAt), gt(authChallenges.expiresAt, new Date())))
-        .limit(1),
-    );
+    const [ch] = await this.db.asSystem((tx) => tx.select().from(authChallenges).where(this.liveChallenge(token, purpose)).limit(1));
     if (!ch) throw unauthorized('This sign-in expired. Start again.', 'CHALLENGE_EXPIRED');
     if (ch.attempts >= CHALLENGE_MAX_ATTEMPTS) throw tooMany('Too many attempts. Start the sign-in again.', 60);
+    return { ...ch, subject: { type: ch.principalType, id: ch.principalId, tenantId: ch.tenantId } };
+  }
+
+  private liveChallenge(token: string, purpose: AuthChallengePurpose) {
+    return and(eq(authChallenges.tokenHash, hashToken(token)), eq(authChallenges.purpose, purpose), isNull(authChallenges.consumedAt), gt(authChallenges.expiresAt, new Date()));
+  }
+
+  /** Like getChallenge, but uses up one attempt first, so guesses sent together each count. */
+  async attemptChallenge(token: string, purpose: AuthChallengePurpose) {
+    const [ch] = await this.db.asSystem((tx) =>
+      tx
+        .update(authChallenges)
+        .set({ attempts: sql`${authChallenges.attempts} + 1` })
+        .where(and(this.liveChallenge(token, purpose), lt(authChallenges.attempts, CHALLENGE_MAX_ATTEMPTS)))
+        .returning(),
+    );
+    if (!ch) return this.getChallenge(token, purpose);
     return { ...ch, subject: { type: ch.principalType, id: ch.principalId, tenantId: ch.tenantId } };
   }
 
@@ -502,10 +513,6 @@ export class MfaService {
         .returning({ id: authChallenges.id }),
     );
     return rows.length > 0;
-  }
-
-  async failChallenge(id: string): Promise<void> {
-    await this.db.asSystem((tx) => tx.update(authChallenges).set({ attempts: sql`${authChallenges.attempts} + 1` }).where(eq(authChallenges.id, id)));
   }
 
   /** Retention: half-finished sign-ins and passkey ceremonies are useless after they expire. */

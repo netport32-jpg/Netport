@@ -135,12 +135,17 @@ export class SessionService {
     return { payload, refreshToken, refreshExpiresAt, sessionId: row.id };
   }
 
-  /** Rotates a refresh token. Reuse of a rotated token revokes the whole family. */
-  async refresh(refreshToken: string | undefined): Promise<IssuedSession> {
+  /**
+   * Rotates a refresh token. Reuse of a rotated token revokes the whole family.
+   * `site`: set when the page asking is on an ISP's own address. The cookie belongs to the API, so
+   * without this check a page on one ISP's address could pick up a session of another ISP.
+   */
+  async refresh(refreshToken: string | undefined, site: { slug: string | null } | null = null): Promise<IssuedSession> {
     if (!refreshToken) throw unauthorized('No session', 'NO_REFRESH_TOKEN');
     const tokenHash = hashToken(refreshToken);
     const [s] = await this.db.asSystem((tx) => tx.select().from(sessions).where(eq(sessions.tokenHash, tokenHash)).limit(1));
     if (!s) throw unauthorized('Session not found', 'INVALID_REFRESH_TOKEN');
+    if (site && !(await this.belongsTo(s.tenantId, site.slug))) throw unauthorized('Sign in on this address', 'WRONG_SITE');
     if (s.revokedAt) {
       const recentRotation =
         s.revokedReason === 'rotated' && Date.now() - s.revokedAt.getTime() < ROTATION_GRACE_MS;
@@ -160,6 +165,12 @@ export class SessionService {
     );
     if (claimed.length === 0) throw unauthorized('Session expired', 'REFRESH_RACE');
     return this.issue(s.principalType, s.principalId, s.tenantId, s.familyId, { mfaAt: s.mfaAt, stepUpAt: s.stepUpAt, methods: s.authMethods });
+  }
+
+  private async belongsTo(tenantId: string | null, slug: string | null): Promise<boolean> {
+    if (!tenantId || !slug) return false;
+    const [t] = await this.db.asSystem((tx) => tx.select({ slug: tenants.slug }).from(tenants).where(eq(tenants.id, tenantId)).limit(1));
+    return t?.slug === slug;
   }
 
   /** Signed-in devices: one row per sign-in (the live link of each rotation family). */
@@ -268,12 +279,15 @@ export class SessionService {
     return !!row && row.total > 0 && row.same === 0;
   }
 
-  async revokeByToken(refreshToken: string | undefined): Promise<void> {
-    if (!refreshToken) return;
+  /** Returns false when the session belongs to another ISP than the page asking (see refresh). */
+  async revokeByToken(refreshToken: string | undefined, site: { slug: string | null } | null = null): Promise<boolean> {
+    if (!refreshToken) return true;
     const [s] = await this.db.asSystem((tx) =>
-      tx.select({ familyId: sessions.familyId }).from(sessions).where(eq(sessions.tokenHash, hashToken(refreshToken))).limit(1),
+      tx.select({ familyId: sessions.familyId, tenantId: sessions.tenantId }).from(sessions).where(eq(sessions.tokenHash, hashToken(refreshToken))).limit(1),
     );
+    if (s && site && !(await this.belongsTo(s.tenantId, site.slug))) return false;
     if (s) await this.revokeFamily(s.familyId, 'logout');
+    return true;
   }
 
   async revokeSession(sessionId: string, reason = 'logout'): Promise<void> {

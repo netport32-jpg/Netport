@@ -192,7 +192,7 @@ services:
           name: netport-kv
           property: connectionString
 
-  # Nightly logical dump → S3 when S3_* is set; otherwise writes locally and exits 0.
+  # Nightly logical dump → S3. Fails when S3_* is not set, so a missing backup is never silent.
   # Prefer Render Postgres PITR on a paid plan in addition to this offsite copy.
   - type: cron
     name: netport-backup

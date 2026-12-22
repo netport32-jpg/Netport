@@ -214,6 +214,50 @@ export class RadiusService {
     return Number(used);
   }
 
+  /**
+   * Interim updates from a hub, many at once. A million customers send thousands a second, so the
+   * usual case (a session we know) is one statement for the whole batch. Only counters move, exactly
+   * as in `accounting`; sessions we have not seen go through it one by one.
+   */
+  async accountingBatch(events: { attrs: RadiusAttrs; at: Date }[]): Promise<{ updated: number; single: number }> {
+    const rows = events.map(({ attrs, at }, i) => ({
+      i,
+      ip: attr(attrs, 'NAS-IP-Address') ?? attr(attrs, 'Packet-Src-IP-Address') ?? '',
+      sid: attr(attrs, 'Acct-Session-Id') ?? '',
+      at: at.toISOString(),
+      secs: Math.round(num(attrs, 'Acct-Session-Time')),
+      inb: num(attrs, 'Acct-Input-Gigawords') * 2 ** 32 + num(attrs, 'Acct-Input-Octets'),
+      outb: num(attrs, 'Acct-Output-Gigawords') * 2 ** 32 + num(attrs, 'Acct-Output-Octets'),
+      fip: attr(attrs, 'Framed-IP-Address') ?? null,
+      interim: attr(attrs, 'Acct-Status-Type') === 'Interim-Update',
+    }));
+    // The router is found by its tunnel address, which WireGuard ties to its key, so a router can
+    // only touch its own sessions. Rows are locked in id order: two hubs can't deadlock.
+    const res = await this.db.asSystem((tx) =>
+      tx.execute<{ i: number }>(sql`
+        with e as (
+          select * from jsonb_to_recordset(${JSON.stringify(rows.filter((r) => r.interim && r.sid))}::jsonb)
+            as x(i int, ip text, sid text, at timestamptz, secs int, inb bigint, outb bigint, fip text)
+        ), m as materialized (
+          select s.id, e.* from e
+          join ${nasDevices} n on n.tunnel_ip = e.ip
+          join ${radiusSessions} s on s.tenant_id = n.tenant_id and s.nas_id = n.id and s.acct_session_id = e.sid
+          order by s.id for update of s
+        ), u as (
+          update ${radiusSessions} s set
+            updated_at = greatest(s.updated_at, m.at), session_seconds = greatest(s.session_seconds, m.secs),
+            input_bytes = greatest(s.input_bytes, m.inb), output_bytes = greatest(s.output_bytes, m.outb),
+            framed_ip = coalesce(m.fip, s.framed_ip)
+          from m where s.id = m.id
+        )
+        select i from m`),
+    );
+    const done = new Set(res.rows.map((r) => r.i));
+    const rest = events.filter((_, i) => !done.has(i));
+    for (const e of rest) await this.accounting(e.attrs, e.at);
+    return { updated: done.size, single: rest.length };
+  }
+
   /** Accounting Start / Interim-Update / Stop. Idempotent per (router, Acct-Session-Id). */
   async accounting(attrs: RadiusAttrs, now = new Date()): Promise<void> {
     const nas = await this.nasByIp(attr(attrs, 'NAS-IP-Address') ?? attr(attrs, 'Packet-Src-IP-Address'));

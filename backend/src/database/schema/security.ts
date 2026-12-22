@@ -111,7 +111,9 @@ export const serviceExtensions = pgTable(
     approvalId: uuid('approval_id'),
     createdAt: createdAt(),
   },
-  (t) => [index('service_extensions_customer_idx').on(t.tenantId, t.customerId, t.createdAt)],
+  (t) => [
+    index('service_extensions_subscription_id_fk_idx').on(t.subscriptionId),
+    index('service_extensions_customer_id_fk_idx').on(t.customerId),index('service_extensions_customer_idx').on(t.tenantId, t.customerId, t.createdAt)],
 );
 
 export type ApprovalKind = 'extend';
@@ -140,6 +142,7 @@ export const approvalRequests = pgTable(
     createdAt: createdAt(),
   },
   (t) => [
+    index('approval_requests_customer_id_fk_idx').on(t.customerId),
     index('approval_requests_status_idx').on(t.tenantId, t.status, t.createdAt),
     uniqueIndex('approval_requests_one_open_uq').on(t.tenantId, t.kind, t.customerId).where(sql`status = 'requested'`),
   ],

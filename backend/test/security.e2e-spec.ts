@@ -37,6 +37,9 @@ describe('Staff sign-in security (e2e)', () => {
     return ctx.admin.query(`update sessions set step_up_at = now() - interval '10 minutes' where id = $1`, [sid]);
   };
 
+  // Wrong codes count towards the account lock too; each test starts with an unlocked account.
+  beforeEach(() => ctx.admin.query(`update staff_users set failed_login_count = 0, locked_until = null`));
+
   it('asks an enrolled owner for their code, refuses wrong and replayed codes, and counts attempts', async () => {
     const first = await login({ email: a.ownerEmail, tenantSlug: a.slug }).expect(200);
     expect(first.body).toMatchObject({ step: 'mfa', methods: expect.arrayContaining(['totp', 'recovery']) });
@@ -65,6 +68,8 @@ describe('Staff sign-in security (e2e)', () => {
     }
     // Even a right code is refused now (the limit is checked before the code).
     await ctx.http().post('/auth/login/mfa').send({ challenge: again.body.challenge, proof: { method: 'totp', code: '123456' } }).expect(429);
+    // …and a fresh challenge doesn't buy five more guesses: the account itself is locked for a while.
+    await login({ email: a.ownerEmail, tenantSlug: a.slug }).expect(429);
 
     const audit = await ctx.admin.query(`select action from audit_logs where tenant_id = $1 and action like 'security.%'`, [a.tenantId]);
     const actions = audit.rows.map((r) => r.action);

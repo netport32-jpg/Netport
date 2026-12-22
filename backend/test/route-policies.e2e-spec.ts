@@ -95,6 +95,7 @@ const PUBLIC_ROUTES = new Set([
   'GET /radius/client',
   'POST /radius/authorize',
   'POST /radius/accounting',
+  'POST /radius/accounting/batch',
 ]);
 
 describe('Route policies', () => {

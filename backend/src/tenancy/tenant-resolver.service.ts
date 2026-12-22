@@ -28,6 +28,10 @@ export const RESERVED_SUBDOMAINS = new Set([
   'signup',
 ]);
 
+const SLUG = /^[a-z0-9][a-z0-9-]{0,62}$/;
+/** Anyone can name a workspace in a header: remember only so many answers. */
+const CACHE_MAX = 5_000;
+
 /**
  * Public routes only (branding, subscriber OTP, referral landing).
  *
@@ -81,6 +85,7 @@ export class TenantResolver {
   }
 
   async bySlug(slug: string): Promise<PublicTenant | null> {
+    if (!SLUG.test(slug)) return null;
     const hit = this.cache.get(slug);
     if (hit && Date.now() - hit.at < 30_000) return hit.tenant;
     const [row] = await this.db.asSystem((tx) =>
@@ -91,12 +96,28 @@ export class TenantResolver {
         .limit(1),
     );
     const tenant = row ?? null;
+    if (this.cache.size >= CACHE_MAX) this.cache.clear();
     this.cache.set(slug, { at: Date.now(), tenant });
     return tenant;
   }
 
   invalidate(slug: string): void {
     this.cache.delete(slug);
+  }
+
+  /**
+   * The only workspace a page on this origin may act for: the ISP whose address it is. Null for
+   * NetPort's own addresses (which serve every ISP) and for callers that are not browsers.
+   */
+  async slugOfOrigin(origin: string | undefined): Promise<{ slug: string | null } | null> {
+    if (!origin || env.CORS_ORIGINS.includes(origin)) return null;
+    let host: string;
+    try {
+      host = new URL(origin).hostname.toLowerCase();
+    } catch {
+      return { slug: null };
+    }
+    return { slug: (await this.domains.tenantSlugForHostname(host)) ?? this.slugFromSubdomain(host) };
   }
 
   /** The workspace this request names (host or header), or null when it names none. */

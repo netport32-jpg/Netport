@@ -2,6 +2,14 @@ import { randomUUID } from 'node:crypto';
 import type { Params } from 'nestjs-pino';
 import { env, isProd } from './config/env';
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Addresses without their secrets: any long part with a digit in it that is not a record id is
+ * treated as a token (webhooks, invitations, router scripts), so a new secret URL is covered too.
+ */
+export const redactUrl = (url: string) => url.replace(/([?&](?:token|code|key|secret)=)[^&]+/gi, '$1[redacted]').replace(/[A-Za-z0-9_-]{20,}/g, (part) => (UUID.test(part) || !/\d/.test(part) ? part : '[token]'));
+
 /** Structured JSON logs with secrets and PII redacted. */
 export const loggerParams: Params = {
   pinoHttp: {
@@ -34,7 +42,7 @@ export const loggerParams: Params = {
       req: (req: { id: string; method: string; url: string }) => ({
         id: req.id,
         method: req.method,
-        url: req.url.replace(/([?&](token|code)=)[^&]+/gi, '$1[redacted]').replace(/\/webhooks\/lnm\/(stk|c2b)\/[^/]+/, '/webhooks/lnm/$1/[token]'),
+        url: redactUrl(req.url),
       }),
     },
     transport: isProd || env.NODE_ENV === 'test' ? undefined : { target: 'pino/file', options: { destination: 1 } },

@@ -159,3 +159,11 @@ Routers → **Switch from another system**:
 
 The raw export holds every PPP password. It is stored encrypted with the tenant's AAD, never
 returned by the API, and purged after 7 days (`purge-discoveries` job).
+
+## When NetPort, Redis or the database is down
+
+- Customers already online stay online: the MikroTik holds the PPPoE session.
+- The hub lets known customers log in from its own encrypted cache while the API is away, and keeps accounting to send later.
+- Logins and logouts reach NetPort at once. Updates of running sessions are gathered on the hub and sent every 10 seconds, 200 at a time (`POST /radius/accounting/batch`). Update the API before the hubs: an older API refuses batches, and the hub keeps them until it can send.
+- The pay-page proxy on port 8099 answers expired customers only (setup script version 4). Re-run the setup command once on routers set up before that.
+- A router command whose queue job was lost stays in `access_commands`; `drain` sends it within 2 minutes of Redis coming back. A payment is credited even if Redis is down.

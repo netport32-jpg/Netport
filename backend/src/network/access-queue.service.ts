@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { and, eq } from 'drizzle-orm';
 import type { Tx } from '../database/database.service';
 import { accessCommands, serviceAccounts, type AccessAction } from '../database/schema';
@@ -25,6 +25,8 @@ export interface QueueCommandInput {
  */
 @Injectable()
 export class AccessQueueService {
+  private readonly logger = new Logger(AccessQueueService.name);
+
   constructor(private readonly queue: QueueService) {}
 
   async queueCommand(tx: Tx, input: QueueCommandInput): Promise<string> {
@@ -52,7 +54,11 @@ export class AccessQueueService {
       id = existing.id;
     } else {
       // Small delay so the worker sees the committed row; retries cover slower commits.
-      await this.queue.add(QUEUES.access, 'execute', { tenantId: input.tenantId, commandId: id }, { jobId: `acc-${id}`, delay: 2_000 });
+      // If the queue is down the row still exists and `drain` sends it later: a payment being
+      // credited in this transaction must not fail because Redis did.
+      await this.queue
+        .add(QUEUES.access, 'execute', { tenantId: input.tenantId, commandId: id }, { jobId: `acc-${id}`, delay: 2_000 })
+        .catch((err: Error) => this.logger.warn({ commandId: id, err: err.message }, 'Router command kept for the next drain'));
     }
     return id;
   }

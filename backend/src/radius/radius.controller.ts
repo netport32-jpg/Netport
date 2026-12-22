@@ -10,6 +10,7 @@ import { env } from '../config/env';
 import { RadiusService, type RadiusAttrs } from './radius.service';
 
 const attrsSchema = z.record(z.string().max(64), z.unknown()).refine((o) => Object.keys(o).length <= 200, 'Too many attributes');
+const batchSchema = z.object({ events: z.array(z.object({ attrs: attrsSchema, at: z.string().max(40).optional() }).strict()).min(1).max(250) }).strict();
 const digest = (v: string) => createHash('sha256').update(v).digest();
 
 const MAX_REPLAY_MS = 7 * 86_400_000;
@@ -52,6 +53,14 @@ export class RadiusController {
   authorize(@Headers('authorization') authz: string | undefined, @Body(zBody(attrsSchema)) b: RadiusAttrs) {
     this.assertHub(authz);
     return this.radius.authorize(b);
+  }
+
+  /** Session updates a hub gathered over a few seconds. */
+  @Post('accounting/batch')
+  @HttpCode(200)
+  accountingBatch(@Headers('authorization') authz: string | undefined, @Body(zBody(batchSchema)) b: z.infer<typeof batchSchema>) {
+    this.assertHub(authz);
+    return this.radius.accountingBatch(b.events.map((e) => ({ attrs: e.attrs, at: eventAt(e.at) })));
   }
 
   @Post('accounting')
