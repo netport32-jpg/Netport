@@ -34,7 +34,7 @@ Checks before each push: backend type check, 277 backend unit tests, 123 fronten
 - **Onfon, Beem and Bongo Live:** their docs could not be read. Use the generic HTTP connector for now.
 - **More payment providers** (Pesapal, Flutterwave, Airtel Money direct): not built. Each needs a sandbox account to build and test against.
 - **QuickBooks / Xero sync:** not built. The CSV exports (payments, expenses, team) open in QuickBooks, Xero and Excel. A direct sync is worth doing once ISPs ask for it.
-- **Developer API:** not offered yet. Developers need per-ISP API keys with scopes, signed webhooks (payment received, customer suspended, ticket opened), rate limits and published docs. This is a good next project.
+- **Developer API:** now live (Settings → Developers). It has API keys with scopes and 300 requests/min per key; /v1 for customers, plans, payments, invoices and tickets; and signed webhooks for payments, customer changes and tickets, retried for about 3 days, with a delivery log. Not covered yet: creating customers, recording payments or suspending through the API. Those still need the dashboard.
 - **KRA eTIMS e-invoicing:** invoices show VAT and the KRA PIN, but they are not sent to eTIMS. Registered ISPs still file through their own eTIMS tool.
 
 ## Answers to your questions
