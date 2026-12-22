@@ -73,6 +73,8 @@ services:
         sync: false
       - key: AT_SENDER_ID
         sync: false
+      - key: AT_SANDBOX
+        value: "true" # sandbox AT account; set false with a live account
       - key: EMAIL_PROVIDER
         value: smtp
       - key: SMTP_HOST
