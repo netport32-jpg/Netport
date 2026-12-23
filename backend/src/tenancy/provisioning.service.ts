@@ -22,7 +22,7 @@ import { PRESET_ROLES } from '../common/permissions';
 import { conflict } from '../common/errors';
 import { DEFAULT_MESSAGE_TEMPLATES } from '../messaging/default-message-templates';
 import { DEFAULT_TICKET_CATEGORIES } from '../tickets/default-templates';
-import { RESERVED_SUBDOMAINS } from './tenant-resolver.service';
+import { isReservedForSignup } from './tenant-resolver.service';
 
 export interface ProvisionInput {
   name: string;
@@ -57,7 +57,7 @@ export class ProvisioningService {
   constructor(private readonly db: DatabaseService) {}
 
   async isSlugAvailable(slug: string): Promise<boolean> {
-    if (RESERVED_SUBDOMAINS.has(slug)) return false;
+    if (isReservedForSignup(slug)) return false;
     const rows = await this.db.asSystem((tx) => tx.select({ id: tenants.id }).from(tenants).where(eq(tenants.slug, slug)).limit(1));
     return rows.length === 0;
   }

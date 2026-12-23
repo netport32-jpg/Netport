@@ -28,6 +28,15 @@ export const RESERVED_SUBDOMAINS = new Set([
   'signup',
 ]);
 
+/**
+ * More names no new ISP may take: our own servers (hub1, ns1…), mail hosts, and names that would
+ * look like NetPort itself. Checked at sign-up only, so an ISP that already has one keeps its address.
+ */
+const RESERVED_AT_SIGNUP =
+  /^(?:(?:hub|ns|mx)-?\d*|smtp|imap|pop3?|webmail|autodiscover|autoconfig|ftp|vpn|radius|cdn|assets|static|staging|netport|login|auth|account|billing|pay|payments|support|help|security)$/;
+
+export const isReservedForSignup = (slug: string): boolean => RESERVED_SUBDOMAINS.has(slug) || RESERVED_AT_SIGNUP.test(slug);
+
 const SLUG = /^[a-z0-9][a-z0-9-]{0,62}$/;
 /** Anyone can name a workspace in a header: remember only so many answers. */
 const CACHE_MAX = 5_000;
