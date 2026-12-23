@@ -71,10 +71,8 @@ export function SiteFooter() {
       </div>
       <div className="border-t border-white/20">
         <div className="mk-wrap mk-muted flex flex-col gap-2 py-6 text-sm sm:flex-row sm:justify-between">
-          <p>© {new Date().getFullYear()} {SITE.legalEntity}. Prices in Kenyan shillings, excluding VAT.</p>
-          <p>
-            Photos: WordPress Photo Directory (CC0). M-Pesa is a trademark of Safaricom PLC. MikroTik and RouterOS are trademarks of MikroTikls SIA.
-          </p>
+          <p>© {new Date().getFullYear()} {SITE.legalEntity}. Made in Kenya for Kenyan ISPs.</p>
+          <p>Prices in Kenyan shillings, before VAT.</p>
         </div>
       </div>
     </footer>

@@ -466,3 +466,351 @@
     transition: none;
   }
 }
+
+/* ---------------------------------------------------------------- conversion pieces (Dec 2026) */
+
+.mk-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.375rem 0.875rem 0.375rem 0.625rem;
+  border-radius: 999px;
+  background: #fff8cc;
+  box-shadow: inset 0 0 0 1px #f0d24a;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.mk-pill-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--green);
+  box-shadow: 0 0 0 3px rgb(28 122 74 / 0.18);
+}
+.mk-eyebrow {
+  font-size: 0.875rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #8a6d00;
+}
+.mk-eyebrow-dark {
+  color: var(--yellow);
+}
+
+/* Short reassurance under a button: tick, words. */
+.mk-ticks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.25rem;
+  list-style: none;
+  font-size: 0.9375rem;
+  color: var(--ink-2);
+}
+.mk-ticks li {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.mk-ticks li::before {
+  content: "";
+  width: 0.6rem;
+  height: 0.32rem;
+  margin-top: -0.2rem;
+  border: solid var(--green);
+  border-width: 0 0 2px 2px;
+  transform: rotate(-45deg);
+}
+
+/* Before (crossed out) and after, as cards. */
+.mk-swaps {
+  display: grid;
+  gap: 16px;
+  list-style: none;
+}
+.mk-swaps > li {
+  display: grid;
+  align-content: start;
+  gap: 14px;
+  padding: 24px;
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: 0 0 0 1px var(--rule);
+}
+.mk-swap-before {
+  color: var(--muted);
+  text-decoration: line-through;
+  text-decoration-color: rgb(89 97 106 / 0.55);
+  text-decoration-thickness: 1.5px;
+}
+.mk-swap-after {
+  position: relative;
+  padding-left: 1.75rem;
+  font-weight: 560;
+  color: var(--ink);
+}
+.mk-swap-after::before {
+  content: "";
+  position: absolute;
+  left: 0.125rem;
+  top: 0.5em;
+  width: 0.75rem;
+  height: 0.4rem;
+  border: solid var(--green);
+  border-width: 0 0 2.5px 2.5px;
+  transform: rotate(-45deg);
+}
+@media (min-width: 768px) {
+  .mk-swaps {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .mk-swaps > li:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+}
+@media (min-width: 1024px) {
+  .mk-swaps > li {
+    padding: 28px 32px;
+  }
+}
+
+/* Numbered steps. */
+.mk-steps {
+  display: grid;
+  gap: 16px;
+  list-style: none;
+  counter-reset: none;
+}
+.mk-steps > li {
+  padding: 28px;
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: 0 0 0 1px var(--rule);
+}
+.mk-step-n {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: var(--yellow);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+@media (min-width: 768px) {
+  .mk-steps {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (min-width: 1200px) {
+  .mk-steps {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+/* Cards on the dark band. */
+.mk-cards {
+  display: grid;
+  gap: 16px;
+  list-style: none;
+}
+.mk-cards > li {
+  padding: 28px;
+  border-radius: 14px;
+  background: #1d2125;
+  box-shadow: inset 0 0 0 1px #2e343a;
+}
+.mk-card-icon {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  background: rgb(255 213 0 / 0.12);
+  color: var(--yellow);
+}
+.mk-card-then {
+  position: relative;
+  margin-top: 12px;
+  padding-left: 1.6rem;
+  color: #c9d0d6;
+}
+.mk-card-then::before {
+  content: "";
+  position: absolute;
+  left: 0.1rem;
+  top: 0.5em;
+  width: 0.7rem;
+  height: 0.38rem;
+  border: solid #4fd18b;
+  border-width: 0 0 2px 2px;
+  transform: rotate(-45deg);
+}
+@media (min-width: 768px) {
+  .mk-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (min-width: 768px) and (max-width: 1099px) {
+  .mk-cards > li:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+}
+@media (min-width: 1100px) {
+  .mk-cards {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  .mk-cards > li {
+    grid-column: span 2;
+  }
+  .mk-cards > li:nth-child(4) {
+    grid-column: 2 / span 2;
+  }
+}
+
+/* Closing call to action. */
+.mk-cta {
+  background: var(--yellow);
+}
+.mk-cta-box {
+  padding: 28px;
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 24px 50px -24px rgb(20 23 26 / 0.45);
+}
+.mk-cta-box .mk-list li::before {
+  border-color: var(--green);
+}
+
+/* Phone-only bar that keeps the trial within reach. */
+.mk-sticky {
+  position: fixed;
+  inset: auto 12px 12px;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 10px 10px 16px;
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: 0 0 0 1px var(--rule), 0 18px 40px -12px rgb(20 23 26 / 0.45);
+  transform: translateY(140%);
+  transition: transform 220ms ease;
+}
+.mk-sticky[data-show="true"] {
+  transform: none;
+}
+@media (min-width: 768px) {
+  .mk-sticky {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mk-sticky {
+    transition: none;
+  }
+}
+
+/* ---------------------------------------------------------------- legal pages */
+
+.mk-legal {
+  font-size: 1rem;
+  line-height: 1.7;
+  color: var(--ink-2);
+}
+.mk-legal > * + * {
+  margin-top: 1rem;
+}
+.mk-legal h2 {
+  margin-top: 3.5rem;
+  padding-top: 1.75rem;
+  border-top: 1px solid var(--rule);
+  scroll-margin-top: 90px;
+  font-size: 1.5rem;
+  line-height: 1.25;
+  font-weight: 680;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+}
+.mk-legal h2:first-child {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+.mk-legal h3 {
+  margin-top: 1.75rem;
+  font-size: 1.0625rem;
+  font-weight: 650;
+  color: var(--ink);
+}
+.mk-legal strong {
+  color: var(--ink);
+}
+.mk-legal a {
+  color: var(--ink);
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 3px;
+}
+.mk-legal ul,
+.mk-legal ol {
+  display: grid;
+  gap: 0.5rem;
+  padding-left: 1.25rem;
+}
+.mk-legal ul {
+  list-style: disc;
+}
+.mk-legal ol {
+  list-style: decimal;
+}
+.mk-legal li {
+  padding-left: 0.25rem;
+}
+.mk-legal li::marker {
+  color: #8a939b;
+}
+/* Tables scroll sideways on phones instead of squashing. */
+.mk-legal .mk-table {
+  overflow-x: auto;
+  border-radius: 12px;
+  box-shadow: 0 0 0 1px var(--rule);
+}
+.mk-legal table {
+  width: 100%;
+  min-width: 520px;
+  border-collapse: collapse;
+  font-size: 0.9375rem;
+  line-height: 1.5;
+}
+.mk-legal th {
+  background: var(--mist);
+  text-align: left;
+  font-weight: 650;
+  color: var(--ink);
+}
+.mk-legal th,
+.mk-legal td {
+  padding: 0.75rem 1rem;
+  vertical-align: top;
+  border-bottom: 1px solid var(--rule);
+}
+.mk-legal tr:last-child td {
+  border-bottom: 0;
+}
+.mk-legal .mk-note {
+  padding: 1rem 1.25rem;
+  border-radius: 10px;
+  background: var(--mist);
+  color: var(--ink);
+}
+@media print {
+  .mk header.sticky,
+  .mk footer {
+    display: none;
+  }
+}

@@ -31,13 +31,13 @@ export default function TermsPage() {
   return (
     <LegalLayout
       title="Terms of service"
-      updated="18 December 2026"
+      updated="23 December 2026"
       toc={TOC}
+      intro="The agreement between NetPort and the internet provider that uses it. Your customers' agreement for internet service is with you, not with us."
       summary={
         <>
-          <p className="font-semibold">In short</p>
-          <ul className="mt-3 list-disc space-y-1.5 pl-5 text-muted-foreground">
-            <li>NetPort is software for internet service providers. You pay monthly and can cancel at the end of any month.</li>
+          <ul>
+            <li>NetPort is software for internet service providers. The first {TRIAL.days} days are free; after that you pay monthly and can cancel at the end of any month.</li>
             <li>Your customers pay into your own M-Pesa, bank or card account. NetPort is not a bank or payment service provider and never holds that money.</li>
             <li>You own your data and can export it at any time. We process your customers' data only on your instructions.</li>
             <li>You remain responsible for your licences, your network and your relationship with your customers.</li>
@@ -67,7 +67,8 @@ export default function TermsPage() {
       <h2 id="service">3. The service</h2>
       <p>
         NetPort helps you run your ISP: customer accounts and packages, billing and renewals, payment matching, the customer app and Wi-Fi login page,
-        router and RADIUS control, vouchers and agents, support, messaging, reports and the optional AI assistant. We improve NetPort continuously. If we
+        router and RADIUS control, vouchers and agents, field jobs and the network map, support, messaging, live updates in the console, reports
+        and the optional AI assistant. We improve NetPort continuously. If we
         remove a feature you depend on, we will tell you at least 30 days before, unless we must act sooner for security or legal reasons. Features
         marked "beta" may change or be withdrawn.
       </p>
@@ -105,6 +106,10 @@ export default function TermsPage() {
           commands you or your staff request.
         </li>
         <li>Use sender names, WhatsApp numbers and payment accounts that you are entitled to use.</li>
+        <li>
+          Customers' home locations are personal data. Give the <em>See home locations</em> permission only to roles that need it, ask a customer
+          for their location only for a service reason (such as a technician visit), and tell your customers why you keep it.
+        </li>
       </ul>
 
       <h2 id="acceptable-use">6. Acceptable use</h2>
@@ -153,11 +158,13 @@ export default function TermsPage() {
 
       <h2 id="fees">9. Fees, trial and billing</h2>
       <ul>
-        <li>New workspaces get a {TRIAL.days}-day free trial with up to {TRIAL.activeSubscriberCap} active customers. No payment details are needed to start.</li>
+        <li>New workspaces get a {TRIAL.days}-day free trial with every feature and no limit on customers. No payment details are needed to start. Trials that began before 23 December 2026 keep the end date they started with.</li>
         <li>
-          After the trial we invoice you monthly in Kenyan shillings, according to the plan shown in <em>Billing → Plan &amp; payments</em>. Prices are
-          shown before VAT where VAT applies.
+          When the trial ends, your workspace continues on the plan shown in <em>Billing → Plan &amp; payments</em> (Starter unless you chose
+          another). We invoice monthly in Kenyan shillings on the 1st; the first invoice covers only the days after your trial. Prices are shown
+          before VAT where VAT applies.
         </li>
+        <li>If you do not want to continue, export your data before the trial ends and stop using NetPort. You are not charged for the trial itself.</li>
         <li>
           Invoices are due by the date shown on them, and we send reminders. If an invoice is still unpaid after the grace period shown in your console,
           we may suspend the workspace: your staff can then only open billing to pay, and your customers can't sign in to the app until it is restored.

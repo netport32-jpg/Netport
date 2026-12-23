@@ -1,7 +1,7 @@
 import { useId, useState } from "react";
 import { Link } from "react-router-dom";
 import { SITE } from "@/config/site";
-import { INCLUDED_ON_EVERY_PLAN, PRICING_TIERS, formatBps, formatKes, tierFeeKes } from "@/config/pricing";
+import { INCLUDED_ON_EVERY_PLAN, TRIAL, PRICING_TIERS, formatBps, formatKes, tierFeeKes } from "@/config/pricing";
 import { cn } from "@/lib/utils";
 
 function Slider({ label, value, max, step, onChange, prefix }: { label: string; value: number; max: number; step: number; onChange: (n: number) => void; prefix?: string }) {
@@ -45,6 +45,9 @@ export function PricingSection() {
         <p className="mk-lede mt-5">
           A small amount for each home customer with an active package that month, plus a share of your hotspot sales. Customers who didn't
           pay cost you nothing.
+        </p>
+        <p className="mk-pill mt-6">
+          <span className="mk-pill-dot" aria-hidden="true" /> Every plan starts with {TRIAL.days} days free. You pay nothing until you've seen it work.
         </p>
 
         <div className="mt-12 grid gap-8 md:grid-cols-2 md:gap-14">

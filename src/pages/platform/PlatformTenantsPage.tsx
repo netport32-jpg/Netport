@@ -391,7 +391,7 @@ function CreateTenantDialog({
       <DialogHeader>
         <DialogTitle>Provision new tenant</DialogTitle>
         <DialogDescription>
-          Adds an ISP on a {TRIAL.days}-day trial (up to {TRIAL.activeSubscriberCap} subscribers) and emails the owner an invitation.
+          Adds an ISP on a {TRIAL.days}-day trial (no customer limit) and emails the owner an invitation.
         </DialogDescription>
       </DialogHeader>
       <div className="grid gap-3">

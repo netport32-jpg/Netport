@@ -39,10 +39,10 @@ export interface PricingTier {
   features: string[];
 }
 
+/** Must match TRIAL_DAYS on the server (and no TRIAL_SUBSCRIBER_CAP set there). */
 export const TRIAL = {
-  days: 30,
-  activeSubscriberCap: 50,
-  summary: "30 days, up to 50 active customers, every feature. No card needed.",
+  days: 14,
+  summary: "14 days free, every feature, as many customers as you have. No card needed.",
 } as const;
 
 export const CURRENCY = "KES" as const;

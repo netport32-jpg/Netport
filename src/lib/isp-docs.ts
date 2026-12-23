@@ -1,155 +1,317 @@
 /**
- * In-app ISP documentation hub content (admin + platform consoles).
- * Subscriber Help is separate and must only point at the ISP's WhatsApp.
+ * Help & guides: the ISP's manual (admin console) and NetPort's own onboarding notes (platform console).
+ *
+ * Write for an ISP owner or their staff, not for developers: menu paths exactly as the sidebar names them
+ * (Section → Page), numbered steps for anything done in order, and a "Problems and fixes" list for what
+ * goes wrong in real life. Guides with audience "owner" are for NetPort's own team and never show to ISPs.
+ * Subscriber help is separate and only points at the ISP's own contacts.
  */
 
 export type DocAudience = "admin" | "platform";
+
+export type DocChapter = "start" | "money" | "network" | "customers" | "support" | "growth" | "team" | "netport" | "owner";
+
+export const DOC_CHAPTERS: { id: DocChapter; title: string; blurb: string }[] = [
+  { id: "start", title: "Getting started", blurb: "Your first week, in order." },
+  { id: "money", title: "Payments and money", blurb: "M-Pesa, payments that need a person, refunds and credits." },
+  { id: "network", title: "Routers and network", blurb: "Connecting MikroTiks, outages, the map and equipment." },
+  { id: "customers", title: "Customers and packages", blurb: "Importing, the customer app, home locations and your data." },
+  { id: "support", title: "Support", blurb: "Tickets, field jobs, the inbox, WhatsApp and the assistant." },
+  { id: "growth", title: "Selling more", blurb: "Hotspot, agents, referrals, campaigns and messages." },
+  { id: "team", title: "Your team", blurb: "Roles, permissions, reports and reviews." },
+  { id: "netport", title: "Your NetPort account", blurb: "Your plan, paying NetPort, credits and asking us for help." },
+  { id: "owner", title: "For the NetPort team", blurb: "Onboarding ISPs. Not shown to ISPs." },
+];
+
+export interface DocSection {
+  heading: string;
+  /** One or two sentences before the list. */
+  intro?: string;
+  /** Things to do in order. Shown numbered. */
+  steps?: string[];
+  /** Facts and rules, in no particular order. */
+  points?: string[];
+  tip?: string;
+  /** Something that costs money, cuts customers off or can't be undone. */
+  warn?: string;
+}
 
 export interface DocGuide {
   slug: string;
   title: string;
   summary: string;
-  /** Approx minutes to complete. */
+  chapter: DocChapter;
+  /** "owner" guides show only in the NetPort platform console. */
+  audience?: "isp" | "owner";
+  /** Approx minutes to read and do. */
   minutes: number;
   /** Last time someone checked this guide against the product (YYYY-MM-DD). */
   updated: string;
-  sections: { heading: string; body: string[] }[];
+  /** The console page the guide is about, for an "Open it" button. */
+  where?: { label: string; to: string };
+  sections: DocSection[];
+  /** Real problems and what to do about them. */
+  fixes?: { problem: string; fix: string }[];
 }
 
+const D = "2026-12-23";
+
 export const ISP_DOC_GUIDES: DocGuide[] = [
+  // ------------------------------------------------------------------ getting started
   {
     slug: "getting-started",
-    title: "Getting started checklist",
-    summary: "First-week setup so your team can collect on Paybill and manage subscribers.",
-    minutes: 20,
-    updated: "2026-12-16",
+    title: "Your first week on NetPort",
+    summary: "The order that gets you from a new account to customers paying and coming back online by themselves.",
+    chapter: "start",
+    minutes: 15,
+    updated: D,
+    where: { label: "Open Business settings", to: "/admin/settings" },
     sections: [
       {
-        heading: "Before you invite staff",
-        body: [
-          "Confirm your company name, support phone, and WhatsApp number under Settings → Branding.",
-          "Upload a logo and set brand colours so the subscriber portal matches your ISP.",
-          "Create at least one internet plan (price in KES, cycle days, speed notes).",
+        heading: "Day 1: make it yours",
+        steps: [
+          "Settings → Business settings → Brand identity: add your logo, colour and the name customers know you by.",
+          "In Support contacts, add the phone and WhatsApp number your customers should use. They appear in the customer app.",
+          "Finance → Packages: create your packages (for example Home 10 Mbps, KES 2,000 for 30 days). Add hotspot packages too if you sell Wi-Fi time.",
         ],
       },
       {
-        heading: "Money path (Paybill first)",
-        body: [
-          "Prefer M-Pesa Paybill for estates and multi-building networks; Till works for single-site shops.",
-          "Enter your shortcode and account reference rules. Subscriber payments settle to your Paybill — NetPort never holds those funds.",
-          "Run one test STK or C2B payment from a staff phone before going live.",
+        heading: "Day 1–2: connect one router",
+        steps: [
+          "Network → Routers & sites → Set up a router. Give it a name and a site, and say whether it serves home lines (PPPoE), hotspot, or both.",
+          "Open the router in Winbox or WebFig, click New Terminal, paste the line NetPort gives you and press Enter.",
+          "Stay on the NetPort page: the checks turn green as the router connects. It takes a few minutes.",
+        ],
+        tip: "Start with one router. Your other routers keep working exactly as before until you're ready to move them.",
+      },
+      {
+        heading: "Day 2–3: bring your customers",
+        steps: [
+          "Customers → Import customers. Drop in your Excel or CSV file, match its columns to NetPort's fields once, check the preview and import.",
+          "Or let NetPort read the PPPoE and hotspot users already on your router (see “Moving from another system”).",
+          "Open two or three customers and check their package and paid-until date look right.",
         ],
       },
       {
-        heading: "Access control",
-        body: [
-          "Add your MikroTik / NAS and finish the VPN or WireGuard tunnel guide.",
-          "Import a small CSV of customers (or create 2–3 manually) and verify suspend/restore.",
-          "Invite staff with the least privilege they need (see Staff roles).",
+        heading: "Day 3–5: switch on payments",
+        steps: [
+          "Settings → Business settings → M-Pesa collection accounts: add your Paybill or Till and its Daraja keys.",
+          "Pay KES 10 into your Paybill from a staff phone using a test customer's account number.",
+          "Within a minute the payment appears under Finance → Payments, the customer's date moves forward and they get the SMS.",
+        ],
+        warn: "Customers' money always goes to your own Paybill or Till. NetPort never holds it, and never asks for your M-Pesa PIN.",
+      },
+      {
+        heading: "Day 5–7: invite your team and tell customers",
+        steps: [
+          "Team → Staff → Invite staff member. Give each person the role that matches their job (see “Staff, roles and permissions”).",
+          "Settings → Business settings → Your app and your website: copy your app link to share, and an install button for your own website.",
+          "Messages → Send a message: tell customers about the app and how to pay.",
         ],
       },
+    ],
+    fixes: [
+      { problem: "The router checks stay grey.", fix: "Make sure the router has internet, that you pasted the whole line, and that the command hadn't expired (each one works once, for a limited time). Press Re-run setup command to get a fresh one." },
+      { problem: "The test payment didn't show up.", fix: "Wait two minutes. Then check the Suspense tab under Finance → Payments: if the account number didn't match a customer, it waits there for you to match it." },
     ],
   },
   {
-    slug: "custom-domain-branding",
-    title: "Portal link, PWA & branding",
-    summary: "Share your subdomain, install the app, optional custom domain, embed on your website.",
+    slug: "moving-from-another-system",
+    title: "Moving from another system",
+    summary: "Bring customers, balances and past payments across without cutting anyone off.",
+    chapter: "start",
     minutes: 15,
-    updated: "2026-12-16",
+    updated: D,
+    where: { label: "Open Import customers", to: "/admin/customers/import" },
     sections: [
       {
-        heading: "Primary path (no DNS required)",
-        body: [
-          "Settings → Share portal: copy https://{slug}.your-base-domain and send it to subscribers and staff.",
-          "That host is installable as a PWA with your app name, theme colour, and logo.",
-          "Staff invite emails use a magic accept-invite link on the tenant host (or /auth/staff?tenant=slug).",
+        heading: "Import from a spreadsheet",
+        steps: [
+          "Customers → Import customers. Choose what you are importing: customers first, then past payments if you want them.",
+          "Drop in an Excel (.xlsx) or CSV file, up to 10,000 rows, with column names in the first row. The file is read in your browser.",
+          "Match each NetPort field to a column in your file, or choose Not in my file. Pick how your dates are written (31/12/2026 or 12/31/2026).",
+          "Check the first rows and the Problems list. Rows with problems are left out; fix them in your file and import it again. Rows already imported are skipped.",
+        ],
+        points: [
+          "Phone numbers are read the way Kenyans write them: 07…, 01…, 254… or +254….",
+          "Your column matching is saved and used automatically the next time a file has the same columns.",
+          "Past payments are kept as a read-only record on each customer. Import customers before payments.",
         ],
       },
       {
-        heading: "Branding & landing",
-        body: [
-          "Upload a logo file (or paste a URL), set primary colour, and optional landing headline/CTA (plain text only — no HTML/JS upload).",
-          "Paste the embed snippet on your existing website; branding updates live from the API. Snippet URLs follow your deployment env (Vercel/Render VITE_API_URL / API_PUBLIC_URL).",
-        ],
-      },
-      {
-        heading: "Custom domain (optional)",
-        body: [
-          "Only needed for portal.yourisp.co.ke white-label. Expand Settings → Custom domain, add the CNAME and the TXT record shown there at your domain company, then press Verify. The TXT record proves the domain is yours.",
-          "Keep the NetPort subdomain as the everyday share link until DNS is verified.",
-          "See docs/PWA_EMBED.md and docs/WHITELABEL.md.",
+        heading: "Move one area at a time",
+        points: [
+          "Connect one router to NetPort and move the customers behind it. Leave the rest on your old system.",
+          "When that area has run smoothly for a billing cycle, move the next one.",
         ],
       },
     ],
+    fixes: [
+      { problem: "Some rows say “Already in NetPort (skipped)”.", fix: "A customer with the same phone or account number exists. That's expected when you import the same file twice; nothing is duplicated." },
+      { problem: "Paid-until dates came in wrong (months and days swapped).", fix: "Import again with the other date format selected. Rows already imported are skipped, so delete the wrong customers first under Customers → All customers, then import." },
+    ],
   },
+
+  // ------------------------------------------------------------------ money
   {
     slug: "mpesa-paybill",
-    title: "M-Pesa Paybill setup",
-    summary: "Connect Daraja so STK and C2B confirmations land in your Paybill.",
-    minutes: 30,
-    updated: "2026-12-16",
+    title: "M-Pesa: Paybill or Till",
+    summary: "Connect your own Paybill or Till so payments switch customers on by themselves.",
+    chapter: "money",
+    minutes: 20,
+    updated: D,
+    where: { label: "Open Business settings", to: "/admin/settings" },
     sections: [
       {
-        heading: "Safaricom Daraja",
-        body: [
-          "Create or use your ISP's Daraja app (sandbox first, then production).",
-          "Store Consumer Key / Secret and Passkey in NetPort Settings → Payments. Prefer platform-assisted go-live only when you do not yet have production keys.",
-          "Register C2B validation/confirmation URLs exactly as shown in the payments settings screen.",
+        heading: "What you need from Safaricom",
+        points: [
+          "A Paybill or Till in your business's name.",
+          "Daraja API keys for it (Consumer Key, Consumer Secret and Passkey). If you don't have them yet, apply on Safaricom's Daraja portal. Everything else in NetPort works while you wait.",
         ],
       },
       {
-        heading: "Paybill behaviour",
-        body: [
-          "Account reference should map to the subscriber account number printed in the portal.",
-          "Successful payments credit the subscriber and extend their plan; money settles to your Paybill organisation.",
-          "NetPort SaaS fees (if percent-of-collections) are invoiced separately — they are not deducted from Paybill receipts.",
+        heading: "Connect it",
+        steps: [
+          "Settings → Business settings → M-Pesa collection accounts → add your Paybill or Till.",
+          "Paste the Daraja keys and save. They are encrypted before they're stored.",
+          "Make a KES 10 test payment and watch it appear under Finance → Payments.",
         ],
+      },
+      {
+        heading: "How payments find customers",
+        points: [
+          "The account number the customer types is matched to their NetPort account number. If that fails, NetPort tries the paying phone number.",
+          "A matched payment extends their package and sends the receipt SMS. If they were cut off, they come back online.",
+          "Anything that can't be matched waits in Finance → Payments → Suspense, so nothing is lost.",
+        ],
+      },
+      {
+        heading: "Turning payment methods on or off",
+        intro: "Settings → Business settings → Ways customers can pay switches a whole method on or off for every customer, for example if you don't take card payments.",
+      },
+    ],
+    fixes: [
+      { problem: "Payments arrive in M-Pesa but not in NetPort.", fix: "Check the keys under M-Pesa collection accounts, and that you used production keys, not sandbox ones. Then look at the Suspense tab: payments with a wrong account number wait there." },
+      { problem: "A customer paid to the wrong account number.", fix: "Finance → Payments → Suspense: find the payment and allocate it to the right customer. It's recorded in the activity log with your name." },
+    ],
+  },
+  {
+    slug: "payments-refunds-approvals",
+    title: "Payments that need a person: suspense, cash, refunds and approvals",
+    summary: "Matching stray payments, recording cash and bank transfers, refunds and the second-person check.",
+    chapter: "money",
+    minutes: 10,
+    updated: D,
+    where: { label: "Open Payments", to: "/admin/payments" },
+    sections: [
+      {
+        heading: "Suspense: payments without a customer",
+        steps: [
+          "Finance → Payments → Suspense lists payments that didn't match anyone.",
+          "Search for the right customer and allocate the payment. They're credited and reconnected if they were due.",
+        ],
+      },
+      {
+        heading: "Cash and bank transfers",
+        steps: [
+          "Finance → Payments → Record manual payment. Find the customer, enter the amount, choose M-Pesa (manual entry) or Bank transfer, and add the reference.",
+          "If your settings require it, the payment waits for a second staff member to approve it (maker-checker) before it counts.",
+        ],
+      },
+      {
+        heading: "Refunds",
+        steps: [
+          "Open the payment and choose Request a refund, with the reason.",
+          "Send the money back yourself on the M-Pesa Org portal (NetPort can't move money).",
+          "Mark the refund complete in Refund queue and paste the M-Pesa reference.",
+        ],
+        warn: "Large refunds wait for a second person, above the limit set for the role. That protects you if a staff account is misused.",
+      },
+      {
+        heading: "Approvals for extra time",
+        intro: "When a staff member gives a customer more days than their role allows, the request goes to Customers → Approvals. Approve or decline it there; requests lapse after 48 hours.",
       },
     ],
   },
   {
-    slug: "mikrotik-nas-vpn",
-    title: "MikroTik / NAS VPN setup",
-    summary: "Reach your routers securely so NetPort can suspend and restore PPPoE or hotspot users.",
-    minutes: 45,
-    updated: "2026-12-16",
+    slug: "credits-after-outages",
+    title: "Credits and compensation after an outage",
+    summary: "Give customers back the time they lost, automatically or by hand, once per outage.",
+    chapter: "money",
+    minutes: 8,
+    updated: D,
+    where: { label: "Open Credits & compensation", to: "/admin/compensation" },
     sections: [
       {
-        heading: "Recommended path",
-        body: [
-          "Run a WireGuard peer on a small VPS or the NetPort edge, and on each MikroTik CHR / router.",
-          "Allow API (or API-SSL) only over the VPN subnet — never expose winbox/API to the public internet.",
-          "Create a dedicated NetPort API user with write access limited to PPP / hotspot profiles you manage here.",
+        heading: "Automatic proposals",
+        steps: [
+          "Finance → Credits & compensation → Outage credit rules: turn on Propose outage credits and choose how long an outage must last before customers get something.",
+          "When an outage is resolved, NetPort proposes a credit for the customers it affected. It waits under Waiting for approval until someone approves it.",
         ],
+        points: ["Each customer is compensated once per outage.", "Outages marked force majeure (for example a county-wide power cut) don't get automatic proposals."],
       },
       {
-        heading: "Verify",
-        body: [
-          "In Routers, add the device with its VPN IP and credentials, then run a connectivity check.",
-          "Suspend a test account and confirm the PPP secret or hotspot user is disabled on the NAS.",
-          "Restore and confirm the user comes back online within a minute.",
+        heading: "Compensate by hand",
+        steps: [
+          "Choose Compensate customers. Pick what to give (extra days, extra hours, the outage length, or account credit in KES) and who gets it (by package, how long they've been customers, and whether only people who were online).",
+          "Check the preview. Within your role's limit it's applied straight away; above it, choose Send for approval.",
+        ],
+      },
+    ],
+  },
+
+  // ------------------------------------------------------------------ network
+  {
+    slug: "mikrotik-setup",
+    title: "Connecting a MikroTik",
+    summary: "One line in the router's terminal sets up the secure link, PPPoE and hotspot.",
+    chapter: "network",
+    minutes: 15,
+    updated: D,
+    where: { label: "Open Routers & sites", to: "/admin/routers" },
+    sections: [
+      {
+        heading: "Set up a router",
+        steps: [
+          "Network → Routers & sites → Set up a router.",
+          "Name it, choose or create its site (for example “Roysambu POP”), and choose what it serves: home lines (PPPoE), hotspot, or both.",
+          "Check the network step: the internet (WAN) port, the port or bridge for customers, and the address pools. NetPort warns you about clashes with your other ranges.",
+          "Press Create & get command. Open the router in Winbox or WebFig, click New Terminal, paste the line and press Enter. Keep the internet cable plugged in.",
+          "Watch Setup progress in NetPort until every check is green.",
+        ],
+        points: [
+          "RouterOS 7 works with the one-line setup. Older RouterOS 6 routers connect through an L2TP link instead: ask NetPort before relying on one.",
+          "Everything the script adds is labelled, and NetPort gives you a script to remove it again.",
+          "Nothing changes on the router until you paste the command.",
         ],
       },
       {
         heading: "Keep the router safe",
-        body: [
-          "Update RouterOS to 7.24.3 or newer (7.23.6 on the long-term channel). Attackers are breaking into older ones. Router updates shows which of yours need it.",
+        points: [
+          "Update RouterOS to 7.24.3 or newer (7.23.6 on the long-term channel). Network → Router updates shows which of yours need it.",
           "Close SSH, Winbox, the web page and the bandwidth test to the internet. NetPort doesn't need any of them open.",
-          "Set up before 20 December 2026? Run the setup line again: the newer script also protects the page expired customers see.",
+          "Set up before 20 December 2026? Re-run the setup command: the newer script also protects the page expired customers see.",
         ],
       },
+    ],
+    fixes: [
+      { problem: "The command says it has expired.", fix: "Each command works once and expires. Choose Re-run setup command from the router's menu for a new one." },
+      { problem: "“Router downloaded the setup script” turns green but nothing after it.", fix: "The router reached NetPort but the secure tunnel didn't come up. Check that UDP traffic isn't blocked by your upstream provider, then re-run the command." },
+      { problem: "Customers on this router can't log in after setup.", fix: "Check their package has a speed profile and that they're paid up. Expired customers see the payment page instead of the internet, which is expected." },
     ],
   },
   {
     slug: "routers-when-offline",
     title: "When a router can't reach NetPort",
-    summary: "What keeps working during an outage, and how to switch it on for older routers.",
+    summary: "What keeps working during an outage, and how to switch it on for older setups.",
+    chapter: "network",
     minutes: 5,
     updated: "2026-12-17",
+    where: { label: "Open Routers & sites", to: "/admin/routers" },
     sections: [
       {
         heading: "What happens",
-        body: [
+        points: [
           "Customers who are online stay online.",
           "If nothing answers for 3 minutes, the router lets in paid-up customers from a list it saved earlier. It goes back to normal by itself.",
           "Vouchers and packages with fixed hours wait until NetPort is back. So do new customers and anyone who pays during the outage.",
@@ -158,309 +320,560 @@ export const ISP_DOC_GUIDES: DocGuide[] = [
       },
       {
         heading: "Switch it on",
-        body: [
-          "Open Routers. Each router's line says how many customers would stay online and when the list was saved.",
+        steps: [
+          "Open Network → Routers & sites. Each router's line says how many customers would stay online and when the list was saved.",
           "If it says new logins wait, choose Re-run setup command from the router's menu and paste the command in the router's terminal once. Customers stay connected.",
           "The list is saved within a few minutes, then every 6 hours.",
         ],
       },
       {
         heading: "Keep it safe",
-        body: [
+        points: [
           "The router holds the usernames and passwords of its own customers. Give its admin password only to people you trust.",
-          "If a router is stolen, remove it under Routers, then change the passwords of the customers who used it.",
+          "If a router is stolen, remove it under Routers & sites, then change the passwords of the customers who used it.",
         ],
       },
     ],
   },
   {
-    slug: "import-customers-csv",
-    title: "Import customers CSV",
-    summary: "Bulk-load existing subscribers from spreadsheets.",
-    minutes: 15,
-    updated: "2026-12-16",
+    slug: "outages",
+    title: "Outages",
+    summary: "How NetPort spots an outage, tells the customers affected, and what your team does.",
+    chapter: "network",
+    minutes: 6,
+    updated: D,
+    where: { label: "Open Outages", to: "/admin/incidents" },
     sections: [
       {
-        heading: "Columns",
-        body: [
-          "Use the fixed template headers only: phone, name, email, account_number, plan.",
-          "Required: phone (Kenyan 07… or 254…) and name. Optional: email, account_number (blank = auto-generate), plan (plan name or UUID).",
-          "Download Customers → Download template (public/templates/customers-import.csv). Unknown columns are rejected with a clear error.",
+        heading: "Found automatically",
+        points: [
+          "Routers are checked every minute. When one goes quiet, an uplink fails or many customers drop at once, an outage opens under Support → Outages.",
+          "The customers behind it get one SMS from you, so fewer of them call. A field job can be created for the technician on call.",
+          "The Outages menu shows a count while any are open.",
         ],
       },
       {
-        heading: "Tips",
-        body: [
-          "Import in batches under 500 rows for the first run so you can spot phone format issues.",
-          "Duplicates on phone or account number are listed in the import report.",
-          "After import, send a broadcast or WhatsApp telling customers how to log in (OTP to their phone).",
-        ],
-      },
-    ],
-  },
-  {
-    slug: "staff-roles",
-    title: "Staff roles",
-    summary: "Least-privilege access for owners, cashiers, and field techs.",
-    minutes: 10,
-    updated: "2026-12-16",
-    sections: [
-      {
-        heading: "Defaults",
-        body: [
-          "Owner: full access including payments credentials and staff invites.",
-          "Support: tickets, customers, limited payments view — no role editing.",
-          "Cashier / field: record payments and restore accounts; no settings or audit export.",
-        ],
-      },
-      {
-        heading: "Practice",
-        body: [
-          "Create named roles under Roles, then assign them when inviting staff.",
-          "Suspend leavers immediately; their sessions are revoked.",
-          "Use the audit log when investigating who changed a plan or voided a payment.",
-        ],
-      },
-    ],
-  },
-  {
-    slug: "campaigns-templates",
-    title: "Campaigns & templates",
-    summary: "Promote plans and keep SMS / in-app messages consistent.",
-    minutes: 15,
-    updated: "2026-12-16",
-    sections: [
-      {
-        heading: "Campaigns",
-        body: [
-          "Create a campaign with start/end dates, target plans, and a landing CTA in the subscriber app.",
-          "Track clicks and attributed renewals from the Campaigns dashboard.",
-        ],
-      },
-      {
-        heading: "Templates",
-        body: [
-          "Keep expiry reminders short (GSM-7, no emoji) so one SMS part stays under 160 characters.",
-          "Promotional SMS needs opt-out language and should send only in daytime hours.",
-          "WhatsApp templates (if enabled) must be approved in Meta Business Manager before send.",
-        ],
-      },
-    ],
-  },
-  {
-    slug: "support-assistant-whatsapp",
-    title: "Support assistant, WhatsApp & inbox",
-    summary: "Let the assistant answer common questions, and take over any chat yourself.",
-    minutes: 15,
-    updated: "2026-12-18",
-    sections: [
-      {
-        heading: "Turn it on",
-        body: [
-          "Open Settings → AI assistant & WhatsApp, choose where it answers (app chat, WhatsApp or both) and the languages it may use.",
-          "Add your opening hours and house rules, such as your shop address or installation fee. Never put passwords there.",
-          "Pay with assistant credit from NetPort, or use your own account with an AI company: Claude (Anthropic), ChatGPT (OpenAI), Gemini (Google), Grok (xAI), DeepSeek, Mistral or OpenRouter. Pick the company, paste its key, press Load my models and choose one.",
-        ],
-      },
-      {
-        heading: "Teach it about your business",
-        body: [
-          "Under What your assistant knows, add a page from your website (for example your packages page), upload a document (PDF, Word or text, up to 5 MB) or type the answers in.",
-          "The assistant answers general questions only from what you gave it. If it can't find the answer, it says so and passes the chat to your team.",
-          "When your prices change, press Read again on the page, or upload the new document and remove the old one. Use Try a question to check.",
-        ],
-      },
-      {
-        heading: "Connect WhatsApp",
-        body: [
-          "Choose Connect WhatsApp and sign in with the Facebook account that manages your business. Meta asks you to verify the number.",
-          "You can answer within 24 hours of the customer's last message. After that, WhatsApp only allows approved templates, so call or send an SMS instead.",
-        ],
-      },
-      {
-        heading: "The inbox",
-        body: [
-          "Chats the assistant can't finish appear under Waiting, with the reason. The number beside Inbox shows how many are waiting.",
-          "Take a chat over to reply yourself: the assistant stays silent until you hand it back or close the chat.",
-        ],
-      },
-    ],
-  },
-  {
-    slug: "reports-team",
-    title: "Reports, team performance and reviews",
-    summary: "See money, customers and support for any dates, and who on your team does the best work.",
-    minutes: 10,
-    updated: "2026-12-18",
-    sections: [
-      {
-        heading: "Business report",
-        body: [
-          "Reports → Business. Pick Today, Last 7 days, This month or your own dates. Every number is compared with the same length of time before it.",
-          "Filter by site, package or home/hotspot. Press Show as a table to see the exact numbers, or Download CSV to open them in Excel.",
-          "Ask AI writes a short summary with suggestions. It only sees totals, never customer names or phone numbers, and uses assistant credit.",
-        ],
-      },
-      {
-        heading: "Team performance and employee of the month",
-        body: [
-          "Reports → Team performance shows, for each staff member: tickets resolved, how fast, installations and repairs done, and their average customer rating.",
-          "The standout card picks the person with the best mix of work done and ratings for the dates you chose.",
-        ],
-      },
-      {
-        heading: "How customers rate your staff",
-        body: [
-          "Every staff member has a six-character review code (Team → Staff). Print it on their ID or job card.",
-          "Customers rate a person in the app under Support → Rate someone who helped you, by entering the code. After a ticket is resolved or a technician finishes a job, the app also asks the customer to rate that visit, and the rating goes to the person who did it.",
-        ],
-      },
-    ],
-  },
-  {
-    slug: "billing-netport",
-    title: "Paying NetPort: your plan and SMS credits",
-    summary: "Choose a plan, pay for it, top up SMS, and what to do if a payment doesn't show.",
-    minutes: 5,
-    updated: "2026-12-18",
-    sections: [
-      {
-        heading: "Start a plan",
-        body: [
-          "Billing → Plan & payments. During your free trial, pick a plan and press Pay and start. You pay the first month in advance: the plan's minimum, or your home customers × the plan's price if that is more.",
-          "Choose how to pay: an M-Pesa prompt on your phone, card/M-Pesa/bank on Paystack's page, or our Paybill, Till or bank account. With the first two there is no code to type: the page waits and confirms by itself.",
-          "Your trial days are kept. What you paid is taken off your first monthly bills, so you never pay twice.",
-        ],
-      },
-      {
-        heading: "Monthly bills",
-        body: [
-          "On the 1st, NetPort bills last month: home customers × your plan's price, plus the hotspot share, at least the plan's minimum. Any advance left is taken off first.",
-          "Pay it from the same page with the same three choices.",
-        ],
-      },
-      {
-        heading: "SMS credits",
-        body: [
-          "Billing → SMS credits. Type how much you want to spend (at least KES 50), see how many messages that buys, and pay.",
-          "If you added your own SMS gateway in Settings → Messages, your messages go through it and NetPort credits are only used as a backup when you allow that.",
-        ],
-      },
-      {
-        heading: "Paid but it isn't showing",
-        body: [
-          "Wait two minutes: M-Pesa can be slow. If it still says waiting, press I paid but it isn't showing and type the M-Pesa or bank code from your receipt. NetPort checks it and confirms it, usually the same day.",
-          "If you paid by Paybill, Till or bank transfer, choose that option, then type the code. Each code can be used once.",
+        heading: "Declare one yourself",
+        steps: [
+          "Support → Outages → Declare an outage, for planned work or a problem NetPort can't see (such as a cut fibre).",
+          "Write what's wrong (only staff see this), then choose the site, or one router if it isn't a whole site.",
+          "Add a message for customers, or leave it blank to send the standard one with the area and start time. Press Declare outage.",
+          "Resolve it when service is back. If outage credits are on, a credit is proposed (see “Credits and compensation”).",
         ],
       },
     ],
   },
   {
     slug: "network-map-equipment",
-    title: "Network map, devices and equipment",
+    title: "Network map, customer devices and equipment",
     summary: "Draw your fibre, see where customers are, and keep track of every router and ONU.",
-    minutes: 15,
-    updated: "2026-12-18",
+    chapter: "network",
+    minutes: 10,
+    updated: D,
+    where: { label: "Open the map", to: "/admin/network-map" },
     sections: [
       {
         heading: "Network & fibre map",
-        body: [
-          "Network → Network & fibre map. Use Add a point for OLTs, cabinets, splitters, closures, poles and towers, and Draw a fibre run to trace cable by clicking along the route.",
-          "Sites show how many routers are down. Customer pins come from technicians' check-ins on jobs. Mark a run as cut to show it in red until it's fixed.",
+        points: [
+          "Network → Network & fibre map. Add a point for OLTs, cabinets, splitters, closures, poles and towers, and Draw a fibre run by clicking along the route.",
+          "Mark a run as cut to show it in red until it's fixed. Sites show how many routers are down.",
+          "Customers show as dots: green online, red offline, grey not active. Click one for their page and directions.",
+          "Homes appear once a technician checks in there on a job, staff place them, or the customer shares their location from the app.",
+          "Staff without “See home locations” see dots rounded to about 100 m, without names.",
         ],
+        tip: "Something missing? The Ask NetPort button on the map sends us your idea with the page filled in.",
       },
       {
         heading: "Customer devices",
-        body: [
-          "Network → Customer devices lists every router and ONU with its status. Search by name, account or serial number, and restart managed devices from the list.",
-          "Remote management of customers' routers uses TR-069. Ask NetPort support to connect your ACS.",
+        points: [
+          "Network → Customer devices lists every customer router and ONU with its status. Search by name, account or serial number, and restart managed devices from the list.",
+          "Remote management of customers' routers uses TR-069. Ask NetPort to connect it for you.",
         ],
       },
       {
         heading: "Equipment",
-        body: [
-          "Network → Equipment is your stock book: what is in the store, with which technician, installed at which customer, faulty or retired. Serial numbers must be unique.",
+        intro: "Network → Equipment is your stock book: what's in the store, with which technician, installed at which customer, faulty or retired. Serial numbers must be unique.",
+      },
+    ],
+  },
+
+  // ------------------------------------------------------------------ customers
+  {
+    slug: "customer-app",
+    title: "The customer app and what customers can do themselves",
+    summary: "Your branded app, and switching self-service features on or off.",
+    chapter: "customers",
+    minutes: 8,
+    updated: D,
+    where: { label: "Open Business settings", to: "/admin/settings" },
+    sections: [
+      {
+        heading: "The app",
+        points: [
+          "Customers open your portal link in any phone browser and sign in with a code sent to their phone. They can add it to the home screen like an app.",
+          "It shows your name, logo and colour. They can renew, change package, see days left and data used, report a problem and follow it, and chat with you.",
+        ],
+      },
+      {
+        heading: "Choose what customers can do",
+        intro: "Settings → Business settings → What customers can do in the app. Each switch is off until you turn it on.",
+        points: [
+          "Change their Wi-Fi password: on supported routers they change the home Wi-Fi name and password themselves.",
+          "Pause their plan: for holidays or travel. Internet stops and the days left are added back when they resume. Set the longest pause and how many pauses a year. Staff can always pause from the customer's page.",
+          "Restart their router: saves a call when the router hangs (managed routers only).",
+          "Speed test link: shows a “Test my speed” button. Use your own speed test server or a public one.",
+          "Refer a friend, and Offers in the app (your running campaigns as banners).",
+        ],
+      },
+      {
+        heading: "Your own address and Android app",
+        points: [
+          "Settings → Business settings → Custom domain (optional): only if you want portal.yourisp.co.ke. Add the records shown at your domain company, then press Verify. Keep sharing your NetPort link until it's verified.",
+          "Settings → Business settings → Android app: save a package name (it can't change once published). NetPort builds the app and sends you the download link.",
         ],
       },
     ],
   },
   {
+    slug: "home-locations",
+    title: "Home locations: asking customers, and who can see them",
+    summary: "Get a customer's exact home so technicians can find it, without showing everyone where people live.",
+    chapter: "customers",
+    minutes: 6,
+    updated: D,
+    where: { label: "Open Roles & permissions", to: "/admin/roles" },
+    sections: [
+      {
+        heading: "Where a home location comes from",
+        points: [
+          "The customer shares it from the app (it shows how accurate their phone was).",
+          "A technician checks in at the home on a field job, or staff place it on the customer's page.",
+        ],
+      },
+      {
+        heading: "Ask a customer to share it",
+        steps: [
+          "On a ticket, a field job or the customer's page, press Ask for home location (or Ask the customer).",
+          "They get a notice in the app and an SMS with a link that opens the sharing card.",
+          "When they share it, the ticket is marked again so your team sees it, and the technician's job shows Directions to the home.",
+        ],
+        points: ["You can ask again after 10 minutes. Homes placed by staff or at installation aren't replaced by a request."],
+      },
+      {
+        heading: "Who sees the exact spot",
+        points: [
+          "Roles with the permission “See home locations”. Owners, Customer Service and Technical Support have it by default; you can give it to, or take it from, any role in Team → Roles & permissions.",
+          "A technician also sees the home, with directions, while they're assigned an open job or ticket for that customer, even without the permission.",
+          "Everyone else sees the area only, and map dots rounded to about 100 m.",
+        ],
+        warn: "A home location is personal data. Ask for it only for a service reason, and tell customers why you keep it.",
+      },
+    ],
+  },
+  {
+    slug: "your-data",
+    title: "Your data: downloads and restoring deleted items",
+    summary: "Download everything at any time, and bring back what was deleted by mistake.",
+    chapter: "customers",
+    minutes: 4,
+    updated: D,
+    where: { label: "Open Data & recovery", to: "/admin/data" },
+    sections: [
+      {
+        heading: "Download your data",
+        intro: "Settings → Data & recovery → Download zip: everything in your account (customers, payments, tickets and more) as spreadsheets in one file, whenever you like.",
+      },
+      {
+        heading: "Recently deleted",
+        points: [
+          "Anything your team deletes shows here first. Press Restore to bring it back.",
+          "Deleted customers can be restored for 30 days. After that their personal details are erased; their payment records stay, as the law requires.",
+          "If you cancel NetPort, you have 30 days to download your data before it's deleted.",
+        ],
+      },
+    ],
+  },
+
+  // ------------------------------------------------------------------ support
+  {
+    slug: "tickets",
+    title: "Tickets",
+    summary: "Customers' problems, from the first report to fixed, and what the counts in the menu mean.",
+    chapter: "support",
+    minutes: 6,
+    updated: D,
+    where: { label: "Open Tickets", to: "/admin/tickets" },
+    sections: [
+      {
+        heading: "What the counts mean",
+        points: [
+          "The number beside Support (and beside Tickets) is tickets waiting for your team: new ones nobody has picked up, and ones the customer has written on since.",
+          "In the list they're marked New or Customer updated it. Press Waiting for us to see only those.",
+          "The mark goes away as soon as someone assigns the ticket, replies, or changes its status or priority. It comes back if the customer writes again.",
+          "The console updates by itself: no need to refresh to see new tickets.",
+        ],
+      },
+      {
+        heading: "Working a ticket",
+        steps: [
+          "Open it, set the priority and assign it to someone.",
+          "Reply to the customer: they're notified in the app.",
+          "If someone needs to visit, create a field job from the ticket. Customer, address and router are filled in for you.",
+          "Resolve it when it's fixed. The customer is asked to rate the help they got.",
+        ],
+      },
+    ],
+  },
+  {
+    slug: "field-jobs",
+    title: "Field jobs for technicians",
+    summary: "Installs, repairs and outage tasks, with directions, photos and the customer's sign-off.",
+    chapter: "support",
+    minutes: 6,
+    updated: D,
+    where: { label: "Open Field jobs", to: "/admin/jobs" },
+    sections: [
+      {
+        heading: "Create and assign",
+        steps: [
+          "Support → Field jobs → New field job, or create one from a ticket or customer.",
+          "Choose the priority (Normal 3 days, High 24 hours, Urgent 4 hours), the technician, and add notes.",
+          "The technician gets an SMS. New jobs also show under their name in the console.",
+        ],
+      },
+      {
+        heading: "On the day",
+        steps: [
+          "The technician presses On my way: the customer gets an SMS. Directions to the home open in Google Maps. No pin yet? Press Ask the customer to share their location.",
+          "At the door they press I've arrived, which records where they checked in.",
+          "They add materials used and photos, then finish the job. The customer confirms with a code or in the app.",
+        ],
+      },
+    ],
+  },
+  {
+    slug: "support-assistant-whatsapp",
+    title: "Inbox, WhatsApp and the AI assistant",
+    summary: "Answer customers on WhatsApp and in the app, let the assistant handle the simple questions, and take over any chat.",
+    chapter: "support",
+    minutes: 15,
+    updated: D,
+    where: { label: "Open AI assistant & WhatsApp", to: "/admin/assistant" },
+    sections: [
+      {
+        heading: "Connect WhatsApp",
+        steps: [
+          "Settings → AI assistant & WhatsApp → Connect WhatsApp, and sign in with the Facebook account that manages your business.",
+          "Meta asks you to verify the number. You need a WhatsApp Business account approved by Meta.",
+        ],
+        points: ["You can reply freely within 24 hours of the customer's last message. After that WhatsApp only allows approved notice templates, so call or SMS instead."],
+      },
+      {
+        heading: "The welcome menu (no AI needed)",
+        intro: "When a customer says “hi”, “habari” or “menu”, they get buttons. Fixed replies and “pass to a person” use no AI credit.",
+        steps: [
+          "In WhatsApp welcome menu, write the greeting and up to a few options (for example Pay my bill, Internet not working, Talk to a person).",
+          "For each option choose what happens: Send a fixed reply (free), Let the AI assistant answer, or Pass to a person.",
+          "Turn Welcome menu on and save.",
+        ],
+      },
+      {
+        heading: "Notices on WhatsApp first",
+        steps: [
+          "In WhatsApp notices, send the notice templates (receipts, reminders, outages) to Meta for approval.",
+          "Press Check approvals after a while. Approved notices go out on WhatsApp; anything not approved stays on SMS.",
+          "Turn on Send notices on WhatsApp first. If WhatsApp fails, the customer still gets the SMS.",
+        ],
+      },
+      {
+        heading: "The AI assistant",
+        steps: [
+          "Choose where it answers (app chat, WhatsApp or both) and the languages: English, Swahili or Sheng.",
+          "Under What your assistant knows, add your packages page, upload a document (PDF, Word or text, up to 5 MB) or type the answers in. Use Try a question to check it.",
+          "Pay with assistant credit from NetPort, or connect your own account with an AI company and choose a model.",
+        ],
+        points: [
+          "It answers only from what you gave it, and can offer customers buttons to tap.",
+          "It can't give refunds, credits or account changes. Hard cases go to your team.",
+          "When prices change, update what it knows the same day.",
+        ],
+      },
+      {
+        heading: "The inbox",
+        points: [
+          "Messages → Inbox. Chats the assistant can't finish appear under Waiting, with the reason. The count beside Messages and Inbox is how many are waiting.",
+          "Take a chat over to reply yourself; the assistant stays silent until you hand it back or close the chat.",
+        ],
+      },
+    ],
+    fixes: [
+      { problem: "Customers say the assistant gave an old price.", fix: "Update What your assistant knows: press Read again on the web page, or upload the new document and remove the old one." },
+      { problem: "A notice template is “Paused by Meta”.", fix: "Meta paused it after complaints or low quality. Notices fall back to SMS. Edit the wording to be plainer and send it for approval again." },
+    ],
+  },
+
+  // ------------------------------------------------------------------ growth
+  {
     slug: "agents-vouchers",
-    title: "Agents, voucher batches and agent sales",
-    summary: "Sell hotspot vouchers through shops and agents and see exactly what each one sold.",
+    title: "Hotspot, agents and vouchers",
+    summary: "Sell Wi-Fi time on your login page and through shops, and see exactly what each agent sold.",
+    chapter: "growth",
     minutes: 10,
-    updated: "2026-12-18",
+    updated: D,
+    where: { label: "Open Agents", to: "/admin/resellers" },
     sections: [
       {
         heading: "Set up",
-        body: [
-          "Hotspot → Agents: add each shop or agent. Hotspot → Voucher batches: create a batch of codes for a package and give it to an agent.",
+        steps: [
+          "Hotspot → Login page design: design the Wi-Fi login page customers see, and choose which design each site or router uses.",
+          "Hotspot → Agents: add each shop or agent.",
+          "Hotspot → Voucher batches: create a batch of codes for a package and give it to an agent.",
         ],
       },
       {
         heading: "Agent sales",
-        body: [
-          "Hotspot → Agent sales shows, for any dates, how many vouchers each agent was given, how many customers used, their value, what is still unsold and what the agent has paid you, with a breakdown by package.",
+        intro: "Hotspot → Agent sales shows, for any dates, how many vouchers each agent was given and how many were used, their value, what's still unsold and what the agent has paid you.",
+      },
+      {
+        heading: "Buying on the Wi-Fi page",
+        points: ["Paying with M-Pesa only needs a phone number. To spend credit or reuse an account, NetPort first sends a code to that number, so nobody can spend someone else's credit."],
+      },
+    ],
+  },
+  {
+    slug: "referrals",
+    title: "Referrals",
+    summary: "Reward customers who bring friends, with rules that stop fake referrals.",
+    chapter: "growth",
+    minutes: 6,
+    updated: D,
+    where: { label: "Open Referrals", to: "/admin/referrals" },
+    sections: [
+      {
+        heading: "Set it up",
+        steps: [
+          "Marketing → Referrals → Program configuration. Name it and choose the reward: a discount on the next renewal, free days, account credit in KES, or a voucher.",
+          "Set Days as a customer before inviting friends. 0 lets new customers invite straight away.",
+          "Set Qualifying payments before reward (the friend must pay this many times) and Max referrals per month.",
+          "Settings → Business settings → What customers can do in the app: turn on Refer a friend.",
         ],
       },
       {
-        heading: "When a customer buys on the Wi-Fi page",
-        body: [
-          "Paying with M-Pesa only needs their phone number. To spend credit or reuse an account, NetPort first sends a code to that number, so nobody can spend someone else's credit by typing their number.",
+        heading: "Built-in protection",
+        points: [
+          "The reward is only given after the friend pays, so a sign-up alone earns nothing.",
+          "A friend whose phone or email already belongs to a customer can't be referred, and nobody can refer themselves.",
         ],
       },
     ],
   },
   {
-    slug: "android-app",
-    title: "Your own Android app",
-    summary: "Your portal as an Android app with your name, colour and logo.",
+    slug: "campaigns-templates",
+    title: "Messages, templates and campaigns",
+    summary: "Send SMS to groups of customers, keep standard wording, and run offers.",
+    chapter: "growth",
+    minutes: 8,
+    updated: D,
+    where: { label: "Open Send a message", to: "/admin/broadcasts" },
+    sections: [
+      {
+        heading: "Send a message",
+        steps: [
+          "Messages → Send a message → New broadcast. Choose the type (promotion, outage notice, expiry reminder or system update).",
+          "Choose who gets it: all customers, active only, expiring in 7 days, or suspended.",
+          "Choose in-app only, in-app + SMS, or SMS only, then write it or start from a template. Recent broadcasts shows what went out.",
+        ],
+        tip: "Keep SMS under 160 characters and avoid emoji, so each message is one SMS part.",
+      },
+      {
+        heading: "Templates and campaigns",
+        points: [
+          "Messages → Message templates: the wording of receipts, reminders and notices. Change them to sound like you.",
+          "Marketing → Campaigns: offers with start and end dates, shown in the app and tracked to renewals. Marketing → Promo codes for discount codes.",
+          "Offers go only to customers who agreed to receive them. Receipts, reminders and outage notices always go out.",
+        ],
+      },
+    ],
+  },
+
+  // ------------------------------------------------------------------ team
+  {
+    slug: "staff-roles",
+    title: "Staff, roles and permissions",
+    summary: "Give each person exactly what their job needs, and see who did what.",
+    chapter: "team",
+    minutes: 8,
+    updated: D,
+    where: { label: "Open Roles & permissions", to: "/admin/roles" },
+    sections: [
+      {
+        heading: "Ready-made roles",
+        points: [
+          "Super Admin: everything. Keep it for owners.",
+          "Customer Service: customers, tickets, chats, short goodwill extensions and home locations.",
+          "Accounting: payments, refunds, invoices, expenses, reports and paying NetPort. Finds customers by search only.",
+          "Marketing: campaigns, promo codes, referrals, messages, agents and the hotspot login page.",
+          "Technical Support: routers, outages, equipment, field jobs and home locations. Finds customers by search only.",
+        ],
+        tip: "Copy a ready-made role and adjust it, rather than starting from nothing.",
+      },
+      {
+        heading: "Invite and remove people",
+        steps: [
+          "Team → Staff → Invite staff member. They get an email with a link to set their password. Technicians who don't need to sign in can be added as field members.",
+          "When someone leaves, press Suspend straight away: their sessions end at once. The owner can't be suspended.",
+        ],
+        points: ["Owners, and anyone who can move money, must use two-step sign-in.", "Team → Activity log shows who changed a package, approved a payment or gave a credit."],
+      },
+    ],
+  },
+  {
+    slug: "reports-team",
+    title: "Reports, team performance and reviews",
+    summary: "Money, customers and support for any dates, and who on your team does the best work.",
+    chapter: "team",
+    minutes: 8,
+    updated: D,
+    where: { label: "Open Reports", to: "/admin/analytics" },
+    sections: [
+      {
+        heading: "Business report",
+        points: [
+          "Reports → Business. Pick Today, Last 7 days, This month or your own dates. Every number is compared with the same length of time before it.",
+          "Filter by site, package or home/hotspot. Show as a table for exact numbers, or Download CSV for Excel.",
+          "Ask AI writes a short summary with suggestions. It only sees totals, never names or phone numbers.",
+        ],
+      },
+      {
+        heading: "Team performance and reviews",
+        points: [
+          "Reports → Team performance shows tickets resolved and how fast, jobs done and the average customer rating for each person.",
+          "Each staff member has a six-character review code (Team → Staff). Customers rate them in the app; after a resolved ticket or finished job the app asks automatically.",
+        ],
+      },
+      {
+        heading: "Regulator report",
+        intro: "Reports → Regulator report: pick a month for the outage, complaint and resolution figures you report to the Communications Authority.",
+      },
+    ],
+  },
+
+  // ------------------------------------------------------------------ your NetPort account
+  {
+    slug: "billing-netport",
+    title: "Your plan, paying NetPort, and SMS & AI credits",
+    summary: "What happens after the free trial, how bills work, and topping up credits.",
+    chapter: "netport",
+    minutes: 6,
+    updated: D,
+    where: { label: "Open Plan & billing", to: "/admin/billing" },
+    sections: [
+      {
+        heading: "After the free trial",
+        points: [
+          "Your trial is 14 days with every feature and no customer limit.",
+          "When it ends you continue on the plan shown in Plan & billing (Starter unless you chose another). Starter covers up to 500 customers; above that, choose Growth or Pro.",
+          "The first bill comes on the 1st and covers only the days after your trial.",
+        ],
+      },
+      {
+        heading: "Start a plan early",
+        steps: [
+          "Your NetPort account → Plan & billing. Pick a plan and press Pay and start.",
+          "Pay by M-Pesa prompt, on Paystack's page (card, M-Pesa or bank), or to our Paybill, Till or bank account.",
+          "Your trial days are kept, and what you paid comes off your first monthly bills.",
+        ],
+      },
+      {
+        heading: "Monthly bills",
+        points: [
+          "On the 1st, NetPort bills last month: home customers with an active package × your plan's price, plus the hotspot share, at least the plan's minimum.",
+          "If a bill stays unpaid past the grace period, the console is limited to billing until it's paid. Customers who are online stay online.",
+        ],
+      },
+      {
+        heading: "SMS & AI credits",
+        points: [
+          "Your NetPort account → SMS & AI credits. Type how much to spend (at least KES 50), see what it buys, and pay.",
+          "If you added your own SMS gateway, messages go through it; NetPort credits are only a backup if you allow that.",
+        ],
+      },
+    ],
+    fixes: [
+      { problem: "I paid but it still says waiting.", fix: "Wait two minutes. Then press I paid but it isn't showing and type the M-Pesa or bank code from your receipt. Each code can be used once." },
+    ],
+  },
+  {
+    slug: "asking-netport",
+    title: "Getting help from NetPort",
+    summary: "Where to report a problem, suggest an idea, or let us look at your account.",
+    chapter: "netport",
+    minutes: 3,
+    updated: D,
+    where: { label: "Open Ideas for NetPort", to: "/admin/feedback-to-netport" },
+    sections: [
+      {
+        heading: "Ideas and problems",
+        points: [
+          "Your NetPort account → Ideas for NetPort: tell us what's missing, what doesn't work, or what works well. Choose which part of NetPort it's about. You get an email when we reply or plan it.",
+          "The Ask NetPort button on some pages (such as the network map) opens the same form with the page filled in.",
+        ],
+      },
+      {
+        heading: "Letting NetPort look at your account",
+        intro: "NetPort staff can't open your console on their own. When we ask, you approve or decline it; access is time-limited, you can switch it off at any time, and every visit is recorded in your activity log.",
+      },
+    ],
+  },
+
+  // ------------------------------------------------------------------ NetPort team only
+  {
+    slug: "owner-onboarding",
+    title: "Onboarding a new ISP",
+    summary: "What to check and offer in an ISP's first two weeks, so the trial turns into a paid plan.",
+    chapter: "owner",
+    audience: "owner",
     minutes: 10,
-    updated: "2026-12-16",
+    updated: D,
     sections: [
       {
-        heading: "Before the build",
-        body: [
-          "Set your app name, colour and logo in Settings first: the app uses them.",
-          "In Settings → Android app, save a package name. It can't change once the app is published.",
+        heading: "The trial they're on",
+        points: [
+          "14 days, every feature, no customer limit (TRIAL_DAYS on the API; no TRIAL_SUBSCRIBER_CAP set). Trials started before 23 Dec 2026 keep their end date.",
+          "When it ends they continue on Starter (500 customers) unless they chose a plan. Check anyone above 500 customers before the 1st and move them to Growth.",
         ],
       },
       {
-        heading: "After the build",
-        body: [
-          "NetPort support sends you the signing fingerprint and the download link. Paste both into the same card.",
-          "If you publish on Google Play, add the app signing key fingerprint shown in Play Console too, or the app shows an address bar.",
-        ],
-      },
-    ],
-  },
-  {
-    slug: "going-live",
-    title: "Going live checklist",
-    summary: "Flip from pilot to production without surprising subscribers.",
-    minutes: 25,
-    updated: "2026-12-16",
-    sections: [
-      {
-        heading: "Payments",
-        body: [
-          "Daraja production credentials live; sandbox shortcode removed.",
-          "Paybill account reference tested with a real KES 1–10 payment.",
-          "Support WhatsApp answers within your published SLA.",
+        heading: "Days 1–3",
+        steps: [
+          "Check the ISP has connected a router (Platform → the ISP's page). If not, offer a call to walk through the one-line setup.",
+          "If they have no Daraja production keys, explain how to apply and that everything else works meanwhile.",
         ],
       },
       {
-        heading: "Network & ops",
-        body: [
-          "All production NAS devices online over VPN; quiet hours for mass suspend understood.",
-          "Staff trained on tickets, manual restore, and recording bank/cash payments.",
-          "Backup export of customers scheduled; ODPC / CA licence numbers recorded for your compliance file.",
+        heading: "Days 7–14",
+        steps: [
+          "Look for a first matched M-Pesa payment. An ISP that has seen one is far more likely to stay.",
+          "Remind them of the trial end date and which plan fits their customer count.",
+        ],
+      },
+      {
+        heading: "Things only NetPort can do",
+        points: [
+          "Build and sign their Android app, then send the fingerprint and download link.",
+          "Connect TR-069 for customer router management.",
+          "Help with a RouterOS 6 router over L2TP.",
         ],
       },
     ],
   },
 ];
 
-export function docGuideBySlug(slug: string): DocGuide | undefined {
-  return ISP_DOC_GUIDES.find((g) => g.slug === slug);
+/** Guides an audience may see: ISPs never see the NetPort team's notes. */
+export function guidesFor(audience: DocAudience): DocGuide[] {
+  return audience === "platform" ? ISP_DOC_GUIDES : ISP_DOC_GUIDES.filter((g) => g.audience !== "owner");
+}
+
+export function docGuideBySlug(slug: string, audience: DocAudience = "admin"): DocGuide | undefined {
+  return guidesFor(audience).find((g) => g.slug === slug);
 }

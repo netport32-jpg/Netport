@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { SiteHeader } from "./SiteHeader";
 import { SiteFooter } from "./SiteFooter";
@@ -8,51 +8,121 @@ import { SITE } from "@/config/site";
 interface LegalLayoutProps {
   title: string;
   updated: string;
+  /** One line under the title: who this is for. */
+  intro?: ReactNode;
   summary: ReactNode;
   /** Section anchors for the "On this page" list: [id, label]. */
   toc?: [string, string][];
   children: ReactNode;
 }
 
-/** Shared shell for /legal/* pages. Body copy uses the `legal-prose` rules below. */
-export function LegalLayout({ title, updated, summary, toc, children }: LegalLayoutProps) {
+/** Highlights the section being read in the side list. */
+function useActiveSection(ids: string[]) {
+  const [active, setActive] = useState<string | null>(null);
+  useEffect(() => {
+    if (!ids.length || typeof IntersectionObserver === "undefined") return;
+    const seen = new Map<string, boolean>();
+    const io = new IntersectionObserver(
+      (entries) => {
+        for (const e of entries) seen.set(e.target.id, e.isIntersecting);
+        const first = ids.find((id) => seen.get(id));
+        if (first) setActive(first);
+      },
+      { rootMargin: "-90px 0px -65% 0px" },
+    );
+    for (const id of ids) {
+      const el = document.getElementById(id);
+      if (el) io.observe(el);
+    }
+    return () => io.disconnect();
+  }, [ids]);
+  return active;
+}
+
+/** Shared shell for /legal/* pages: plain words first, the full text after, contents alongside on wide screens. */
+export function LegalLayout({ title, updated, intro, summary, toc, children }: LegalLayoutProps) {
   useLightPage(`${title} · ${SITE.name}`);
   useEffect(() => {
-    window.scrollTo(0, 0);
+    if (!window.location.hash) window.scrollTo(0, 0);
   }, [title]);
+  const active = useActiveSection((toc ?? []).map(([id]) => id));
 
   return (
     <div className="mk min-h-screen">
       <SiteHeader />
-      <main id="main" className="container max-w-3xl py-14 md:py-20">
-        <nav aria-label="Breadcrumb" className="text-sm text-muted-foreground">
-          <Link to="/" className="hover:text-foreground">
-            Home
-          </Link>{" "}
-          <span aria-hidden="true">/</span> Legal
-        </nav>
-        <h1 className="mt-4 font-display text-display-sm font-medium md:text-display-md">{title}</h1>
-        <p className="mt-3 text-sm text-muted-foreground">Last updated {updated}</p>
-        <div className="mt-8 rounded-xl border bg-card p-5 text-[15px] leading-relaxed md:p-6">{summary}</div>
-        {toc && (
-          <nav aria-label="On this page" className="mt-8 rounded-xl border p-5 text-sm">
-            <p className="font-semibold">On this page</p>
-            <ol className="mt-3 grid list-decimal gap-x-8 gap-y-1.5 pl-5 sm:grid-cols-2">
-              {toc.map(([id, label]) => (
-                <li key={id}>
-                  <a href={`#${id}`} className="text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">
-                    {label}
-                  </a>
-                </li>
-              ))}
-            </ol>
-          </nav>
-        )}
-        <article
-          className="mt-10 space-y-4 text-[15px] leading-relaxed text-foreground/90 [&_a]:font-medium [&_a]:text-primary [&_a]:underline [&_a]:underline-offset-4 [&_h2]:mt-12 [&_h2]:scroll-mt-24 [&_h2]:text-xl [&_h2]:font-semibold [&_h2]:text-foreground [&_h3]:mt-6 [&_h3]:font-semibold [&_li]:pl-1 [&_ol]:list-decimal [&_ol]:space-y-2 [&_ol]:pl-5 [&_ul]:list-disc [&_ul]:space-y-2 [&_ul]:pl-5 [&_table]:w-full [&_table]:border-collapse [&_table]:text-sm [&_th]:border-b [&_th]:py-2 [&_th]:pr-3 [&_th]:text-left [&_th]:align-top [&_th]:font-semibold [&_td]:border-b [&_td]:py-2 [&_td]:pr-3 [&_td]:align-top"
-        >
-          {children}
-        </article>
+      <main id="main">
+        <header className="mk-mist border-b border-[#dde1e4]">
+          <div className="mk-wrap py-12 md:py-16">
+            <nav aria-label="Breadcrumb" className="mk-muted text-sm">
+              <Link to="/" className="hover:underline">
+                Home
+              </Link>{" "}
+              <span aria-hidden="true">/</span> Legal
+            </nav>
+            <h1 className="mk-h2 mt-4">{title}</h1>
+            {intro && <p className="mk-lede mt-4 max-w-2xl">{intro}</p>}
+            <div className="mk-muted mt-6 flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
+              <span>Last updated {updated}</span>
+              <span className="flex gap-4">
+                <Link to={SITE.routes.privacy} className="mk-link !font-medium">
+                  Privacy notice
+                </Link>
+                <Link to={SITE.routes.terms} className="mk-link !font-medium">
+                  Terms of service
+                </Link>
+              </span>
+              <button type="button" onClick={() => window.print()} className="mk-link !font-medium print:hidden">
+                Print or save as PDF
+              </button>
+            </div>
+          </div>
+        </header>
+
+        <div className="mk-wrap grid gap-12 py-12 md:py-16 lg:grid-cols-[240px_minmax(0,1fr)] lg:gap-16">
+          {toc && (
+            <nav aria-label="On this page" className="print:hidden lg:sticky lg:top-24 lg:max-h-[calc(100vh-7rem)] lg:self-start lg:overflow-y-auto">
+              <p className="text-sm font-bold uppercase tracking-wider">On this page</p>
+              <ol className="mt-4 grid gap-0.5 text-[0.9375rem] max-lg:sm:grid-cols-2">
+                {toc.map(([id, label], i) => (
+                  <li key={id}>
+                    <a
+                      href={`#${id}`}
+                      aria-current={active === id ? "location" : undefined}
+                      className="flex gap-2 rounded-md px-2 py-1.5 text-[#3a4149] hover:bg-[#f1f4f5] aria-[current=location]:bg-[#fff8cc] aria-[current=location]:font-semibold aria-[current=location]:text-[#14171a]"
+                    >
+                      <span className="mk-muted w-5 flex-none tabular-nums">{i + 1}.</span>
+                      {label}
+                    </a>
+                  </li>
+                ))}
+              </ol>
+            </nav>
+          )}
+
+          <div className="min-w-0 max-w-3xl">
+            <section aria-label="In short" className="rounded-2xl bg-[#fff8cc] p-6 shadow-[inset_0_0_0_1px_#f0d24a] md:p-8">
+              <p className="text-sm font-bold uppercase tracking-wider text-[#8a6d00]">In short</p>
+              <div className="mt-3 text-[1rem] leading-relaxed [&_li]:pl-1 [&_ul]:mt-1 [&_ul]:list-disc [&_ul]:space-y-2 [&_ul]:pl-5">{summary}</div>
+            </section>
+
+            <article className="mk-legal mt-12">{children}</article>
+
+            <aside className="mt-16 rounded-2xl bg-[#14171a] p-6 text-white md:p-8 print:hidden">
+              <p className="mk-h3">Questions about this page?</p>
+              <p className="mt-2 text-[#bcc3ca]">
+                Write to{" "}
+                <a className="mk-link text-white" href={`mailto:${SITE.privacyEmail}`}>
+                  {SITE.privacyEmail}
+                </a>{" "}
+                for privacy and data, or{" "}
+                <a className="mk-link text-white" href={`mailto:${SITE.supportEmail}`}>
+                  {SITE.supportEmail}
+                </a>{" "}
+                for anything else. A person reads every message.
+              </p>
+            </aside>
+          </div>
+        </div>
       </main>
       <SiteFooter />
     </div>

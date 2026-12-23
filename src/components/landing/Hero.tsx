@@ -75,33 +75,64 @@ function PaymentChain() {
   );
 }
 
+/** What an owner worries about before signing up, answered in one line each. */
+const REASSURE = ["No card needed", "No limit on customers", "Cancel any time"];
+
 export function Hero() {
   return (
     <>
       <section
         aria-labelledby="hero-title"
-        className="mk-wrap grid gap-8 pb-12 pt-12 lg:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)] lg:items-end lg:gap-16 lg:pb-16 lg:pt-20"
+        className="mk-wrap grid gap-8 pb-12 pt-10 lg:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)] lg:items-end lg:gap-16 lg:pb-16 lg:pt-16"
       >
-        <h1 id="hero-title" className="mk-h1">
-          <span className="block lg:whitespace-nowrap">Paid on a Sunday.</span> <span className="block lg:whitespace-nowrap">Back online.</span> <span className="block lg:whitespace-nowrap">Nobody called you.</span>
-        </h1>
+        <div>
+          <p className="mk-pill">
+            <span className="mk-pill-dot" aria-hidden="true" /> {TRIAL.days} days free, every feature
+          </p>
+          <h1 id="hero-title" className="mk-h1 mt-6">
+            <span className="block lg:whitespace-nowrap">Paid on a Sunday.</span> <span className="block lg:whitespace-nowrap">Back online.</span>{" "}
+            <span className="block lg:whitespace-nowrap">Nobody called you.</span>
+          </h1>
+        </div>
         <div>
           <p className="mk-lede">
             NetPort is the billing and network system for internet providers in Kenya. It matches every M‑Pesa payment, switches the
-            customer back on at your MikroTik and sends them the SMS.
+            customer back on at your MikroTik and sends them the SMS, while you get on with your day.
           </p>
           <div className="mt-7 flex flex-wrap gap-3">
             <Link to={SITE.routes.signup} className="mk-btn mk-btn-go">
-              Start free for {TRIAL.days} days
+              Start your free trial <span aria-hidden="true">→</span>
             </Link>
-            <a href="/#pricing" className="mk-btn mk-btn-line">
-              Work out your price
+            <a href="/#how" className="mk-btn mk-btn-line">
+              See how it works
             </a>
           </div>
-          <p className="mk-muted mt-4 text-[0.9375rem]">No card needed. The money goes straight to your own Paybill or Till.</p>
+          <ul className="mk-ticks mt-5" aria-label="About the trial">
+            {REASSURE.map((r) => (
+              <li key={r}>{r}</li>
+            ))}
+          </ul>
         </div>
       </section>
       <PaymentChain />
+      <WorksWith />
     </>
+  );
+}
+
+/** Plain names, no logos: the tools an ISP already runs, so it is obvious NetPort fits in. */
+function WorksWith() {
+  const items = ["M‑Pesa Paybill & Till", "MikroTik RouterOS", "PPPoE & hotspot", "WhatsApp", "SMS", "Paystack"];
+  return (
+    <section aria-label="Works with" className="border-b border-[#dde1e4]">
+      <div className="mk-wrap flex flex-wrap items-center gap-x-8 gap-y-3 py-6">
+        <p className="mk-muted text-sm font-semibold uppercase tracking-wider">Works with what you already use</p>
+        <ul className="flex flex-wrap gap-x-6 gap-y-2 text-[0.9375rem] font-semibold">
+          {items.map((i) => (
+            <li key={i}>{i}</li>
+          ))}
+        </ul>
+      </div>
+    </section>
   );
 }

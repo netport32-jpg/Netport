@@ -1,32 +1,70 @@
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { Receipt, Router as RouterIcon, Server, ShieldCheck, WifiOff, type LucideIcon } from "lucide-react";
 import { SITE } from "@/config/site";
 import { TRIAL } from "@/config/pricing";
 import { EMBED_PLATFORMS } from "@/lib/embed-snippets";
 import { PricingSection } from "./PricingSection";
 
 const CHORES = [
-  ["Checking M‑Pesa messages against a notebook or a spreadsheet", "Each payment finds its customer by account number or phone. The few that don't match wait in one short list."],
-  ["Opening Winbox to switch people off, and on again", "The router asks NetPort at every login. Paid means on. Expired means a page that says how to pay."],
-  ["Answering “is the internet down?” all evening", "When a router goes silent, everyone behind it gets one SMS from you, so fewer of them need to call."],
-  ["Chasing renewals one by one", "Customers are reminded before they expire, and pay from the app or your Paybill."],
-  ["Wondering whether the hotspot money adds up", "Hotspot sales, vouchers and resellers are counted, and you can check payments against your M‑Pesa statement."],
+  ["Checking M‑Pesa messages against a notebook", "Each payment finds its customer by account number or phone. The few that don't match wait in one short list."],
+  ["Opening Winbox to switch people off and on", "Paid means on. Expired means a page that tells them how to pay. Nobody on your team touches the router."],
+  ["Answering “is the internet down?” all evening", "When a router goes silent, everyone behind it gets one SMS from you, so far fewer of them call."],
+  ["Chasing renewals one by one", "Customers are reminded before they expire, and pay from their phone or your Paybill."],
+  ["Wondering whether the hotspot money adds up", "Hotspot sales, vouchers and resellers are counted, and you can check them against your M‑Pesa statement."],
 ];
 
 function Chores() {
   return (
     <section aria-labelledby="chores-title" className="mk-section">
       <div className="mk-wrap">
-        <h2 id="chores-title" className="mk-h2 max-w-3xl">
+        <p className="mk-eyebrow">The evening shift you won't miss</p>
+        <h2 id="chores-title" className="mk-h2 mt-3 max-w-3xl">
           What you can stop doing
         </h2>
-        <dl className="mk-pairs mt-12">
+        <ul className="mk-swaps mt-12">
           {CHORES.map(([before, after]) => (
-            <div key={before}>
-              <dt className="mk-h3">{before}</dt>
-              <dd className="text-[#3a4149]">{after}</dd>
-            </div>
+            <li key={before}>
+              <p className="mk-swap-before">{before}</p>
+              <p className="mk-swap-after">{after}</p>
+            </li>
           ))}
-        </dl>
+        </ul>
+      </div>
+    </section>
+  );
+}
+
+const STEPS = [
+  ["Create your account", "Two minutes. Your name, your ISP's name and a password. No card."],
+  ["Connect a MikroTik", "Paste one line into the router's terminal and watch the checks turn green in NetPort."],
+  ["Bring your customers", "From a spreadsheet, or read straight from the PPPoE and hotspot users already on the router."],
+  ["Connect your Paybill or Till", "Payments start switching customers on by themselves. No Daraja keys yet? The console walks you through getting them."],
+];
+
+function HowToStart() {
+  return (
+    <section id="how" aria-labelledby="how-title" className="mk-section mk-mist scroll-mt-16">
+      <div className="mk-wrap">
+        <p className="mk-eyebrow">Getting started</p>
+        <h2 id="how-title" className="mk-h2 mt-3 max-w-3xl">
+          Try it on one router this week. Keep the rest as they are.
+        </h2>
+        <ol className="mk-steps mt-12">
+          {STEPS.map(([t, d], i) => (
+            <li key={t}>
+              <span className="mk-step-n" aria-hidden="true">{i + 1}</span>
+              <h3 className="mk-h3 mt-5">{t}</h3>
+              <p className="mt-2 text-[#3a4149]">{d}</p>
+            </li>
+          ))}
+        </ol>
+        <div className="mt-10 flex flex-wrap items-center gap-x-6 gap-y-3">
+          <Link to={SITE.routes.signup} className="mk-btn mk-btn-go">
+            Start your free trial <span aria-hidden="true">→</span>
+          </Link>
+          <p className="mk-muted">{TRIAL.days} days, every feature, as many customers as you have.</p>
+        </div>
       </div>
     </section>
   );
@@ -157,29 +195,38 @@ function Customers() {
   );
 }
 
-const TROUBLE = [
-  ["A router goes silent", "NetPort notices in about two minutes, tells the customers behind it once, and can credit them for the lost time."],
-  ["A customer types the wrong account number", "The payment waits in a list until someone on your team matches it. It isn't lost, and neither is the record of who matched it."],
-  ["One NetPort hub goes down", "Your routers are connected to two hubs and use the other one."],
-  ["NetPort can't be reached at all", "After about three minutes your routers let in the customers they already know have paid, then go back to normal by themselves."],
-  ["Someone on the team makes a large refund", "Above the limit you set, it waits for a second person. Who did what, and when, stays in the log."],
+const TROUBLE: { icon: LucideIcon; what: string; then: string }[] = [
+  { icon: RouterIcon, what: "A router goes silent", then: "NetPort notices within about two minutes, sends the customers behind it one SMS, and can credit them for the lost time." },
+  { icon: Receipt, what: "A customer types the wrong account number", then: "The payment waits in a short list until someone matches it. Nothing is lost, and the log shows who matched it." },
+  { icon: Server, what: "One NetPort hub goes down", then: "Every router is connected to two hubs and simply uses the other one." },
+  { icon: WifiOff, what: "NetPort can't be reached at all", then: "After about three minutes your routers let in the customers they know have paid, then go back to normal by themselves." },
+  { icon: ShieldCheck, what: "Someone makes a large refund", then: "Above the limit you set, it waits for a second person to approve it. Who did what, and when, stays in the log." },
 ];
 
 function WhenItBreaks() {
   return (
     <section aria-labelledby="trouble-title" className="mk-section mk-dark">
       <div className="mk-wrap">
-        <h2 id="trouble-title" className="mk-h2 max-w-3xl">
-          Things will break. Here is what happens then.
-        </h2>
-        <dl className="mk-pairs mt-12">
-          {TROUBLE.map(([what, then]) => (
-            <div key={what}>
-              <dt className="mk-h3">{what}</dt>
-              <dd className="mk-muted">{then}</dd>
-            </div>
+        <div className="grid gap-6 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] lg:items-end lg:gap-16">
+          <div>
+            <p className="mk-eyebrow mk-eyebrow-dark">Built for the bad days too</p>
+            <h2 id="trouble-title" className="mk-h2 mt-3">
+              When something goes wrong, NetPort already knows what to do
+            </h2>
+          </div>
+          <p className="mk-lede">No one on your team has to be awake for it. Here is what happens on its own.</p>
+        </div>
+        <ul className="mk-cards mt-12">
+          {TROUBLE.map(({ icon: Icon, what, then }) => (
+            <li key={what}>
+              <span className="mk-card-icon" aria-hidden="true">
+                <Icon className="h-5 w-5" />
+              </span>
+              <h3 className="mk-h3 mt-5">{what}</h3>
+              <p className="mk-card-then">{then}</p>
+            </li>
           ))}
-        </dl>
+        </ul>
       </div>
     </section>
   );
@@ -252,12 +299,14 @@ function Security() {
 }
 
 const FAQS = [
+  ["What does the free trial include?", `Everything, for ${TRIAL.days} days, with as many customers and routers as you have. No card. When it ends you carry on with the plan you picked (Starter if you didn't choose), and the first invoice comes on the 1st for the days after your trial. Not for you? Download your data and stop: an unpaid invoice only pauses the account.`],
+  ["How long does it take to set up?", "You can connect your first router and see a test customer online in an afternoon. Connecting M‑Pesa takes minutes if you already have Daraja keys for your Paybill or Till; if not, the console shows you how to apply to Safaricom, and everything else works while you wait."],
   ["Do you hold our money?", "No. Customers pay into your own Paybill, Till or Paystack account. NetPort only gets the confirmation, so it can switch the customer back on. We invoice you separately on the 1st of the month."],
+  ["Is there a contract?", "No. You pay month by month and can cancel at the end of any month. Your customers, payments and tickets can be downloaded as spreadsheets at any time."],
   ["Which routers work?", "MikroTik routers. On RouterOS 7 you paste one line. Older RouterOS 6 routers connect through an L2TP link instead: ask us before you rely on one. Customers' own Wi‑Fi routers can be managed too if they support it."],
   ["Do customers have to install anything?", "No. Your portal works in any phone browser. They can add it to their home screen, or on Pro you can publish your own Android app."],
   ["Can we use WhatsApp?", "Yes, on Pro. Your business needs a WhatsApp Business account approved by Meta; NetPort walks you through connecting it."],
   ["Where do my staff and customers sign in?", "Not here. Staff use the link in their invitation, and customers use your own portal address. This site is only for ISP owners."],
-  ["What happens after the trial?", `The trial lasts ${TRIAL.days} days with up to ${TRIAL.activeSubscriberCap} customers. Then you pick a plan. If you don't, your account pauses and your data stays there for you to export.`],
 ];
 
 function Faq() {
@@ -290,21 +339,61 @@ function Faq() {
 
 function FinalCta() {
   return (
-    <section aria-labelledby="cta-title" className="bg-[#ffd500] py-16 md:py-24">
-      <div className="mk-wrap flex flex-col items-start justify-between gap-8 lg:flex-row lg:items-end">
+    <section aria-labelledby="cta-title" className="mk-cta">
+      <div className="mk-wrap grid gap-10 py-16 md:py-24 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)] lg:items-center lg:gap-16">
         <div>
           <h2 id="cta-title" className="mk-h2 max-w-2xl">
-            Connect one router and take a test payment
+            See your next M‑Pesa payment switch a customer on by itself
           </h2>
-          <p className="mt-4 max-w-xl text-lg">
-            The trial is {TRIAL.days} days, up to {TRIAL.activeSubscriberCap} customers, every feature, no card.
+          <p className="mt-5 max-w-xl text-lg">
+            Connect one router, take a test payment, and decide with your own network in front of you. If it isn't for you, just stop: there is
+            nothing to cancel.
           </p>
         </div>
-        <Link to={SITE.routes.signup} className="mk-btn mk-btn-ink">
-          Start free
-        </Link>
+        <div className="mk-cta-box">
+          <ul className="mk-list text-base">
+            <li>{TRIAL.days} days free, every feature</li>
+            <li>No limit on customers or routers</li>
+            <li>No card, no contract</li>
+            <li>Your money goes straight to your own Paybill or Till</li>
+          </ul>
+          <Link to={SITE.routes.signup} className="mk-btn mk-btn-ink mt-7 w-full">
+            Start your free trial <span aria-hidden="true">→</span>
+          </Link>
+          <p className="mt-3 text-center text-sm">
+            Questions first?{" "}
+            <a className="mk-link" href={`mailto:${SITE.salesEmail}`}>
+              {SITE.salesEmail}
+            </a>
+          </p>
+        </div>
       </div>
     </section>
+  );
+}
+
+/** Phones: once the first screen has scrolled away, the trial button stays within reach. Hidden near the closing call to action. */
+function StickyCta() {
+  const [show, setShow] = useState(false);
+  useEffect(() => {
+    const onScroll = () => {
+      const nearEnd = window.innerHeight + window.scrollY > document.body.scrollHeight - 900;
+      setShow(window.scrollY > 700 && !nearEnd);
+    };
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
+  return (
+    <div className="mk-sticky" data-show={show} aria-hidden={!show}>
+      <p className="text-sm font-semibold leading-tight">
+        {TRIAL.days} days free
+        <span className="mk-muted block font-normal">No card needed</span>
+      </p>
+      <Link to={SITE.routes.signup} className="mk-btn mk-btn-sm mk-btn-go" tabIndex={show ? 0 : -1}>
+        Start free trial
+      </Link>
+    </div>
   );
 }
 
@@ -314,6 +403,7 @@ export default function HomeSections() {
     <>
       <Chores />
       <Today />
+      <HowToStart />
       <Network />
       <Customers />
       <WhenItBreaks />
@@ -322,6 +412,7 @@ export default function HomeSections() {
       <Security />
       <Faq />
       <FinalCta />
+      <StickyCta />
     </>
   );
 }

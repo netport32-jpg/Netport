@@ -26,22 +26,22 @@ export default function PrivacyPage() {
   return (
     <LegalLayout
       title="Privacy notice"
-      updated="18 December 2026"
+      updated="23 December 2026"
       toc={TOC}
+      intro="How NetPort handles personal data: for the internet providers who use it, their staff, and the customers they serve."
       summary={
         <>
-          <p className="font-semibold">In short</p>
-          <ul className="mt-3 list-disc space-y-1.5 pl-5 text-muted-foreground">
+          <ul>
             <li>
-              For data about an ISP's own customers, the ISP is the <strong className="text-foreground">data controller</strong> and NetPort is its{" "}
-              <strong className="text-foreground">data processor</strong>. We use that data only to run the ISP's service, on its instructions.
+              For data about an ISP's own customers, the ISP is the <strong>data controller</strong> and NetPort is its{" "}
+              <strong>data processor</strong>. We use that data only to run the ISP's service, on its instructions.
             </li>
             <li>We never sell personal data, never use it for advertising, and never let AI providers train on it.</li>
             <li>Customers' payments go straight to the ISP's own M-Pesa, bank or card account. NetPort never holds them.</li>
             <li>No advertising or tracking cookies. Only what is needed to keep you signed in and remember your settings.</li>
             <li>
               You can ask for a copy of your data, a correction, or deletion. Subscribers ask their ISP; ISP owners and staff ask us at{" "}
-              <a href={`mailto:${SITE.privacyEmail}`} className="text-primary underline">{SITE.privacyEmail}</a>.
+              <a href={`mailto:${SITE.privacyEmail}`}>{SITE.privacyEmail}</a>.
             </li>
           </ul>
         </>
@@ -81,19 +81,27 @@ export default function PrivacyPage() {
         <li>Payments: M-Pesa, card or bank references, amounts, paying phone number and time, as confirmed by the payment provider.</li>
         <li>Support: tickets, chat and WhatsApp messages, ratings and comments, and SMS notices sent to the customer.</li>
         <li>Field visits: job notes, photos a technician takes of the installation, and the technician's location when they check in at the customer's premises.</li>
+        <li>
+          Home location: the point a customer shares from the app (with how accurate their phone says it is), or a point placed by the ISP's staff or
+          taken at installation. The ISP may ask a customer to share it, for example before a technician visit; sharing is always the customer's
+          choice. Only staff whose role includes <em>See home locations</em>, and a technician while assigned a job or ticket for that customer, see
+          the exact point. Other staff see the area only.
+        </li>
+        <li>Self-service on the router: Wi-Fi network changes, restarts, pauses and speed tests the customer asks for, with their results.</li>
+        <li>Referrals: who invited whom, the invited person's phone or email, and the checks that stop fake referrals (whether that phone or email already belongs to a customer).</li>
         <li>Marketing choice: whether the customer agreed to receive offers, and when.</li>
       </ul>
       <h3>About our own customers and visitors (controller role)</h3>
       <ul>
         <li>ISP owner and staff accounts: name, phone, email, role, and sign-in and security activity (including two-step sign-in status).</li>
         <li>NetPort billing: invoices, payments and payment references. Card numbers are entered on Paystack's page and never reach us.</li>
-        <li>Messages you send us, and notes from support calls.</li>
+        <li>Messages you send us, ideas and feedback sent from the console (<em>Ideas for NetPort</em>), and notes from support calls.</li>
         <li>Technical data: IP address, browser and device type, and error logs, used for security and to fix problems.</li>
       </ul>
       <p>We do not collect sensitive personal data (such as health, religion or biometrics) and ask ISPs not to store it in NetPort.</p>
 
       <h2 id="use">4. Why we use it (lawful bases)</h2>
-      <table>
+      <div className="mk-table"><table>
         <thead>
           <tr><th>Purpose</th><th>Lawful basis under the Act</th></tr>
         </thead>
@@ -106,7 +114,7 @@ export default function PrivacyPage() {
           <tr><td>Improving NetPort using usage statistics that do not identify anyone</td><td>Legitimate interest</td></tr>
           <tr><td>Answering lawful requests from authorities</td><td>Legal obligation</td></tr>
         </tbody>
-      </table>
+      </table></div>
       <p>We do not make decisions about people based only on automated processing that have legal or similarly significant effects on them.</p>
 
       <h2 id="ai">5. AI features</h2>
@@ -131,7 +139,7 @@ export default function PrivacyPage() {
 
       <h2 id="sharing">6. Who we share it with</h2>
       <p>We share personal data only with the service providers we need, under written agreements that require them to protect it and use it only for us:</p>
-      <table>
+      <div className="mk-table"><table>
         <thead>
           <tr><th>Provider</th><th>What for</th><th>Where</th></tr>
         </thead>
@@ -147,8 +155,9 @@ export default function PrivacyPage() {
           <tr><td>Email delivery provider</td><td>Sign-in, invoice and alert emails</td><td>As configured</td></tr>
           <tr><td>Cloudflare (Turnstile)</td><td>Telling people from bots on sign-in pages</td><td>Global</td></tr>
           <tr><td>Map tile provider</td><td>Showing maps in the network map (receives your IP address, not customer data)</td><td>Global</td></tr>
+          <tr><td>Google Maps</td><td>Only when staff press <em>Directions</em>: the home's location opens in Google Maps on their own device</td><td>Global</td></tr>
         </tbody>
-      </table>
+      </table></div>
       <p>
         We tell ISP account owners before we add or replace a provider that handles their customers' data, so they can object. We do not sell personal
         data. We disclose data to authorities only when Kenyan law requires it and, where allowed, we tell the affected ISP first.
@@ -168,22 +177,24 @@ export default function PrivacyPage() {
         <li>Data is encrypted in transit (TLS). Passwords are hashed. API keys, router passwords and payment credentials are encrypted at rest.</li>
         <li>ISP owners must use two-step sign-in. Staff see only what their role allows, and sensitive actions are recorded in an audit log.</li>
         <li>NetPort staff can open an ISP's workspace only when the ISP grants time-limited support access, and every such access is logged.</li>
-        <li>We back up data, test restores, and keep our software and dependencies up to date.</li>
+        <li>We monitor the service, and keep our software and dependencies up to date.</li>
       </ul>
 
       <h2 id="retention">9. How long we keep it</h2>
-      <table>
+      <div className="mk-table"><table>
         <thead>
           <tr><th>Data</th><th>How long</th></tr>
         </thead>
         <tbody>
           <tr><td>ISP workspace data (customers, payments, tickets)</td><td>While the ISP's account is open, then 30 days for export, then deleted</td></tr>
+          <tr><td>A customer the ISP deletes</td><td>Can be restored for 30 days; then their personal details are erased. Payment records stay, as tax law requires</td></tr>
+          <tr><td>A customer's home location</td><td>Until the customer shares a new one, the ISP removes it, or the customer's account is deleted</td></tr>
           <tr><td>Support assistant chats</td><td>The period the ISP sets (7 to 730 days), then deleted</td></tr>
           <tr><td>Security and audit logs</td><td>Up to 2 years</td></tr>
           <tr><td>NetPort invoices and payment records</td><td>As long as tax law requires (currently at least 5 years)</td></tr>
-          <tr><td>Backups</td><td>Overwritten on a rolling basis, within 35 days</td></tr>
+          <tr><td>Backups, where kept</td><td>Overwritten on a rolling basis, within 35 days</td></tr>
         </tbody>
-      </table>
+      </table></div>
 
       <h2 id="rights">10. Your rights</h2>
       <p>Under section 26 of the Act you have the right to:</p>
