@@ -17,6 +17,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useAdminPermissions } from "@/components/admin/useAdminPermissions";
 import { errorMessage, isApiError } from "@/lib/api";
 import { formatDate, relativeTime } from "@/lib/format";
+import { infraApi } from "@/lib/infra-api";
 import { opsApi } from "@/lib/ops-api";
 import {
   JOB_STATUS_LABEL,
@@ -264,6 +265,25 @@ export function NewJobDialog({ open, onOpenChange, preset }: { open: boolean; on
   );
 }
 
+/** No pin for the home yet: ask the customer to share it from their app (they get an SMS with a link). */
+function AskHomeButton({ customerId, requestedAt }: { customerId: string; requestedAt: string | null }) {
+  const qc = useQueryClient();
+  const ask = useMutation({
+    mutationFn: () => infraApi.requestCustomerLocation(customerId),
+    onSuccess: () => {
+      toast.success("Asked. Directions appear here once they share it.");
+      void qc.invalidateQueries({ queryKey: ["admin", "job"] });
+    },
+    onError: (e) => toast.error(errorMessage(e)),
+  });
+  if (requestedAt) return <p className="mt-2 text-xs text-warning">Asked the customer for their location {relativeTime(requestedAt)}; waiting for them.</p>;
+  return (
+    <Button size="sm" variant="outline" className="mt-2" onClick={() => ask.mutate()} disabled={ask.isPending}>
+      Ask the customer to share their location
+    </Button>
+  );
+}
+
 function JobView({ id }: { id: string }) {
   const qc = useQueryClient();
   const { can, session } = useAdminPermissions();
@@ -326,7 +346,20 @@ function JobView({ id }: { id: string }) {
           <p className="text-xs text-muted-foreground">Location</p>
           <p className="font-medium">{j.address ?? j.site?.name ?? "—"}</p>
           {(j.router || j.site) && <p className="text-xs text-muted-foreground">{[j.site?.name, j.router?.name].filter(Boolean).join(" · ")}</p>}
-          {j.address && (
+          {j.home ? (
+            <a
+              href={`https://www.google.com/maps/dir/?api=1&destination=${j.home.latitude},${j.home.longitude}`}
+              target="_blank"
+              rel="noreferrer noopener"
+              className="mt-2 inline-flex items-center gap-1 text-sm font-medium text-primary"
+            >
+              <Navigation className="h-4 w-4" aria-hidden /> Directions to the home{j.home.accuracyM != null ? ` (within ${j.home.accuracyM} m)` : ""}
+            </a>
+          ) : (
+            j.customer &&
+            j.homeVisible && <AskHomeButton customerId={j.customer.id} requestedAt={j.homeRequestedAt ?? null} />
+          )}
+          {!j.home && j.address && (
             <a
               href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(j.address)}`}
               target="_blank"

@@ -1,3 +1,4 @@
+import { seesHomes } from './customer-location.service';
 import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
 import { z } from 'zod';
 import { Audit, CurrentStaff, RequirePermissions } from '../common/decorators';
@@ -84,8 +85,8 @@ export class CustomersController {
 
   @RequirePermissions('customers.view')
   @Get()
-  list(@Query(zBody(listSchema)) q: z.infer<typeof listSchema>) {
-    return this.customers.list(q);
+  list(@CurrentStaff() s: StaffPrincipal, @Query(zBody(listSchema)) q: z.infer<typeof listSchema>) {
+    return this.customers.list(q, { seeHomes: seesHomes(s) });
   }
 
   @RequirePermissions('customers.edit')

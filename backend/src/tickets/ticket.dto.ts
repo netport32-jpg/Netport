@@ -60,6 +60,11 @@ export function toTicketDto(t: TicketRow, j: TicketJoin, now = new Date()) {
     slaBreached: open && !!t.slaDueAt && t.slaDueAt < now,
     resolvedAt: iso(t.resolvedAt),
     escalatedAt: iso(t.escalatedAt),
+    /** The customer opened or replied and nobody on the team has acted yet. */
+    needsAttention: open && !!t.needsStaffAt,
+    /** new: nobody has touched it yet; update: the customer wrote again (or shared their location). */
+    attention: open && t.needsStaffAt ? (t.status === 'open' && !t.assignedToId ? 'new' : 'update') : null,
+    needsStaffAt: open ? iso(t.needsStaffAt) : null,
     /** Part of an outage: it closes when the incident is resolved. */
     incidentId: t.incidentId,
     createdAt: t.createdAt.toISOString(),

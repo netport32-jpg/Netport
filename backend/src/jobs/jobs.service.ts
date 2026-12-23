@@ -28,7 +28,7 @@ import {
 } from '../database/schema';
 import { incidentRef } from '../incidents/incident-rules';
 import { plausiblePoint } from '../common/geo';
-import { MAX_ACCURACY_M } from '../customers/customer-location.service';
+import { MAX_ACCURACY_M, seesHomes } from '../customers/customer-location.service';
 import { IncidentsService, type IncidentRow } from '../incidents/incidents.service';
 import { MessagingService } from '../messaging/messaging.service';
 import { ispName } from '../tenancy/isp-name';
@@ -697,9 +697,18 @@ export class JobsService implements OnModuleInit {
     if (j.assigneeId !== s.id) throw notFound('Job', 'JOB_NOT_FOUND');
   }
 
-  async detail(id: string) {
+  async detail(id: string, viewer?: StaffPrincipal) {
     return this.db.tx(async (tx) => {
       const j = await this.load(tx, id);
+      // The home's exact spot, for directions: "See home locations", or the technician on this open job.
+      const seeHome =
+        !!j.customerId && !!viewer && (seesHomes(viewer) || (j.assigneeId === viewer.id && OPEN_JOB_STATUSES.includes(j.status)));
+      const [home] = seeHome
+        ? await tx
+            .select({ latitude: customers.latitude, longitude: customers.longitude, accuracyM: customers.locationAccuracyM, at: customers.locatedAt, requestedAt: customers.locationRequestedAt })
+            .from(customers)
+            .where(eq(customers.id, j.customerId!))
+        : [];
       const [[assignee], [customer], [site], [inc], [ticket], [nas], events] = await Promise.all([
         j.assigneeId ? tx.select({ id: staffUsers.id, fullName: staffUsers.fullName, phone: staffUsers.phone }).from(staffUsers).where(eq(staffUsers.id, j.assigneeId)) : Promise.resolve([]),
         j.customerId
@@ -727,6 +736,13 @@ export class JobsService implements OnModuleInit {
         title: j.title,
         description: j.description,
         address: j.address,
+        home:
+          home && home.latitude != null && home.longitude != null
+            ? { latitude: home.latitude, longitude: home.longitude, accuracyM: home.accuracyM, at: home.at?.toISOString() ?? null }
+            : null,
+        /** Whether the viewer could see the home if it were saved (false: ask a manager or get assigned). */
+        homeVisible: seeHome,
+        homeRequestedAt: home?.requestedAt?.toISOString() ?? null,
         assignee: assignee ?? null,
         customer: customer ?? null,
         site: site ?? null,

@@ -234,6 +234,21 @@ export const api = {
   blob: (path: string) => request<Blob>(path, { blob: true }),
 };
 
+/**
+ * Opens a long-lived GET (server-sent events) with the same sign-in as other calls, refreshing
+ * the session once if it expired. Returns the response; the caller reads `body`.
+ */
+export async function openStream(path: string, signal: AbortSignal): Promise<Response> {
+  const opts: RequestOptions = { signal, headers: { Accept: "text/event-stream" } };
+  let res = await send(path, opts, useAuth.getState().session?.accessToken ?? null);
+  if (res.status === 401 && useAuth.getState().session) {
+    const refreshed = await refreshSession();
+    if (refreshed) res = await send(path, opts, refreshed.accessToken);
+  }
+  if (!res.ok) throw await toApiError(res);
+  return res;
+}
+
 /** Stable per-attempt key for POSTs that must not be applied twice (payments, Wi-Fi changes). */
 export const newIdempotencyKey = () =>
   typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;

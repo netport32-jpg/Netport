@@ -31,6 +31,7 @@ import { AccessQueueService } from '../network/access-queue.service';
 import { toPaymentDto, toInvoiceDto } from '../payments/payment.dto';
 import { toRouterDto, toServiceAccountDto } from '../network/network.service';
 import { toCustomerDto, toSubscriptionDto } from './customer.dto';
+import { CustomerLocationService } from './customer-location.service';
 import { CustomFieldsService } from '../imports/custom-fields.service';
 
 export interface CreateCustomerInput {
@@ -70,6 +71,7 @@ export class CustomersService {
     private readonly customFields: CustomFieldsService,
     private readonly entitlements: EntitlementsService,
     private readonly webhooks: WebhookEvents,
+    private readonly locations: CustomerLocationService,
   ) {}
 
   private async tenantMeta(tenantId: string): Promise<{ name: string; slug: string }> {
@@ -96,7 +98,7 @@ export class CustomersService {
     }
   }
 
-  async list(q: { page: number; limit: number; search?: string; status?: CustomerStatus }) {
+  async list(q: { page: number; limit: number; search?: string; status?: CustomerStatus }, o: { seeHomes?: boolean } = {}) {
     return this.db.tx(async (tx) => {
       const conds: SQL[] = [isNull(customers.deletedAt)];
       if (q.status) conds.push(eq(customers.status, q.status));
@@ -128,6 +130,7 @@ export class CustomersService {
       return paged(
         rows.map((r) => ({
           ...toCustomerDto(r.c),
+          ...(o.seeHomes ? {} : { location: null }),
           planName: r.planName,
           subscriptionStatus: r.subStatus,
           expiresAt: r.expiresAt?.toISOString() ?? null,
@@ -288,8 +291,17 @@ export class CustomersService {
         this.subscriptionFor(tx, id),
         canPayments ? tx.select().from(legacyPayments).where(eq(legacyPayments.customerId, id)).orderBy(desc(legacyPayments.paidAt)).limit(50) : Promise.resolve([]),
       ]);
+      const seeHome = await this.locations.canSeeHome(tx, staff, id);
+      const dto = toCustomerDto(c);
       return {
-        customer: toCustomerDto(c),
+        customer: {
+          ...dto,
+          // The exact spot only for "See home locations" or while assigned a job/ticket here; others see the rough area.
+          location: seeHome ? dto.location : null,
+          locationHidden: !seeHome && !!dto.location,
+          locationArea: dto.location?.area ?? null,
+          locationRequestedAt: c.locationRequestedAt?.toISOString() ?? null,
+        },
         subscription,
         credit,
         invoices: invs.map(toInvoiceDto),

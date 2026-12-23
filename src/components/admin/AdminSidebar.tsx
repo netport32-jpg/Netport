@@ -12,7 +12,7 @@ import { logout } from "@/lib/api";
 import { leaveSupportSession } from "@/lib/s10-api";
 import { cn } from "@/lib/utils";
 import { useAdminPermissions } from "@/components/admin/useAdminPermissions";
-import { inboxApi } from "@/lib/s9-api";
+import { useNavCounts } from "@/lib/live";
 import { useBranding } from "@/hooks/use-branding";
 import { ADMIN_NAV, ALL_NAV_LINKS, NETPORT_NAV, activeLink, type NavLink, type NavSection } from "./admin-nav";
 import { navPinsApi } from "@/lib/netport-feedback-api";
@@ -21,13 +21,25 @@ const MAX_PINS = 6;
 
 const OPEN_KEY = "netport-admin-nav-open";
 
-/** Chats waiting for a person, so a handoff is seen from any admin page. */
-function WaitingBadge({ collapsed }: { collapsed: boolean }) {
-  const { data } = useQuery({ queryKey: ["inbox-waiting"], queryFn: () => inboxApi.list("waiting", undefined, 1, 1), refetchInterval: 30_000 });
-  const n = data?.counts.waiting ?? 0;
+/** What a count on each menu link means, for screen readers and the tooltip. */
+const COUNT_LABEL: Record<string, string> = {
+  "/admin/tickets": "waiting for a reply",
+  "/admin/inbox": "chats waiting for a person",
+  "/admin/approvals": "waiting for approval",
+  "/admin/payments": "payments to approve",
+  "/admin/incidents": "open outages",
+  "/admin/jobs": "new jobs for you",
+};
+
+/** A count on a menu link or section. The section shows the total of its links, so nothing hides behind a closed menu. */
+function CountBadge({ n, label, collapsed = false }: { n: number; label: string; collapsed?: boolean }) {
   if (!n) return null;
-  if (collapsed) return <span className="absolute right-1 top-1 h-2 w-2 rounded-full bg-warning" role="img" aria-label={`${n} waiting`} />;
-  return <span className="ml-auto rounded-full bg-warning px-1.5 py-0.5 text-[11px] leading-none text-warning-foreground" aria-label={`${n} waiting`}>{n > 99 ? "99+" : n}</span>;
+  if (collapsed) return <span className="absolute right-1 top-1 h-2 w-2 rounded-full bg-warning" role="img" aria-label={`${n} ${label}`} />;
+  return (
+    <span className="ml-auto shrink-0 rounded-full bg-warning px-1.5 py-0.5 text-[11px] font-semibold leading-none text-warning-foreground" aria-label={`${n} ${label}`} title={`${n} ${label}`}>
+      {n > 99 ? "99+" : n}
+    </span>
+  );
 }
 
 export function AdminSidebar() {
@@ -61,6 +73,9 @@ export function AdminSidebar() {
     onSuccess: (d) => qc.setQueryData(["nav-pins"], d),
     onError: () => void qc.invalidateQueries({ queryKey: ["nav-pins"] }),
   });
+  const counts = useNavCounts(permissionsReady && !!session && !session.support);
+  const countOf = (to: string) => counts[to] ?? 0;
+  const sectionCount = (items: NavLink[]) => items.reduce((n, l) => n + countOf(l.to), 0);
   const pinned = pins.map((to) => ALL_NAV_LINKS.find((l) => l.to === to)).filter((l): l is NavLink => !!l && allowed(l));
   const canPin = !!session && !session.support;
   const togglePin = (to: string) => {
@@ -122,6 +137,7 @@ export function AdminSidebar() {
           <SidebarMenuButton asChild tooltip={s.label}>
             <Link to={items[0].to} className={rowClass(inSection)} aria-label={s.label}>
               <Icon className={cn("h-[18px] w-[18px] shrink-0", inSection && "text-primary")} strokeWidth={2.4} />
+              <CountBadge n={sectionCount(items)} label="need attention" collapsed />
             </Link>
           </SidebarMenuButton>
         </SidebarMenuItem>
@@ -140,8 +156,8 @@ export function AdminSidebar() {
         >
           <Icon className={cn("h-[18px] w-[18px] shrink-0", inSection && "text-primary")} strokeWidth={2.4} />
           <span className="truncate">{s.label}</span>
-          {s.id === "support" && !isOpen && <WaitingBadge collapsed={false} />}
-          <ChevronRight className={cn("ml-auto h-4 w-4 shrink-0 opacity-60 transition-transform", isOpen && "rotate-90")} aria-hidden />
+          <CountBadge n={sectionCount(items)} label="need attention" />
+          <ChevronRight className={cn(sectionCount(items) ? "ml-1" : "ml-auto", "h-4 w-4 shrink-0 opacity-60 transition-transform", isOpen && "rotate-90")} aria-hidden />
         </SidebarMenuButton>
         {isOpen && (
           <SidebarMenuSub id={subId} className="mr-0 border-sidebar-border pr-0">
@@ -159,7 +175,7 @@ export function AdminSidebar() {
                     )}
                   >
                     <span className="truncate">{l.label}</span>
-                    {l.to === "/admin/inbox" && <WaitingBadge collapsed={false} />}
+                    <CountBadge n={countOf(l.to)} label={COUNT_LABEL[l.to] ?? "new"} />
                   </Link>
                   {canPin && <PinButton pinned={pins.includes(l.to)} full={pins.length >= MAX_PINS} label={l.label} onClick={() => togglePin(l.to)} />}
                 </SidebarMenuSubItem>
@@ -203,6 +219,7 @@ export function AdminSidebar() {
                           <Link to={l.to} onClick={close} aria-current={active ? "page" : undefined} className={cn(rowClass(active), "pr-7")}>
                             <Star className={cn("h-[18px] w-[18px] shrink-0 fill-current", active ? "text-primary" : "text-warning")} strokeWidth={2} />
                             {!collapsed && <span className="truncate">{l.label}</span>}
+                            <CountBadge n={countOf(l.to)} label={COUNT_LABEL[l.to] ?? "new"} collapsed={collapsed} />
                           </Link>
                         </SidebarMenuButton>
                         {!collapsed && canPin && <PinButton pinned full={false} label={l.label} onClick={() => togglePin(l.to)} />}

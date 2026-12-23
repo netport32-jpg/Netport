@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { toast } from "sonner";
-import { AlertTriangle, Cable, Loader2, MapPin, MousePointerClick, Trash2, X } from "lucide-react";
+import { AlertTriangle, Bot, Cable, Loader2, MapPin, MousePointerClick, Trash2, X } from "lucide-react";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -14,6 +14,7 @@ import { errorMessage } from "@/lib/api";
 import {
   formatMetres,
   infraApi,
+  LOCATION_SOURCE_LABELS,
   MAP_NODE_LABELS,
   MAP_ROUTE_LABELS,
   type MapNode,
@@ -21,6 +22,7 @@ import {
   type MapRoute,
   type MapRouteKind,
   type MapRouteStatus,
+  type MapCustomer,
   type NetworkMap,
   type OutageArea,
 } from "@/lib/infra-api";
@@ -37,7 +39,7 @@ const STATUS_LABEL: Record<MapRouteStatus, string> = { live: "Working", planned:
 const token = (name: string) => `hsl(${getComputedStyle(document.documentElement).getPropertyValue(name).trim()})`;
 
 type Draft = { type: "node"; at: [number, number] } | { type: "route"; path: [number, number][] } | null;
-type Selected = { type: "node"; item: MapNode } | { type: "route"; item: MapRoute } | null;
+type Selected = { type: "node"; item: MapNode } | { type: "route"; item: MapRoute } | { type: "customer"; item: MapCustomer } | null;
 type Tool = "look" | "point" | "route";
 
 /** Network → Network & fibre map: sites, OLTs, splitters, closures and fibre runs on one map. */
@@ -49,7 +51,7 @@ export default function AdminNetworkMapPage() {
   const [tool, setTool] = useState<Tool>("look");
   const [draft, setDraft] = useState<Draft>(null);
   const [selected, setSelected] = useState<Selected>(null);
-  const [layers, setLayers] = useState({ sites: true, nodes: true, routes: true, customers: false, areas: true });
+  const [layers, setLayers] = useState({ sites: true, nodes: true, routes: true, customers: true, areas: true });
   const [focus, setFocus] = useState<{ at: [number, number]; n: number } | null>(null);
   const areas = useQuery({ queryKey: ["network-outage-areas"], queryFn: infraApi.outageAreas, refetchInterval: 60_000 });
 
@@ -88,7 +90,7 @@ export default function AdminNetworkMapPage() {
               ["sites", "Sites"],
               ["nodes", "Points"],
               ["routes", "Fibre runs"],
-              ["customers", "Customers"],
+              ["customers", data ? `Customers (${data.customers.length})` : "Customers"],
               ["areas", "Problem areas"],
             ] as const
           ).map(([k, label]) => (
@@ -116,6 +118,7 @@ export default function AdminNetworkMapPage() {
         {isLoading || !data ? (
           <Skeleton className="h-[560px] w-full rounded-xl" />
         ) : (
+          <div className="relative">
           <MapCanvas
             data={data}
             layers={layers}
@@ -128,13 +131,24 @@ export default function AdminNetworkMapPage() {
             }}
             onSelect={(s) => tool === "look" && setSelected(s)}
           />
+            {/* Help with the map: goes to NetPort (Ideas for NetPort), with the page filled in. */}
+            <Link
+              to="/admin/feedback-to-netport?area=Network%20%26%20routers&from=/admin/network-map"
+              className="absolute bottom-4 left-4 z-[500] inline-flex h-11 items-center gap-2 rounded-full border border-border bg-card px-3 text-sm font-medium shadow-md hover:bg-muted"
+              title="Ask NetPort about the map, or tell us what's missing"
+            >
+              <Bot className="h-5 w-5 text-primary" aria-hidden />
+              <span className="hidden sm:inline">Ask NetPort</span>
+            </Link>
+          </div>
         )}
         <aside className="space-y-4">
           {draft?.type === "node" && <NodeForm at={draft.at} onDone={() => (setDraft(null), refresh())} onCancel={() => setDraft(null)} />}
           {draft?.type === "route" && draft.path.length >= 2 && (
             <RouteForm path={draft.path} onDone={() => (setDraft({ type: "route", path: [] }), refresh())} onCancel={() => (setDraft(null), setTool("look"))} />
           )}
-          {selected && !draft && <Details selected={selected} canEdit={canEdit} onClose={() => setSelected(null)} onChanged={refresh} />}
+          {selected?.type === "customer" && !draft && <CustomerPanel c={selected.item} onClose={() => setSelected(null)} />}
+          {selected && selected.type !== "customer" && !draft && <Details selected={selected} canEdit={canEdit} onClose={() => setSelected(null)} onChanged={refresh} />}
           {!draft && !selected && (
             <ProblemAreas
               data={areas.data}
@@ -231,17 +245,25 @@ function MapCanvas({
           .addTo(g);
       }
     }
+    const homes: L.LatLngExpression[] = [];
     if (layers.customers) {
       for (const c of data.customers) {
         const who = c.name ? `${escapeHtml(c.name)}${c.accountNumber ? ` (${escapeHtml(c.accountNumber)})` : ""}` : "Customer";
-        L.circleMarker([c.latitude, c.longitude], {
-          radius: 4,
+        const dot = L.circleMarker([c.latitude, c.longitude], {
+          radius: c.id ? 6 : 4,
           color: c.status !== "active" ? colors.customer : c.online ? colors.online : colors.damaged,
-          weight: 1,
+          weight: c.id ? 2 : 1,
           fillOpacity: 0.7,
         })
-          .bindTooltip(`${who} · ${c.status !== "active" ? c.status : c.online ? "online" : "offline"}`)
+          .bindTooltip(`${who} · ${c.status !== "active" ? c.status : c.online ? "online" : "offline"}${c.id ? " · click for details" : ""}`)
           .addTo(g);
+        if (c.id) {
+          dot.on("click", (e: L.LeafletMouseEvent) => {
+            L.DomEvent.stopPropagation(e);
+            selectRef.current({ type: "customer", item: c });
+          });
+        }
+        homes.push([c.latitude, c.longitude]);
       }
     }
     if (layers.routes) {
@@ -284,8 +306,10 @@ function MapCanvas({
         bounds.push([s.latitude, s.longitude]);
       }
     }
-    if (!fitted.current && bounds.length) {
-      m.fitBounds(L.latLngBounds(bounds), { padding: [40, 40], maxZoom: 16 });
+    // Frame the network; an ISP that hasn't drawn it yet sees its customers instead.
+    const frame = bounds.length ? bounds : homes;
+    if (!fitted.current && frame.length) {
+      m.fitBounds(L.latLngBounds(frame), { padding: [40, 40], maxZoom: 16 });
       fitted.current = true;
     }
   }, [data, layers, colors, areas]);
@@ -480,6 +504,29 @@ function ProblemAreas({
   );
 }
 
+function CustomerPanel({ c, onClose }: { c: MapCustomer; onClose: () => void }) {
+  const state = c.status !== "active" ? c.status : c.online ? "Online" : "Offline";
+  return (
+    <Panel title={c.name ?? "Customer"} onClose={onClose}>
+      <dl className="divide-y divide-border text-sm">
+        {c.accountNumber && <Row k="Account" v={c.accountNumber} />}
+        <Row k="Now" v={state} />
+        {c.source && <Row k="Placed by" v={LOCATION_SOURCE_LABELS[c.source as keyof typeof LOCATION_SOURCE_LABELS] ?? c.source} />}
+      </dl>
+      <div className="mt-4 flex flex-wrap gap-2">
+        {c.id && (
+          <Link className="inline-flex h-9 items-center rounded-md bg-primary px-3 text-sm text-primary-foreground" to={`/admin/customers/${c.id}`}>
+            Open customer
+          </Link>
+        )}
+        <a className="inline-flex h-9 items-center rounded-md border border-border px-3 text-sm" href={`https://www.google.com/maps/dir/?api=1&destination=${c.latitude},${c.longitude}`} target="_blank" rel="noreferrer noopener">
+          Directions
+        </a>
+      </div>
+    </Panel>
+  );
+}
+
 function Legend() {
   return (
     <section className="rounded-xl border border-border bg-card p-4 text-sm">
@@ -491,7 +538,7 @@ function Legend() {
         <li className="flex items-center gap-2"><span className="grid h-5 w-5 place-items-center rounded-full border-2 border-foreground text-[10px] font-semibold" aria-hidden>S</span>Point: O OLT, C cabinet, S splitter, J closure, P pole, T mast, A access point</li>
         <li className="flex items-center gap-2"><span className="rounded bg-primary px-1.5 text-xs font-semibold text-primary-foreground" aria-hidden>Site</span>Site (red when a router is down)</li>
       </ul>
-      <p className="mt-3 text-xs text-muted-foreground">Sites appear once they have a location (Network → Routers & sites). Customers: green online, red offline, grey not active.</p>
+      <p className="mt-3 text-xs text-muted-foreground">Sites appear once they have a location (Network → Routers & sites). Customers: green online, red offline, grey not active. Click a customer for their page and directions; homes show once a technician checks in there or the customer shares their location from the app.</p>
     </section>
   );
 }

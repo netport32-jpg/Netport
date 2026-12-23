@@ -378,6 +378,8 @@ export interface ReferralProgram {
   minQualifyingPlanIds: UUID[];
   maxReferralsPerMonth: number;
   qualifyingPaymentCount: number;
+  /** Days as a customer before someone may invite friends (0 = straight away). */
+  referrerMinDays: number;
   startsAt: ISODate;
   endsAt: ISODate;
 }

@@ -161,6 +161,7 @@ export function toProgramDto(p: ReferralProgramRow) {
     minQualifyingPlanIds: p.minQualifyingPlanIds,
     maxReferralsPerMonth: p.maxReferralsPerMonth,
     qualifyingPaymentCount: p.qualifyingPaymentCount,
+    referrerMinDays: p.referrerMinDays,
     startsAt: p.startsAt.toISOString(),
     endsAt: iso(p.endsAt),
     updatedAt: p.updatedAt.toISOString(),

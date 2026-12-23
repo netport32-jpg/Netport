@@ -265,6 +265,10 @@ export interface JobDetail {
   address: string | null;
   assignee: { id: UUID; fullName: string; phone: string | null } | null;
   customer: { id: UUID; fullName: string; phone: string; accountNumber: string } | null;
+  /** The home's exact spot, for the assigned technician or staff with "See home locations". */
+  home?: { latitude: number; longitude: number; accuracyM: number | null; at: string | null } | null;
+  homeVisible?: boolean;
+  homeRequestedAt?: string | null;
   site: { id: UUID; name: string } | null;
   router: { id: UUID; name: string } | null;
   incident: { id: UUID; ref: string; status: string } | null;

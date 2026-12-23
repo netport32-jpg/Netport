@@ -573,7 +573,8 @@ export class AssistantService {
       ctx.handoff ??= 'cannot_resolve';
       reply = CANNED.handoff;
     }
-    await this.deliver(tenantId, conversationId, 'agent', reply, { actions });
+    // Buttons only on a normal reply: a handoff or an error message must not end with choices.
+    await this.deliver(tenantId, conversationId, 'agent', reply, { actions, choices: !ctx.handoff && ctx.choices?.length ? ctx.choices : undefined });
     if (ctx.handoff) await this.toWaiting(tenantId, conversationId, ctx.handoff);
     this.logger.debug({ tenantId, conversationId, model, tokens: total, actions: actions.length, handoff: ctx.handoff }, 'Assistant turn');
     return true;

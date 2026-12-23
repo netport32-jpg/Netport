@@ -15,6 +15,21 @@ export interface ReleaseNote {
 
 export const RELEASES: ReleaseNote[] = [
   {
+    id: '2026-12-live-console-locations',
+    date: '2026-12-23T16:00:00+03:00',
+    title: 'Live console, clearer badges, home locations for technicians, referral wait you choose',
+    audience: 'isp',
+    items: [
+      { text: 'The console updates by itself: new tickets, chats, payments to approve, outages and jobs appear without refreshing the page.' },
+      { text: 'Menu counts are now right: a menu shows the total of its pages (Support for tickets, Messages for chats), and each ticket waiting for you is marked "New" or "Customer updated it" until someone assigns it, replies or changes its status.', link: '/admin/tickets' },
+      { text: 'Ask a customer for their home location from a ticket, a field job or their page. They get a notice and an SMS with a link, and the ticket lights up again when they share it.' },
+      { text: 'New permission "See home locations": give it to the roles that need exact homes. A technician also sees the home, with directions, while they are assigned a job or ticket for that customer.', link: '/admin/roles' },
+      { text: 'Customers now show on the network map by default; click one for their page and directions.', link: '/admin/network-map' },
+      { text: 'Referrals: you choose how many days someone must be a customer before inviting friends (0 = straight away). It no longer waits 30 days.', link: '/admin/referrals' },
+      { text: 'The assistant can offer customers buttons to tap (for example "No internet" or "Pay my bill") instead of asking them to type.', link: '/admin/assistant' },
+    ],
+  },
+  {
     id: '2026-12-netport-account-pause-ipam-whatsapp',
     date: '2026-12-23T12:00:00+03:00',
     title: 'Clearer menu, pause plans, IP addresses, WhatsApp menu and notices, your data',

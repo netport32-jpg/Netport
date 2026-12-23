@@ -7,6 +7,7 @@ export const PERMISSION_CODES = [
   'customers.suspend',
   'customers.import',
   'customers.extend',
+  'customers.location',
   'credentials.reveal',
   'plans.view',
   'plans.manage',
@@ -85,6 +86,7 @@ export const PRESET_ROLES: { slug: PresetRoleSlug; name: string; description: st
       'overview.view',
       'customers.view',
       'customers.extend',
+      'customers.location',
       'plans.view',
       'tickets.view',
       'tickets.respond',
@@ -153,6 +155,7 @@ export const PRESET_ROLES: { slug: PresetRoleSlug; name: string; description: st
     permissions: [
       'overview.view',
       'customers.search',
+      'customers.location',
       'tickets.view',
       'tickets.respond',
       'tickets.resolve',

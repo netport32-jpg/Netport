@@ -89,7 +89,7 @@ export class JobsController {
   @Get(':id')
   async detail(@CurrentStaff() s: StaffPrincipal, @Param('id', ParseUUIDPipe) id: string) {
     await this.jobs.assertCanSee(s, id);
-    return this.jobs.detail(id);
+    return this.jobs.detail(id, s);
   }
 
   @RequirePermissions('jobs.manage')

@@ -1,3 +1,4 @@
+import { seesHomes } from '../customers/customer-location.service';
 import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
 import { z } from 'zod';
 import { Audit, CurrentStaff, RequirePermissions } from '../common/decorators';
@@ -75,7 +76,7 @@ export class InfrastructureController {
   @RequirePermissions('network.view')
   @Get('map')
   map(@CurrentStaff() s: StaffPrincipal) {
-    return this.infra.map({ withNames: s.permissions.has('customers.search') });
+    return this.infra.map({ withNames: s.permissions.has('customers.search') && seesHomes(s), exact: seesHomes(s) });
   }
 
   @RequirePermissions('network.manage')

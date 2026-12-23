@@ -79,6 +79,8 @@ export const tickets = pgTable(
     slaDueAt: ts('sla_due_at'),
     resolvedAt: ts('resolved_at'),
     escalatedAt: ts('escalated_at'),
+    /** The customer opened or replied and no one on the team has acted yet (menu and list badges). */
+    needsStaffAt: ts('needs_staff_at'),
     /** Raised during an outage that already covers this customer: closes with it. */
     incidentId: uuid('incident_id').references(() => incidents.id, { onDelete: 'set null' }),
     createdAt: createdAt(),

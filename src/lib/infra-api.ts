@@ -44,7 +44,8 @@ export interface NetworkMap {
 export type CustomerLocationSource = "install" | "customer" | "staff" | "import";
 
 export interface MapCustomer {
-  id: string;
+  /** Null for staff without "See home locations": the dot is then rounded to ~100 m and not clickable. */
+  id: string | null;
   name: string | null;
   accountNumber: string | null;
   latitude: number;
@@ -186,6 +187,9 @@ export const infraApi = {
   outageAreas: () => api.get<{ areas: OutageArea[]; located: number; unlocated: number }>("/network/outage-areas"),
   setCustomerLocation: (customerId: string, b: { latitude: number; longitude: number; accuracyM?: number | null }) =>
     api.put<{ location: CustomerLocation | null; mapNodeId: string | null }>(`/customers/${customerId}/location`, b),
+  /** Ask the customer to share their home location from the app (notice + SMS with a link). */
+  requestCustomerLocation: (customerId: string, ticketId?: string | null) =>
+    api.post<{ requestedAt: string }>(`/customers/${customerId}/location-request`, ticketId ? { ticketId } : {}),
   clearCustomerLocation: (customerId: string) => api.del<{ location: null; mapNodeId: string | null }>(`/customers/${customerId}/location`),
   setCustomerMapNode: (customerId: string, mapNodeId: string | null) =>
     api.put<{ location: CustomerLocation | null; mapNodeId: string | null }>(`/customers/${customerId}/map-node`, { mapNodeId }),

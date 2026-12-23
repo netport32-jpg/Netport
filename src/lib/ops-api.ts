@@ -81,6 +81,8 @@ export interface TicketListFilter {
   customerId?: UUID;
   area?: string;
   search?: string;
+  /** Only tickets waiting for the team: new, or the customer replied. */
+  needsAttention?: boolean;
   page?: number;
   limit?: number;
 }
@@ -300,6 +302,7 @@ export interface ReferralProgramDto {
   minQualifyingPlanIds: UUID[];
   maxReferralsPerMonth: number;
   qualifyingPaymentCount: number;
+  referrerMinDays?: number;
   startsAt: ISODate;
   endsAt: ISODate | null;
   updatedAt: ISODate;
@@ -315,6 +318,7 @@ export interface ReferralProgramInput {
   minQualifyingPlanIds: UUID[];
   maxReferralsPerMonth: number;
   qualifyingPaymentCount: number;
+  referrerMinDays?: number;
   startsAt: ISODate;
   endsAt?: ISODate | null;
 }

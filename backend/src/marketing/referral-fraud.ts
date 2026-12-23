@@ -1,21 +1,27 @@
-/** Hard-coded fraud / eligibility rules for the referral programme (Africa/Nairobi calendar). */
+/** Fraud / eligibility rules for the referral programme (Africa/Nairobi calendar). */
 
-export const REFERRER_MIN_AGE_DAYS = 30;
+/** Longest wait an ISP can set before a new customer may invite friends. */
+export const REFERRER_MAX_WAIT_DAYS = 365;
 const DAY_MS = 86_400_000;
 
 export type ReferrerEligibility = { ok: true } | { ok: false; code: 'REFERRER_TOO_NEW' | 'REFERRER_INACTIVE'; message: string };
 
-/** Referrer must have been a customer for ≥30 days and currently active. */
+/**
+ * Referrer must be active and, when the ISP set a wait (`minDays`, 0 = none), have been a customer
+ * that long. Rewards are paid only after the friend pays, so the wait is the ISP's choice.
+ */
 export function checkReferrerEligibility(
   customer: { createdAt: Date; status: string },
+  minDays = 0,
   now = new Date(),
 ): ReferrerEligibility {
   const ageMs = now.getTime() - customer.createdAt.getTime();
-  if (ageMs < REFERRER_MIN_AGE_DAYS * DAY_MS) {
+  if (minDays > 0 && ageMs < minDays * DAY_MS) {
+    const left = Math.max(1, Math.ceil((minDays * DAY_MS - ageMs) / DAY_MS));
     return {
       ok: false,
       code: 'REFERRER_TOO_NEW',
-      message: `You need to be an active customer for at least ${REFERRER_MIN_AGE_DAYS} days before inviting friends.`,
+      message: `You can invite friends after ${minDays} day${minDays === 1 ? '' : 's'} as a customer (${left} more day${left === 1 ? '' : 's'}).`,
     };
   }
   if (customer.status !== 'active') {

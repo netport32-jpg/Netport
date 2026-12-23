@@ -8,6 +8,7 @@ import { AlertTriangle, Building2, ShieldAlert } from "lucide-react";
 import { GlobalSearch } from "@/components/admin/GlobalSearch";
 import { formatDate } from "@/lib/format";
 import { useAdminPermissions } from "@/components/admin/useAdminPermissions";
+import { useLiveConsole } from "@/lib/live";
 import { Skeleton } from "@/components/ui/skeleton";
 import { adminApi } from "@/lib/admin-api";
 import { cn } from "@/lib/utils";
@@ -34,6 +35,8 @@ export function AdminLayout() {
   const tenantName = session?.tenant?.name;
   const tenantStatus = session?.tenant?.status;
   const saasLocked = tenantStatus === "suspended" || tenantStatus === "purge_scheduled";
+  // Live updates while signed in (not during a NetPort support visit).
+  useLiveConsole(permissionsReady && !!session && !session.support && !saasLocked);
   const onBilling = location.pathname.startsWith("/admin/billing");
   const navHit = activeLink(location.pathname, ALL_NAV_LINKS);
   const title =

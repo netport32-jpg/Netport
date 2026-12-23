@@ -15,6 +15,7 @@ export type PermissionCode =
   | "customers.suspend"
   | "customers.import"
   | "customers.extend"
+  | "customers.location"
   | "credentials.reveal"
   | "plans.view"
   | "plans.manage"
@@ -95,6 +96,7 @@ export const PERMISSIONS: PermissionDef[] = [
   { code: "customers.view",       module: "customers", label: "See all customers",     description: "Browse and filter the whole customer list, and lists like “paid but not online”. Includes Find a customer." },
   { code: "customers.edit",       module: "customers", label: "Change customer details", description: "Update profile details, contact info and packages." },
   { code: "customers.suspend",    module: "customers", label: "Suspend / reactivate",  description: "Change a customer's account status." },
+  { code: "customers.location",   module: "customers", label: "See home locations",    description: "See where customers live on the map and on their page, with directions. Without it, staff still see a home while they're assigned a job or ticket for that customer." },
   { code: "customers.extend",     module: "customers", label: "Give extra time",       description: "Extend a customer's service up to the role's limit; more needs a second person's approval." },
   { code: "customers.import",     module: "customers", label: "Import customers",      description: "Bulk-import customers and history from another system, and undo an import." },
   // Finance
@@ -194,7 +196,7 @@ export const PRESET_ROLES: PresetRoleDef[] = [
     description: "Front-line agents answering customers: tickets, chats and short goodwill extensions.",
     permissions: [
       "overview.view",
-      "customers.view", "customers.extend",
+      "customers.view", "customers.extend", "customers.location",
       "plans.view",
       "tickets.view", "tickets.respond", "tickets.resolve",
       "inbox.view", "inbox.reply",
@@ -244,7 +246,7 @@ export const PRESET_ROLES: PresetRoleDef[] = [
     description: "Network engineers: routers, outages, equipment and field jobs. Finds customers by search only.",
     permissions: [
       "overview.view",
-      "customers.search",
+      "customers.search", "customers.location",
       "tickets.view", "tickets.respond", "tickets.resolve",
       "inbox.view",
       "network.view", "network.manage", "network.incidents", "network.updates",

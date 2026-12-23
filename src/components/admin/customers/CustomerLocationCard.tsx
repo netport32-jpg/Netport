@@ -20,12 +20,22 @@ export function CustomerLocationCard({
   mapNodeId,
   canEdit,
   canSeeMap,
+  hidden = false,
+  area,
+  requestedAt,
+  canRequest = false,
 }: {
   customerId: string;
   location: CustomerLocation | null | undefined;
   mapNodeId: string | null | undefined;
   canEdit: boolean;
   canSeeMap: boolean;
+  /** Saved, but this person may not see the exact spot. */
+  hidden?: boolean;
+  area?: string | null;
+  requestedAt?: string | null;
+  /** May ask the customer to share it (support, technicians, front desk). */
+  canRequest?: boolean;
 }) {
   const qc = useQueryClient();
   const [editing, setEditing] = useState(false);
@@ -47,6 +57,14 @@ export function CustomerLocationCard({
   const clear = useMutation({
     mutationFn: () => infraApi.clearCustomerLocation(customerId),
     onSuccess: () => (toast.success("Location removed"), done()),
+    onError: (e) => toast.error(errorMessage(e)),
+  });
+  const ask = useMutation({
+    mutationFn: () => infraApi.requestCustomerLocation(customerId),
+    onSuccess: () => {
+      toast.success("Asked. They get a notice in the app and an SMS with a link; you'll see the home here once they share it.");
+      void qc.invalidateQueries({ queryKey: ["admin", "customer", customerId] });
+    },
     onError: (e) => toast.error(errorMessage(e)),
   });
   const link = useMutation({
@@ -98,14 +116,31 @@ export function CustomerLocationCard({
                 {location.area ? ` · area ${location.area}` : ""}
               </span>
             </p>
+          ) : hidden ? (
+            <p className="mt-1 text-sm text-muted-foreground">
+              Saved{area ? ` (area ${area})` : ""}. Only staff with "See home locations", or someone assigned a job or ticket for this customer, can see the exact spot.
+            </p>
           ) : (
             <p className="mt-1 text-sm text-muted-foreground">
               Not placed yet. It is filled in when a technician checks in at the home, or when the customer shares it from their app.
             </p>
           )}
+          {requestedAt && (
+            <p className="mt-1 text-xs text-warning">Asked the customer to share it {formatDate(requestedAt)}; waiting for them.</p>
+          )}
         </div>
+        {canRequest && !hidden && (!location || location.source === "customer" || location.source === "import") && !canEdit && (
+          <Button size="sm" variant="outline" onClick={() => ask.mutate()} disabled={ask.isPending}>
+            {location ? "Ask them to share again" : "Ask the customer to share it"}
+          </Button>
+        )}
         {canEdit && (
           <div className="flex flex-wrap gap-2">
+            {canRequest && (!location || location.source === "customer" || location.source === "import") && (
+              <Button size="sm" variant="outline" onClick={() => ask.mutate()} disabled={ask.isPending}>
+                {location ? "Ask them to share again" : "Ask the customer"}
+              </Button>
+            )}
             <Button size="sm" variant="outline" onClick={useHere} disabled={locating || save.isPending}>
               {locating ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <Crosshair className="mr-1 h-4 w-4" />}
               I'm at the home now

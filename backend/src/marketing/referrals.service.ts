@@ -44,6 +44,7 @@ export interface ProgramInput {
   minQualifyingPlanIds: string[];
   maxReferralsPerMonth: number;
   qualifyingPaymentCount: number;
+  referrerMinDays?: number;
   startsAt: string;
   endsAt?: string | null;
 }
@@ -135,6 +136,7 @@ export class ReferralsService implements OnModuleInit {
         minQualifyingPlanIds: input.minQualifyingPlanIds,
         maxReferralsPerMonth: input.maxReferralsPerMonth,
         qualifyingPaymentCount: input.qualifyingPaymentCount,
+        referrerMinDays: input.referrerMinDays ?? 0,
         startsAt,
         endsAt,
       };
@@ -251,7 +253,7 @@ export class ReferralsService implements OnModuleInit {
         .from(customers)
         .where(eq(customers.id, s.id));
       if (!me) throw unprocessable('REFERRALS_INACTIVE', 'The referral programme is not running right now');
-      const eligible = checkReferrerEligibility(me);
+      const eligible = checkReferrerEligibility(me, program.referrerMinDays);
       if (!eligible.ok) throw unprocessable(eligible.code, eligible.message);
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`referral-code:${s.id}`}))`);
       const slug = await this.slug(tx, s.tenantId);
@@ -355,7 +357,7 @@ export class ReferralsService implements OnModuleInit {
         .limit(1)
         .for('update', { of: referrals });
       if (!r || r.status !== 'pending' || !programLive(r.program)) return { ok: false as const, error: INVALID_CODE };
-      const referrerOk = checkReferrerEligibility({ createdAt: r.referrerCreatedAt, status: r.referrerStatus });
+      const referrerOk = checkReferrerEligibility({ createdAt: r.referrerCreatedAt, status: r.referrerStatus }, r.program.referrerMinDays);
       if (!referrerOk.ok) return { ok: false as const, error: INVALID_CODE };
 
       let existing = false;
@@ -453,7 +455,7 @@ export class ReferralsService implements OnModuleInit {
       .select({ createdAt: customers.createdAt, status: customers.status })
       .from(customers)
       .where(eq(customers.id, ref.referrerCustomerId));
-    if (!referrer || !checkReferrerEligibility(referrer).ok) {
+    if (!referrer || !checkReferrerEligibility(referrer, program.referrerMinDays, ref.createdAt).ok) {
       await tx.update(referrals).set({ status: 'rejected' }).where(eq(referrals.id, ref.id));
       return;
     }

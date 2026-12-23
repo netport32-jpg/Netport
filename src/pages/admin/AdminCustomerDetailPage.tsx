@@ -58,7 +58,7 @@ export default function AdminCustomerDetailPage() {
   const { id = "" } = useParams();
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const { can } = useAdminPermissions();
+  const { can, canAny } = useAdminPermissions();
   const canEdit = can("customers.edit");
   const canApprovePayments = can("payments.approve");
   const canManageNetwork = can("network.manage");
@@ -514,8 +514,12 @@ export default function AdminCustomerDetailPage() {
         customerId={customer.id}
         location={customer.location}
         mapNodeId={customer.mapNodeId}
-        canEdit={canEdit || canManageNetwork}
+        canEdit={(canEdit || canManageNetwork) && !customer.locationHidden}
         canSeeMap={can("network.view")}
+        hidden={customer.locationHidden}
+        area={customer.locationArea}
+        requestedAt={customer.locationRequestedAt}
+        canRequest={canAny(["customers.edit", "tickets.respond", "jobs.manage", "jobs.work", "network.manage"])}
       />
       <CustomerKycCard customerId={customer.id} kyc={customer.kyc} canEdit={canEdit} />
       <MarketingConsentCard customerId={customer.id} canEdit={canEdit} />

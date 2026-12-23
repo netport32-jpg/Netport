@@ -104,7 +104,7 @@ export class InfrastructureService {
   // ---------------------------------------------------------------- map
 
   /** Everything the map draws in one call: sites with routers, nodes, routes, customer pins. */
-  map(o: { withNames: boolean } = { withNames: false }) {
+  map(o: { withNames: boolean; exact?: boolean } = { withNames: false }) {
     return this.db.tx(async (tx) => {
       const siteRows = await tx
         .select({
@@ -146,12 +146,13 @@ export class InfrastructureService {
         nodes: nodes.map(nodeDto),
         routes: routes.map(routeDto),
         // Names only for staff who may find customers; network-only staff see anonymous dots.
+        // Without "See home locations" the dot is rounded to ~100 m: enough to see where outages are, not which house.
         customers: pins.map((p) => ({
-          id: p.id,
+          id: o.exact ? p.id : null,
           name: o.withNames ? p.name : null,
           accountNumber: o.withNames ? p.account_number : null,
-          latitude: Number(p.latitude),
-          longitude: Number(p.longitude),
+          latitude: o.exact ? Number(p.latitude) : Math.round(Number(p.latitude) * 1000) / 1000,
+          longitude: o.exact ? Number(p.longitude) : Math.round(Number(p.longitude) * 1000) / 1000,
           status: p.status,
           online: !!p.online,
           mapNodeId: p.map_node_id,

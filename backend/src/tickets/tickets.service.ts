@@ -1,6 +1,6 @@
 import { WebhookEvents } from '../developer/webhook-events';
 import { Injectable, Logger } from '@nestjs/common';
-import { and, asc, count, desc, eq, ilike, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, count, desc, eq, ilike, inArray, isNotNull, isNull, or, sql, type SQL } from 'drizzle-orm';
 import { DatabaseService, type Tx } from '../database/database.service';
 import {
   customers,
@@ -45,6 +45,8 @@ export interface TicketListFilter extends PageQuery {
   customerId?: string;
   area?: string;
   search?: string;
+  /** Only tickets waiting for the team (new, or a customer replied). */
+  needsAttention?: boolean;
 }
 
 export interface CreateTicketInput {
@@ -149,6 +151,7 @@ export class TicketsService {
     else if (q.assignedToId) conds.push(eq(tickets.assignedToId, q.assignedToId));
     if (q.customerId) conds.push(eq(tickets.customerId, q.customerId));
     if (q.area) conds.push(ilike(tickets.area, likePattern(q.area)));
+    if (q.needsAttention) conds.push(isNotNull(tickets.needsStaffAt), inArray(tickets.status, ['open', 'in_progress']));
     if (q.search) {
       const s = likePattern(q.search);
       conds.push(or(ilike(tickets.subject, s), ilike(customers.fullName, s), ilike(customers.accountNumber, s))!);
@@ -160,7 +163,7 @@ export class TicketsService {
         .from(tickets)
         .innerJoin(customers, eq(customers.id, tickets.customerId))
         .where(where);
-      const rows = await this.selectTickets(tx).where(where).orderBy(desc(tickets.createdAt)).limit(q.limit).offset(offsetOf(q));
+      const rows = await this.selectTickets(tx).where(where).orderBy(sql`(${tickets.needsStaffAt} is not null and ${tickets.status} in ('open','in_progress')) desc`, desc(tickets.createdAt)).limit(q.limit).offset(offsetOf(q));
       return paged(
         rows.map((r) => toTicketDto(r.t, r)),
         total,
@@ -245,6 +248,8 @@ export class TicketsService {
           priority: input.priority ?? cat.c.defaultPriority,
           area: data.area ?? null,
           slaDueAt: new Date(now + cat.c.slaHours * HOUR),
+          // A customer's ticket waits for the team; one staff opened for them doesn't.
+          needsStaffAt: p.type === 'subscriber' ? new Date(now) : null,
         })
         .returning();
       await tx.insert(ticketEvents).values({ tenantId: p.tenantId, ticketId: row.id, ...actorOf(p), type: 'created' });
@@ -286,6 +291,7 @@ export class TicketsService {
           description: input.description.slice(0, 4000),
           priority: cat.defaultPriority,
           slaDueAt: new Date(Date.now() + cat.slaHours * HOUR),
+          needsStaffAt: new Date(),
         })
         .returning();
       await tx.insert(ticketEvents).values({ tenantId, ticketId: row.id, actorType: 'customer', actorId: customerId, type: 'created', body: openedBy });
@@ -334,6 +340,7 @@ export class TicketsService {
         events.push({ ...base, type: 'status_changed', data: { from: t.status, to: input.status } });
       }
       if (events.length) {
+        patch.needsStaffAt = null;
         const [updated] = await tx.update(tickets).set(patch).where(eq(tickets.id, id)).returning();
         await tx.insert(ticketEvents).values(events);
         if (resolvedNow) await this.requestFeedback(tx, [updated]);
@@ -348,7 +355,7 @@ export class TicketsService {
     const resolved = await this.db.tx(async (tx) => {
       const rows = await tx
         .update(tickets)
-        .set({ status: 'resolved', resolvedAt: new Date() })
+        .set({ status: 'resolved', resolvedAt: new Date(), needsStaffAt: null })
         .where(and(inArray(tickets.id, ids), inArray(tickets.status, ['open', 'in_progress'])))
         .returning();
       if (rows.length === 0) return rows;
@@ -385,7 +392,7 @@ export class TicketsService {
       const startWork = !!assignedToId && t.status === 'open';
       await tx
         .update(tickets)
-        .set({ assignedToId, ...(startWork ? { status: 'in_progress' as const } : {}) })
+        .set({ assignedToId, needsStaffAt: null, ...(startWork ? { status: 'in_progress' as const } : {}) })
         .where(eq(tickets.id, id));
       const base = { tenantId: s.tenantId, ticketId: id, ...actorOf(s) };
       await tx.insert(ticketEvents).values([
@@ -414,11 +421,13 @@ export class TicketsService {
         .insert(ticketEvents)
         .values({ ...base, type: 'comment', body })
         .returning();
+      // A customer reply waits for the team again; a staff reply answers it.
+      const needsStaffAt = p.type === 'subscriber' ? new Date() : null;
       if (p.type === 'subscriber' && t.status === 'resolved') {
-        await tx.update(tickets).set({ status: 'open', resolvedAt: null }).where(eq(tickets.id, id));
+        await tx.update(tickets).set({ status: 'open', resolvedAt: null, needsStaffAt }).where(eq(tickets.id, id));
         await tx.insert(ticketEvents).values({ ...base, type: 'status_changed', data: { from: 'resolved', to: 'open', reason: 'customer_reply' } });
       } else {
-        await tx.update(tickets).set({ updatedAt: new Date() }).where(eq(tickets.id, id));
+        await tx.update(tickets).set({ updatedAt: new Date(), needsStaffAt }).where(eq(tickets.id, id));
       }
       return { event: e, ticket: t };
     });

@@ -25,6 +25,7 @@ const programSchema = z
     minQualifyingPlanIds: z.array(z.uuid()).max(50).default([]),
     maxReferralsPerMonth: z.number().int().min(1).max(1000),
     qualifyingPaymentCount: z.number().int().min(1).max(12),
+    referrerMinDays: z.number().int().min(0).max(365).default(0),
     startsAt: z.iso.datetime({ offset: true }),
     endsAt: z.iso.datetime({ offset: true }).nullable().optional(),
   })

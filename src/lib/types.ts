@@ -190,6 +190,11 @@ export interface Customer {
   marketingConsentSource?: string | null;
   /** Home location (staff views and the customer's own). */
   location?: import("./infra-api").CustomerLocation | null;
+  /** A home is saved but this person may not see the exact spot (no "See home locations", not assigned). */
+  locationHidden?: boolean;
+  locationArea?: string | null;
+  /** When staff last asked the customer to share their location (cleared when they do). */
+  locationRequestedAt?: string | null;
   /** Map point serving the home (staff views only). */
   mapNodeId?: string | null;
   /** Identity document; the full number is encrypted and only fetched on request. */
@@ -402,6 +407,10 @@ export interface Ticket {
   assignedToName?: string | null;
   slaDueAt?: ISODate | null;
   slaBreached?: boolean;
+  /** The customer opened or replied and nobody on the team has acted yet. */
+  needsAttention?: boolean;
+  attention?: "new" | "update" | null;
+  needsStaffAt?: ISODate | null;
   resolvedAt?: ISODate | null;
   escalatedAt?: ISODate | null;
   createdAt: ISODate;

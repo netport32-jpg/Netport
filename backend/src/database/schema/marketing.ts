@@ -82,6 +82,8 @@ export const referralPrograms = pgTable(
     minQualifyingPlanIds: jsonb('min_qualifying_plan_ids').$type<string[]>().notNull().default([]),
     maxReferralsPerMonth: integer('max_referrals_per_month').notNull().default(10),
     qualifyingPaymentCount: integer('qualifying_payment_count').notNull().default(1),
+    /** Days someone must be a customer before inviting friends; the ISP sets it (0 = straight away). */
+    referrerMinDays: integer('referrer_min_days').notNull().default(0),
     startsAt: ts('starts_at').notNull().defaultNow(),
     endsAt: ts('ends_at'),
     updatedAt: updatedAt(),

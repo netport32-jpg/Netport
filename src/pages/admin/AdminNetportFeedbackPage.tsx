@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Lightbulb, Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -31,10 +32,14 @@ export default function AdminNetportFeedbackPage() {
   const qc = useQueryClient();
   const isSupportVisit = !!useAuth((s) => s.session?.support);
   const list = useQuery({ queryKey: ["netport-feedback"], queryFn: netportFeedbackApi.list });
+  // Opened from a help button on another page (e.g. the map): area and page come pre-filled.
+  const [params] = useSearchParams();
+  const fromArea = (FEEDBACK_AREAS as readonly string[]).includes(params.get("area") ?? "") ? params.get("area")! : "";
+  const fromPage = params.get("from")?.startsWith("/admin") ? params.get("from")! : null;
   const blank = { kind: "idea" as FeedbackKind, area: "", title: "", body: "" };
-  const [v, setV] = useState(blank);
+  const [v, setV] = useState({ ...blank, area: fromArea });
   const send = useMutation({
-    mutationFn: () => netportFeedbackApi.create(v),
+    mutationFn: () => netportFeedbackApi.create({ ...v, page: fromPage }),
     onSuccess: () => {
       toast({ title: "Sent to NetPort", description: "Thank you. You'll get an email when they reply or plan it." });
       setV(blank);

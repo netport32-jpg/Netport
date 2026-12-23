@@ -1,9 +1,11 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, MapPin, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { api, errorMessage, getMe } from "@/lib/api";
 import { currentPosition } from "@/lib/geolocation";
+import { cn } from "@/lib/utils";
 
 const DISMISS_KEY = "np:share-location-dismissed";
 
@@ -14,6 +16,14 @@ const DISMISS_KEY = "np:share-location-dismissed";
 export function ShareLocationCard() {
   const qc = useQueryClient();
   const me = useQuery({ queryKey: ["me"], queryFn: getMe });
+  // Opened from the "please share your location" SMS or notice, or the ISP is waiting for it.
+  const [params] = useSearchParams();
+  const fromLink = params.get("share") === "location";
+  const requested = fromLink || !!me.data?.locationRequestedAt;
+  const ref = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (fromLink && me.data) ref.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [fromLink, me.data]);
   const [dismissed, setDismissed] = useState(() => {
     try {
       return localStorage.getItem(DISMISS_KEY) === "1";
@@ -42,10 +52,16 @@ export function ShareLocationCard() {
       </section>
     );
   }
-  if (dismissed || !me.data || me.data.location) return null;
+  if (!me.data) return null;
+  if (!requested && (dismissed || me.data.location)) return null;
 
   return (
-    <section className="relative rounded-xl border border-border bg-card p-4" aria-labelledby="share-loc-h">
+    <section
+      ref={ref}
+      className={cn("relative rounded-xl border bg-card p-4", requested ? "border-primary ring-2 ring-primary/30" : "border-border")}
+      aria-labelledby="share-loc-h"
+    >
+      {!requested && (
       <button
         type="button"
         aria-label="Not now"
@@ -61,14 +77,19 @@ export function ShareLocationCard() {
       >
         <X className="h-4 w-4" />
       </button>
+      )}
       <div className="flex gap-3 pr-6">
         <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-surface-sunken">
           <MapPin className="h-5 w-5" aria-hidden />
         </span>
         <div className="space-y-2">
-          <h2 id="share-loc-h" className="text-sm font-semibold">Are you at home? Share your location</h2>
+          <h2 id="share-loc-h" className="text-sm font-semibold">
+            {requested ? "We need your home location" : "Are you at home? Share your location"}
+          </h2>
           <p className="text-sm text-muted-foreground">
-            It helps our technicians find you and lets us spot outages on your street sooner. We only save it once, and only for your service.
+            {requested
+              ? "Our team asked for it so a technician can find your home. Tap the button while you're at home; your phone will ask to allow location."
+              : "It helps our technicians find you and lets us spot outages on your street sooner. We only save it once, and only for your service."}
           </p>
           <Button size="sm" onClick={() => share.mutate()} disabled={share.isPending}>
             {share.isPending && <Loader2 className="mr-1 h-4 w-4 animate-spin" />}

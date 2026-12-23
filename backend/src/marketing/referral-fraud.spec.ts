@@ -1,4 +1,6 @@
-import { checkInviteeFraud, checkReferrerEligibility, REFERRER_MIN_AGE_DAYS, underMonthlyCap } from './referral-fraud';
+import { checkInviteeFraud, checkReferrerEligibility, underMonthlyCap } from './referral-fraud';
+
+const REFERRER_MIN_AGE_DAYS = 30;
 
 const DAY = 86_400_000;
 
@@ -9,6 +11,7 @@ describe('referral fraud rules', () => {
     it(`rejects referrers younger than ${REFERRER_MIN_AGE_DAYS} days`, () => {
       const r = checkReferrerEligibility(
         { createdAt: new Date(now.getTime() - (REFERRER_MIN_AGE_DAYS - 1) * DAY), status: 'active' },
+        REFERRER_MIN_AGE_DAYS,
         now,
       );
       expect(r.ok).toBe(false);
@@ -18,6 +21,7 @@ describe('referral fraud rules', () => {
     it('rejects inactive referrers even when old enough', () => {
       const r = checkReferrerEligibility(
         { createdAt: new Date(now.getTime() - 60 * DAY), status: 'suspended' },
+        REFERRER_MIN_AGE_DAYS,
         now,
       );
       expect(r.ok).toBe(false);
@@ -26,12 +30,19 @@ describe('referral fraud rules', () => {
 
     it('allows active referrers at or past the age threshold', () => {
       expect(
-        checkReferrerEligibility({ createdAt: new Date(now.getTime() - REFERRER_MIN_AGE_DAYS * DAY), status: 'active' }, now),
+        checkReferrerEligibility({ createdAt: new Date(now.getTime() - REFERRER_MIN_AGE_DAYS * DAY), status: 'active' }, REFERRER_MIN_AGE_DAYS, now),
       ).toEqual({ ok: true });
-      expect(checkReferrerEligibility({ createdAt: new Date(now.getTime() - 90 * DAY), status: 'active' }, now)).toEqual({
+      expect(checkReferrerEligibility({ createdAt: new Date(now.getTime() - 90 * DAY), status: 'active' }, REFERRER_MIN_AGE_DAYS, now)).toEqual({
         ok: true,
       });
     });
+  });
+
+  it('lets a brand-new active customer invite when the ISP set no wait', () => {
+    expect(checkReferrerEligibility({ createdAt: now, status: 'active' }, 0, now)).toEqual({ ok: true });
+    const r = checkReferrerEligibility({ createdAt: new Date(now.getTime() - 2 * DAY), status: 'active' }, 7, now);
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.message).toContain('5 more days');
   });
 
   describe('checkInviteeFraud', () => {

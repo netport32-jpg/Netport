@@ -45,6 +45,8 @@ export interface ToolContext {
   handoff: string | null;
   /** Successful calls in this turn; earlier turns are counted from the transcript. */
   done: { tool: string; summary: string }[];
+  /** Set by show_options: the reply goes out with these as tap-able buttons (a numbered list where buttons can't be sent). */
+  choices?: { id: string; title: string }[];
 }
 
 export interface ToolOutcome {
@@ -89,6 +91,9 @@ const INPUTS = {
       amount: z.number().int().min(1).max(1_000_000).nullable(),
       details: z.string().trim().max(500),
     })
+    .strict(),
+  show_options: z
+    .object({ options: z.array(z.string().trim().min(1).max(24)).min(2).max(10) })
     .strict(),
 } as const;
 
@@ -231,6 +236,20 @@ export const TOOL_DEFINITIONS: Anthropic.Beta.BetaTool[] = [
       additionalProperties: false,
     },
   },
+  {
+    name: 'show_options',
+    description:
+      'Attaches 2 to 10 short choices to your next reply, shown as buttons the customer taps (a numbered list where buttons are not available). Use it when the customer has to pick one of a few clear answers: which problem they have, yes or no, which package, which account. Write your reply as the question; do not repeat the options in your text. Their tap comes back as the option text.',
+    strict: true,
+    input_schema: {
+      type: 'object',
+      properties: {
+        options: { type: 'array', items: { type: 'string', description: 'At most 24 characters, e.g. "No internet", "Slow internet", "Pay my bill".' }, description: '2 to 10 choices, most likely first.' },
+      },
+      required: ['options'],
+      additionalProperties: false,
+    },
+  },
 ];
 
 const hashCode = (conversationId: string, code: string) => createHash('sha256').update(`${conversationId}:${code}`).digest('hex');
@@ -271,7 +290,7 @@ export class AssistantTools {
     if (!parsed.success) return fail('INVALID_INPUT', parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '), `${name}: invalid input`);
     const input = parsed.data as never;
     // Identity before data (§19.3 point 4): enforced here, not left to the prompt.
-    if (name !== 'identify_customer' && name !== 'handoff_to_human' && name !== 'search_knowledge' && !ctx.customerId) {
+    if (name !== 'identify_customer' && name !== 'handoff_to_human' && name !== 'search_knowledge' && name !== 'show_options' && !ctx.customerId) {
       return fail('IDENTITY_REQUIRED', 'Verify the customer with identify_customer first.', `${name} refused: customer not verified`);
     }
     try {
@@ -300,6 +319,8 @@ export class AssistantTools {
           return await this.searchKnowledge(ctx, input);
         case 'report_payment_problem':
           return await this.paymentProblem(ctx, input);
+        case 'show_options':
+          return this.showOptions(ctx, input);
       }
     } catch (err) {
       if (err instanceof AppError) {
@@ -728,6 +749,14 @@ export class AssistantTools {
       return ok({ found: false, advice: 'Nothing on this. Do not guess: say you will check with a colleague, or hand off if they need an answer now.' }, `Knowledge: nothing for "${input.query}"`);
     }
     return ok({ found: true, passages: hits.map((h) => ({ from: h.title, text: h.content })) }, `Knowledge: ${hits.length} passages for "${input.query}"`);
+  }
+
+  private showOptions(ctx: ToolContext, input: { options: string[] }): ToolOutcome {
+    const seen = new Set<string>();
+    const options = input.options.filter((o) => !seen.has(o.toLowerCase()) && seen.add(o.toLowerCase()));
+    if (options.length < 2) return fail('TOO_FEW_OPTIONS', 'Give at least 2 different options.', 'show_options: too few options');
+    ctx.choices = options.map((title, i) => ({ id: `opt:${i}`, title }));
+    return ok({ shown: true, tell_customer: 'Write the question only; the options are attached as buttons.' }, `Offered: ${options.join(' / ')}`);
   }
 
   private handoff(ctx: ToolContext, input: { reason: string; note: string }): ToolOutcome {

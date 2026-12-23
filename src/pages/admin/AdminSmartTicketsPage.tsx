@@ -16,6 +16,7 @@ import {
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger,
 } from "@/components/ui/dialog";
+import { infraApi } from "@/lib/infra-api";
 import { opsApi, type StaffMember, type TicketCategoryDto, type TicketTemplateField } from "@/lib/ops-api";
 import { api, errorMessage } from "@/lib/api";
 import { relativeTime } from "@/lib/format";
@@ -55,6 +56,7 @@ export default function AdminSmartTicketsPage() {
   const [params] = useSearchParams();
   const [status, setStatus] = useState<TicketStatus | "all">(urlEnum(params.get("status"), "all"));
   const [category, setCategory] = useState<string>("all");
+  const [waitingOnly, setWaitingOnly] = useState(params.get("waiting") === "1");
   const [area, setArea] = useState("");
   const debouncedArea = useDebounced(area.trim());
   const [bulkOpen, setBulkOpen] = useState(false);
@@ -79,9 +81,10 @@ export default function AdminSmartTicketsPage() {
 
   const { data: kpis } = useQuery({ queryKey: ["tickets", "kpis"], queryFn: () => opsApi.ticketKpis() });
   const { data: page, isLoading, isError, error } = useQuery({
-    queryKey: ["tickets", "list", status, category, debouncedArea],
+    queryKey: ["tickets", "list", status, category, debouncedArea, waitingOnly],
     queryFn: () =>
       opsApi.listTicketsPage({
+        needsAttention: waitingOnly || undefined,
         status: status === "all" ? undefined : status,
         categoryId: category === "all" ? undefined : category,
         area: debouncedArea || undefined,
@@ -232,6 +235,9 @@ export default function AdminSmartTicketsPage() {
           </SelectContent>
         </Select>
         <Input value={area} onChange={(e) => setArea(e.target.value)} placeholder="Filter by area…" className="w-[200px]" />
+        <Button type="button" variant={waitingOnly ? "default" : "outline"} aria-pressed={waitingOnly} onClick={() => setWaitingOnly((v) => !v)}>
+          Waiting for us
+        </Button>
       </div>
 
       {/* List */}
@@ -290,7 +296,7 @@ function SmartTicketRow({
   const closed = t.status === "resolved" || t.status === "closed";
   const assignable = canRespond && staff.length > 0;
   return (
-    <article className="rounded-2xl border border-border/60 bg-card p-5">
+    <article className={cn("rounded-2xl border bg-card p-5", t.needsAttention ? "border-warning/70 ring-1 ring-warning/30" : "border-border/60")}>
       <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
@@ -302,6 +308,12 @@ function SmartTicketRow({
               {t.priority}
             </span>
             <StatusBadge status={t.status} />
+            {t.needsAttention && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-warning px-2 py-0.5 text-[10px] font-bold uppercase text-warning-foreground" title="Stops showing once someone assigns it, replies or changes its status">
+                <span className="h-1.5 w-1.5 rounded-full bg-current" aria-hidden />
+                {t.attention === "new" ? "New" : "Customer updated it"}
+              </span>
+            )}
             {t.slaBreached && (
               <span className="inline-flex items-center gap-1 rounded-full bg-destructive/10 px-2 py-0.5 text-[10px] font-bold uppercase text-destructive ring-1 ring-destructive/30">
                 <AlertTriangle className="h-3 w-3" /> SLA breached
@@ -377,6 +389,15 @@ function TicketDetailDialog({
     onError: fail("Couldn't send reply"),
   });
 
+  const askLocation = useMutation({
+    mutationFn: () => infraApi.requestCustomerLocation(ticket!.customerId, ticket!.id),
+    onSuccess: () => {
+      toast({ title: "Asked for their location", description: "They get a notice in the app and an SMS with a link. This ticket lights up again when they share it." });
+      refresh();
+    },
+    onError: fail("Couldn't ask"),
+  });
+
   const setPriority = useMutation({
     mutationFn: (priority: TicketPriority) => opsApi.updateTicket(id!, { priority }),
     onSuccess: () => {
@@ -415,6 +436,11 @@ function TicketDetailDialog({
                 <span className={cn("inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ring-1", PRIORITY[ticket.priority])}>
                   {ticket.priority}
                 </span>
+              )}
+              {canRespond && ticket.status !== "closed" && (
+                <Button size="sm" variant="outline" className="h-8" onClick={() => askLocation.mutate()} disabled={askLocation.isPending} title="Send the customer a link to share their home location, so a technician can find them">
+                  <MapPin className="mr-1 h-3.5 w-3.5" aria-hidden /> Ask for home location
+                </Button>
               )}
             </div>
             <p className="whitespace-pre-line text-sm text-muted-foreground">{ticket.description || "—"}</p>

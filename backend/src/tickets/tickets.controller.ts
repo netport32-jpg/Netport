@@ -69,6 +69,7 @@ const listSchema = zPageQuery
     assignedToId: z.union([z.uuid(), z.literal('unassigned')]).optional(),
     customerId: z.uuid().optional(),
     area: z.string().trim().min(1).max(60).optional(),
+    needsAttention: z.enum(['true', 'false']).transform((v) => v === 'true').optional(),
     search: z.string().trim().min(1).max(60).optional(),
   })
   .strict();

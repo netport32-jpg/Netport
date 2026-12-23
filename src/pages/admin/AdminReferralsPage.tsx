@@ -63,6 +63,7 @@ export default function AdminReferralsPage() {
         minQualifyingPlanIds: p.minQualifyingPlanIds,
         maxReferralsPerMonth: p.maxReferralsPerMonth,
         qualifyingPaymentCount: p.qualifyingPaymentCount,
+        referrerMinDays: p.referrerMinDays ?? 0,
         startsAt: p.startsAt,
         endsAt: p.endsAt,
       });
@@ -178,6 +179,18 @@ export default function AdminReferralsPage() {
               value={draft.qualifyingPaymentCount}
               onChange={(e) => setDraft({ ...draft, qualifyingPaymentCount: Number(e.target.value) })}
             />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="ref-wait">Days as a customer before inviting friends</Label>
+            <Input
+              id="ref-wait"
+              type="number"
+              min={0}
+              max={365}
+              value={draft.referrerMinDays ?? 0}
+              onChange={(e) => setDraft({ ...draft, referrerMinDays: Math.max(0, Math.min(365, Number(e.target.value) || 0)) })}
+            />
+            <p className="text-xs text-muted-foreground">0 lets customers invite straight away. Rewards are only given after the friend pays.</p>
           </div>
           <div className="space-y-1.5">
             <Label>Program ends (optional)</Label>
