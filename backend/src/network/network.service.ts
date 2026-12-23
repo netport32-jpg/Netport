@@ -418,7 +418,7 @@ export class NetworkService {
     });
   }
 
-  async reboot(tenantId: string, customerId: string, staffId: string) {
+  async reboot(tenantId: string, customerId: string, actor: { type: 'staff' | 'subscriber'; id: string }) {
     return this.db.tx(async (tx) => {
       const [cpe] = await tx.select().from(routerCpes).where(eq(routerCpes.customerId, customerId));
       if (!cpe) throw notFound('Router', 'ROUTER_NOT_FOUND');
@@ -430,8 +430,8 @@ export class NetworkService {
         targetId: cpe.id,
         action: 'reboot',
         idempotencyKey: `reboot:${cpe.id}:${Math.floor(Date.now() / 60_000)}`,
-        requestedByType: 'staff',
-        requestedById: staffId,
+        requestedByType: actor.type,
+        requestedById: actor.id,
       });
       const [c] = await tx.select().from(accessCommands).where(eq(accessCommands.id, id));
       return toCommandDto(c);

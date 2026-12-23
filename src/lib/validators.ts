@@ -57,6 +57,11 @@ export const tenantBrandingSchema = settingsSchema.extend({
   enableRouterSelfService: z.boolean().optional().default(true),
   enableReferrals: z.boolean().optional().default(true),
   enableCampaigns: z.boolean().optional().default(true),
+  enablePause: z.boolean().optional().default(false),
+  pauseMaxDays: z.coerce.number().int().min(1, "At least 1 day").max(90, "At most 90 days").optional().default(30),
+  pausesPerYear: z.coerce.number().int().min(1).max(12, "At most 12").optional().default(2),
+  enableReboot: z.boolean().optional().default(false),
+  speedTestUrl: z.union([z.literal(""), z.string().trim().url("A full link starting with https://").startsWith("https://", "Use an https:// link").max(200)]).optional().default(""),
 });
 export type TenantBrandingInput = z.infer<typeof tenantBrandingSchema>;
 

@@ -42,6 +42,7 @@ import { CustomerDevicesPanel } from "@/components/admin/customers/CustomerDevic
 import { CustomerFieldsCard } from "@/components/admin/customers/CustomFields";
 import { MarketingConsentCard } from "@/components/admin/customers/MarketingConsentCard";
 import { CustomerKycCard } from "@/components/admin/customers/CustomerKycCard";
+import { PausePlanButton } from "@/components/admin/customers/PausePlanButton";
 import { CustomerLocationCard } from "@/components/admin/customers/CustomerLocationCard";
 import { CustomerUsageSection } from "@/components/admin/customers/CustomerUsageSection";
 import { CustomerFieldWorkPanel } from "@/components/admin/customers/CustomerFieldWorkPanel";
@@ -62,6 +63,7 @@ export default function AdminCustomerDetailPage() {
   const canApprovePayments = can("payments.approve");
   const canManageNetwork = can("network.manage");
   const canExtend = can("customers.extend");
+  const canSuspend = can("customers.suspend");
   const canReveal = can("credentials.reveal");
   const canSeePackages = can("plans.view");
   const canManagePlans = can("plans.manage");
@@ -337,6 +339,7 @@ export default function AdminCustomerDetailPage() {
               </Button>
             )}
             {canExtend && <ExtendButton customerId={customer.id} expiresAt={subscription?.expiresAt ?? null} />}
+            {canSuspend && <PausePlanButton customerId={customer.id} subscription={subscription ?? null} />}
             {canEdit && <PortalPasswordMenu customerId={customer.id} name={customer.fullName} />}
             {canEdit && isActive && (
               <AlertDialog>

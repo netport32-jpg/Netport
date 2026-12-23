@@ -10,7 +10,7 @@ export type ISODate = string;
 export type Role = "subscriber" | "staff" | "platform_owner" | "reseller";
 
 export type AccountStatus = "active" | "suspended" | "pending" | "expired";
-export type SubscriptionStatus = "active" | "expired" | "suspended" | "pending";
+export type SubscriptionStatus = "active" | "expired" | "suspended" | "pending" | "paused";
 
 /** Subscribers pay ISPs by M-Pesa or bank transfer; `manual` is staff-recorded cash/other. */
 export type PaymentProvider = "mpesa" | "paystack" | "bank" | "manual" | "voucher" | "credit";
@@ -123,7 +123,14 @@ export interface TenantFeatures {
   routerSelfService: boolean;
   referrals: boolean;
   campaigns: boolean;
+  /** Subscriber self-service the ISP can turn on (all off by default). */
+  selfServicePause?: boolean;
+  pauseMaxDays?: number;
+  pausesPerYear?: number;
+  selfServiceReboot?: boolean;
+  speedTestUrl?: string | null;
 }
+export type TenantFlag = "routerSelfService" | "referrals" | "campaigns" | "selfServicePause" | "selfServiceReboot";
 
 export interface TenantAuthIdentifiers {
   phone: boolean;
@@ -264,6 +271,9 @@ export interface Subscription {
   creditBalance: number;
   /** Paid plan change that starts when the current period ends. */
   scheduledChange: { plan: Plan; effectiveAt: ISODate } | null;
+  /** While paused the days left are frozen; they come back on resume. */
+  pausedAt?: ISODate | null;
+  pausedUntil?: ISODate | null;
 }
 
 /** How choosing a plan would change the subscription (server-priced). */

@@ -21,6 +21,7 @@ import { QUEUES, QueueService } from '../queues/queue.service';
 import { PlatformLifecycleService } from '../platform/platform-lifecycle.service';
 import { BillingService } from './billing.service';
 import { RenewalRemindersService, nairobiDate, nairobiHuman } from './renewal-reminders.service';
+import { PauseService } from './pause.service';
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -59,6 +60,7 @@ export class BillingCycleProcessor {
     private readonly offers: OffersService,
     private readonly saasLifecycle: PlatformLifecycleService,
     private readonly reminders: RenewalRemindersService,
+    private readonly pauses: PauseService,
   ) {}
 
   async handle(name: string, data: Record<string, unknown>) {
@@ -90,13 +92,16 @@ export class BillingCycleProcessor {
 
   /** `now` is injectable so time-dependent rules (grace, quiet hours) are testable. */
   async runTenant(tenantId: string, now = new Date()) {
-    const summary = { planChanges: 0, invoices: 0, autoRenewed: 0, reminders: 0, expired: 0, offersNotified: 0 };
+    const summary = { planChanges: 0, invoices: 0, autoRenewed: 0, reminders: 0, expired: 0, offersNotified: 0, pausesEnded: 0 };
     const [settings] = await this.db.withTenant(tenantId, (tx) => tx.select().from(tenantSettings).where(eq(tenantSettings.tenantId, tenantId)));
     if (!settings) return summary;
     const leadMs = settings.invoiceLeadDays * DAY;
     const graceMs = settings.graceHours * HOUR;
 
     const paybillCode = await this.reminders.paybillCode(tenantId);
+
+    // Pauses whose end date has come: days added back, internet restored.
+    summary.pausesEnded = await this.pauses.resumeDue(tenantId, now);
 
     // 0. Booked plan changes whose period has started (downgrades / same-rate switches).
     const dueChanges = await this.db.withTenant(tenantId, (tx) =>

@@ -4,11 +4,12 @@ import { PlatformModule } from '../platform/platform.module';
 import { BillingService } from './billing.service';
 import { BillingCycleProcessor } from './billing-cycle.processor';
 import { RenewalRemindersService } from './renewal-reminders.service';
+import { PauseService } from './pause.service';
 
 @Global()
 @Module({
   imports: [forwardRef(() => PlatformModule)],
-  providers: [BillingService, BillingCycleProcessor, OffersService, RenewalRemindersService],
-  exports: [BillingService, BillingCycleProcessor, OffersService, RenewalRemindersService],
+  providers: [BillingService, BillingCycleProcessor, OffersService, RenewalRemindersService, PauseService],
+  exports: [BillingService, BillingCycleProcessor, OffersService, RenewalRemindersService, PauseService],
 })
 export class BillingModule {}

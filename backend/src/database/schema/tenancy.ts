@@ -89,7 +89,26 @@ export interface TenantFeatures {
   routerSelfService: boolean;
   referrals: boolean;
   campaigns: boolean;
+  /** Subscribers may pause their own home plan (days are added back on resume). Off by default. */
+  selfServicePause?: boolean;
+  pauseMaxDays?: number;
+  pausesPerYear?: number;
+  /** Subscribers may restart their own managed router from the app. Off by default. */
+  selfServiceReboot?: boolean;
+  /** A speed test page the app links to, e.g. the ISP's own or https://fast.com. Null hides it. */
+  speedTestUrl?: string | null;
 }
+
+export const DEFAULT_TENANT_FEATURES: Required<TenantFeatures> = {
+  routerSelfService: true,
+  referrals: true,
+  campaigns: true,
+  selfServicePause: false,
+  pauseMaxDays: 30,
+  pausesPerYear: 2,
+  selfServiceReboot: false,
+  speedTestUrl: null,
+};
 
 /** Per-tenant notification channel preferences (Settings → Notifications). */
 export type NotifyChannel = 'in_app' | 'sms';

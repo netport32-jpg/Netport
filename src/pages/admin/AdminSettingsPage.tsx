@@ -131,6 +131,11 @@ export default function AdminSettingsPage() {
       enableRouterSelfService: true,
       enableReferrals: true,
       enableCampaigns: true,
+      enablePause: false,
+      pauseMaxDays: 30,
+      pausesPerYear: 2,
+      enableReboot: false,
+      speedTestUrl: "",
     },
   });
 
@@ -151,6 +156,11 @@ export default function AdminSettingsPage() {
       enableRouterSelfService: data.featureFlags?.routerSelfService ?? true,
       enableReferrals: data.featureFlags?.referrals ?? true,
       enableCampaigns: data.featureFlags?.campaigns ?? true,
+      enablePause: data.featureFlags?.selfServicePause ?? false,
+      pauseMaxDays: data.featureFlags?.pauseMaxDays ?? 30,
+      pausesPerYear: data.featureFlags?.pausesPerYear ?? 2,
+      enableReboot: data.featureFlags?.selfServiceReboot ?? false,
+      speedTestUrl: data.featureFlags?.speedTestUrl ?? "",
     });
   }, [data, form]);
 
@@ -174,6 +184,11 @@ export default function AdminSettingsPage() {
           routerSelfService: !!d.enableRouterSelfService,
           referrals: !!d.enableReferrals,
           campaigns: !!d.enableCampaigns,
+          selfServicePause: !!d.enablePause,
+          pauseMaxDays: Number(d.pauseMaxDays) || 30,
+          pausesPerYear: Number(d.pausesPerYear) || 2,
+          selfServiceReboot: !!d.enableReboot,
+          speedTestUrl: d.speedTestUrl ? d.speedTestUrl : null,
         },
       };
       return adminApi.updateSettings(patch);
@@ -492,6 +507,36 @@ export default function AdminSettingsPage() {
                 form.setValue("enableCampaigns", v, { shouldDirty: true })
               }
             />
+            <FlagRow
+              label="Pause their plan"
+              hint="For holidays or travel: internet stops, the days left are kept and added back when they resume or the pause ends. Staff can always pause from the customer page."
+              checked={form.watch("enablePause")}
+              onChange={(v) => form.setValue("enablePause", v, { shouldDirty: true })}
+            />
+            {form.watch("enablePause") && (
+              <div className="ml-4 grid gap-3 border-l border-border pl-4 sm:grid-cols-2">
+                <div className="grid gap-1.5">
+                  <Label htmlFor="pause-max">Longest pause (days)</Label>
+                  <Input id="pause-max" type="number" min={1} max={90} {...form.register("pauseMaxDays")} />
+                </div>
+                <div className="grid gap-1.5">
+                  <Label htmlFor="pause-year">Pauses allowed a year</Label>
+                  <Input id="pause-year" type="number" min={1} max={12} {...form.register("pausesPerYear")} />
+                </div>
+              </div>
+            )}
+            <FlagRow
+              label="Restart their router"
+              hint="A button in the app restarts the customer's router (managed routers only, up to 3 times an hour). Needs Wi-Fi self-service on."
+              checked={form.watch("enableReboot")}
+              onChange={(v) => form.setValue("enableReboot", v, { shouldDirty: true })}
+            />
+            <div className="grid gap-1.5 rounded-lg border border-border p-3">
+              <Label htmlFor="speed-url">Speed test link (optional)</Label>
+              <Input id="speed-url" placeholder="https://fast.com" {...form.register("speedTestUrl")} />
+              <p className="text-xs text-muted-foreground">Shows a "Test my speed" button in the app. Use your own speed test server or a public one. Leave empty to hide it.</p>
+              {form.formState.errors.speedTestUrl && <p className="text-xs text-danger">{form.formState.errors.speedTestUrl.message}</p>}
+            </div>
           </div>
         </article>
 

@@ -5,7 +5,7 @@ import { applyBranding, clearBranding } from "@/lib/branding";
 import { applyBrandFonts, clearBrandFonts } from "@/lib/brand-fonts";
 import { detectHostContext, isTenantSurface } from "@/lib/tenant-host";
 import { useAuth } from "@/stores/auth";
-import type { PublicTenant, TenantAuthSettings, TenantFeatures } from "@/lib/types";
+import type { PublicTenant, TenantAuthSettings, TenantFeatures, TenantFlag } from "@/lib/types";
 
 const DEFAULT_AUTH: TenantAuthSettings = {
   passwordLogin: true,
@@ -80,6 +80,6 @@ export function useBranding() {
           identifiers: { ...DEFAULT_AUTH.identifiers, ...data.auth.identifiers },
         }
       : DEFAULT_AUTH,
-    flag: (key: keyof TenantFeatures) => data?.features?.[key] ?? false,
+    flag: (key: TenantFlag) => data?.features?.[key] ?? false,
   };
 }

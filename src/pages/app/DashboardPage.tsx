@@ -16,6 +16,7 @@ import { FeedbackPrompt } from "@/components/customer/FeedbackPrompt";
 import { ShareLocationCard } from "@/components/customer/ShareLocationCard";
 import { expiryLabel, formatAppDate } from "@/components/customer/helpers";
 import { useAuth } from "@/stores/auth";
+import { RouterActionsCard } from "@/components/customer/RouterActionsCard";
 import { useBranding } from "@/hooks/use-branding";
 import { errorMessage, getMyCredit, getMySubscription, getPaymentInstructions, listNotifications } from "@/lib/api";
 import { daysUntil, relativeTime } from "@/lib/format";
@@ -23,7 +24,7 @@ import type { NotificationItem } from "@/lib/types";
 
 export default function DashboardPage() {
   const session = useAuth((s) => s.session);
-  const { flag } = useBranding();
+  const { flag, features } = useBranding();
   const routerSelfService = flag("routerSelfService");
   const { data: sub, isLoading, isError, error, refetch, isFetching } = useQuery({
     queryKey: ["subscription"],
@@ -204,6 +205,8 @@ export default function DashboardPage() {
           </Link>
         ))}
       </section>
+
+      {!routerSelfService && <RouterActionsCard canReboot={false} managed={false} speedTestUrl={features?.speedTestUrl} />}
 
       <section className="rounded-xl border border-border bg-card p-5">
         <div className="flex items-center justify-between">

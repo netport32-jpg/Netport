@@ -11,6 +11,8 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { EmptyState } from "@/components/ui/empty-state";
 import { PaymentSheet } from "@/components/customer/PaymentSheet";
 import { MyDevicesCard } from "@/components/customer/MyDevicesCard";
+import { PauseCard } from "@/components/customer/PauseCard";
+import { useBranding } from "@/hooks/use-branding";
 import { expiryLabel, formatAppDate, formatKesPlain } from "@/components/customer/helpers";
 import { cancelMyPlanChange, errorMessage, getMySubscription, listPlans, setAutoRenew } from "@/lib/api";
 import { daysUntil } from "@/lib/format";
@@ -56,6 +58,8 @@ export default function SubscriptionPage() {
   });
 
   const days = sub?.expiresAt ? daysUntil(sub.expiresAt) : null;
+  const { flag, features } = useBranding();
+  const pauseOn = flag("selfServicePause");
   const dailyRate = (p: Plan) => p.price / Math.max(1, p.billingCycleDays);
   const actionLabel = (plan: Plan) => {
     if (!sub) return "Choose";
@@ -182,6 +186,8 @@ export default function SubscriptionPage() {
           </>
         )}
       </section>
+
+      {sub && (pauseOn || sub.status === "paused") && <PauseCard sub={sub} maxDays={features?.pauseMaxDays ?? 30} />}
 
       <section aria-labelledby="plans-heading">
         <h2 id="plans-heading" className="mb-3 text-lg font-semibold">

@@ -71,6 +71,9 @@ export function toSubscriptionDto(
     expiresAt: s.expiresAt?.toISOString() ?? null,
     autoRenew: s.autoRenew,
     lastRenewedAt: s.lastRenewedAt?.toISOString(),
+    /** While paused, the days left are frozen until pausedUntil (or an earlier resume). */
+    pausedAt: s.pausedAt?.toISOString() ?? null,
+    pausedUntil: s.pausedUntil?.toISOString() ?? null,
     /** Amount still owed on open invoices after applying credit. */
     outstandingBalance: money.due,
     creditBalance: Math.max(0, money.credit),

@@ -20,6 +20,7 @@ import { ROUTER_CMD_LABEL, scoreWifiPassword } from "@/components/customer/helpe
 import { errorMessage, getMyRouter, isApiError, newIdempotencyKey } from "@/lib/api";
 import { changeMyWifiPassword, getMyRouterCommand } from "@/lib/portal-api";
 import { relativeTime } from "@/lib/format";
+import { RouterActionsCard } from "@/components/customer/RouterActionsCard";
 import { useBranding } from "@/hooks/use-branding";
 import { toast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
@@ -34,7 +35,7 @@ const POLL_MAX_AT_DEVICE = 144; // ~6 min
 
 export default function RouterPage() {
   const qc = useQueryClient();
-  const { flag, isLoading: brandingLoading } = useBranding();
+  const { flag, features, isLoading: brandingLoading } = useBranding();
   const selfServiceOn = flag("routerSelfService");
   const { data, isLoading, error, refetch, isFetching } = useQuery({
     queryKey: ["my-router"],
@@ -282,6 +283,8 @@ export default function RouterPage() {
           </p>
         )}
       </section>
+
+      <RouterActionsCard canReboot={flag("selfServiceReboot")} speedTestUrl={features?.speedTestUrl} managed={router.adapter !== "none"} />
 
       {activeCmd && !TERMINAL_CMD.has(activeCmd.status) && (
         <Alert variant="info">

@@ -18,6 +18,7 @@ import {
   type NotificationPrefs,
   type TenantAuthSettings,
   type TenantFeatures,
+  DEFAULT_TENANT_FEATURES,
 } from '../database/schema';
 import { encryptSecret, last4, randomToken } from '../common/crypto';
 import { badRequest, notFound } from '../common/errors';
@@ -302,11 +303,11 @@ export class TenantSettingsService {
     return this.adminConfig(tenantId);
   }
 
-  async features(tenantId: string): Promise<TenantFeatures> {
+  async features(tenantId: string): Promise<Required<TenantFeatures>> {
     const [s] = await this.db.withTenant(tenantId, (tx) =>
       tx.select({ features: tenantSettings.features }).from(tenantSettings).where(eq(tenantSettings.tenantId, tenantId)),
     );
-    return s?.features ?? { routerSelfService: true, referrals: true, campaigns: true };
+    return { ...DEFAULT_TENANT_FEATURES, ...(s?.features ?? {}) };
   }
 
   /** Legacy `AdminSettings` shape consumed by the admin settings page. */

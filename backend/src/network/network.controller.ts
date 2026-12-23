@@ -207,7 +207,7 @@ export class NetworkController {
   @Audit('router.reboot', 'customer', 'customerId')
   @Post('customers/:customerId/router/reboot')
   reboot(@CurrentStaff() s: StaffPrincipal, @Param('customerId', ParseUUIDPipe) customerId: string) {
-    return this.network.reboot(s.tenantId, customerId, s.id);
+    return this.network.reboot(s.tenantId, customerId, { type: 'staff', id: s.id });
   }
 
   @RequirePermissions('network.view')
@@ -246,6 +246,19 @@ export class NetworkController {
       throw unprocessable('ROUTER_SELF_SERVICE_DISABLED', 'Wi-Fi self-service is turned off for this ISP. Contact support.');
     }
     return this.network.changeWifiPassword(sub.tenantId, sub.id, b.newPassword, { type: 'subscriber', id: sub.id }, b.idempotencyKey);
+  }
+
+  /** Restart my router from the app: only when the ISP turns it on, and at most 3 times an hour. */
+  @Principals('subscriber')
+  @Throttle({ default: { limit: 3, ttl: 3_600_000 } })
+  @Audit('router.reboot', 'router')
+  @Post('me/router/reboot')
+  async myReboot(@CurrentSubscriber() sub: SubscriberPrincipal) {
+    const features = await this.settings.features(sub.tenantId);
+    if (!features.routerSelfService || !features.selfServiceReboot) {
+      throw unprocessable('REBOOT_DISABLED', 'Restarting the router from the app is not available. Contact support.');
+    }
+    return this.network.reboot(sub.tenantId, sub.id, { type: 'subscriber', id: sub.id });
   }
 
   @Principals('subscriber')

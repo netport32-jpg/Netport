@@ -60,7 +60,16 @@ const configSchema = z
     fontHeading: z.union([z.literal(''), z.enum(BRAND_FONT_IDS)]).optional(),
     fontBody: z.union([z.literal(''), z.enum(BRAND_FONT_IDS)]).optional(),
     featureFlags: z
-      .object({ routerSelfService: z.boolean(), referrals: z.boolean(), campaigns: z.boolean() })
+      .object({
+        routerSelfService: z.boolean(),
+        referrals: z.boolean(),
+        campaigns: z.boolean(),
+        selfServicePause: z.boolean(),
+        pauseMaxDays: z.number().int().min(1).max(90),
+        pausesPerYear: z.number().int().min(1).max(12),
+        selfServiceReboot: z.boolean(),
+        speedTestUrl: z.url({ protocol: /^https$/ }).max(200).nullable(),
+      })
       .partial()
       .strict()
       .optional(),

@@ -1,3 +1,4 @@
+import { resumedExpiry } from './pause.rules';
 import { Injectable } from '@nestjs/common';
 import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import type { Tx } from '../database/database.service';
@@ -12,6 +13,7 @@ import {
   tenantSettings,
   voucherRedemptions,
   vouchers,
+  subscriptionPauses,
 } from '../database/schema';
 import { badRequest, conflict, notFound } from '../common/errors';
 import { AccessQueueService } from '../network/access-queue.service';
@@ -440,9 +442,22 @@ export class BillingService {
    * lapsed and renewal when live. Every plan switch is recorded in subscription_changes.
    */
   private async extendSubscription(tx: Tx, inv: InvoiceRow): Promise<boolean> {
-    const [sub] = await tx.select().from(subscriptions).where(eq(subscriptions.id, inv.subscriptionId!)).for('update');
-    if (!sub) return false;
+    const [locked] = await tx.select().from(subscriptions).where(eq(subscriptions.id, inv.subscriptionId!)).for('update');
+    if (!locked) return false;
     const now = new Date();
+    // Paying during a pause ends it: the frozen days come back first, then the renewal adds on.
+    let sub = locked;
+    if (locked.status === 'paused' && locked.pausedAt && locked.expiresAt) {
+      [sub] = await tx
+        .update(subscriptions)
+        .set({ status: 'active', expiresAt: resumedExpiry(locked.expiresAt, locked.pausedAt, now), pausedAt: null, pausedUntil: null, updatedAt: now })
+        .where(eq(subscriptions.id, locked.id))
+        .returning();
+      await tx
+        .update(subscriptionPauses)
+        .set({ endedAt: now, endedBy: 'payment' })
+        .where(and(eq(subscriptionPauses.subscriptionId, locked.id), isNull(subscriptionPauses.endedAt)));
+    }
     const wasLive = sub.status === 'active' && !!sub.expiresAt && sub.expiresAt > now;
     const targetPlanId = inv.planId ?? sub.planId;
     const mode = inv.changeMode ?? (wasLive ? 'renewal' : 'start_now');

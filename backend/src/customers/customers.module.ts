@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { PauseController } from './pause.controller';
 import { CustomerKycController } from './kyc.controller';
 import { CustomersController } from './customers.controller';
 import { MeController } from './me.controller';
@@ -9,7 +10,7 @@ import { CustomerLocationController } from './customer-location.controller';
 import { CustomerLocationService } from './customer-location.service';
 
 @Module({
-  controllers: [CustomersController, MeController, CustomerControlController, CustomerLocationController, CustomerKycController],
+  controllers: [CustomersController, MeController, CustomerControlController, CustomerLocationController, CustomerKycController, PauseController],
   providers: [CustomersService, CustomerControlService, CustomerLocationService],
   exports: [CustomersService, CustomerControlService, CustomerLocationService],
 })
