@@ -308,6 +308,88 @@
   color: #bcc3ca;
 }
 
+/* The film: a picture with one button, then the video, then the way in. */
+.mk-film-fit {
+  /* heading and film together fit one laptop screen */
+  max-width: max(20rem, calc((100svh - 240px) * 16 / 9));
+  margin-inline: auto;
+}
+.mk-film-title {
+  font-size: clamp(1.5rem, 2.5vw, 2rem);
+  line-height: 1.15;
+  font-weight: 680;
+  letter-spacing: -0.025em;
+  text-wrap: balance;
+}
+.mk-film {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: 14px;
+  scroll-margin-top: 68px;
+  background: #0c0f12;
+  box-shadow: 0 0 0 1px #363c43;
+}
+.mk-film video,
+.mk-film-start,
+.mk-film-start img,
+.mk-film-end {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.mk-film-start img {
+  object-fit: cover;
+}
+.mk-film-start .mk-btn {
+  position: absolute;
+  left: clamp(16px, 6.2%, 80px);
+  bottom: clamp(16px, 12%, 110px);
+}
+.mk-film-start:hover .mk-btn {
+  background: #ffe04d;
+}
+.mk .mk-film-start:focus-visible {
+  outline-offset: -6px;
+}
+.mk-film-end {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: clamp(8px, 2vw, 20px);
+  padding: 16px;
+  text-align: center;
+  background: var(--ink);
+}
+.mk-film-again {
+  color: #fff;
+  box-shadow: inset 0 0 0 1.5px #868f97;
+}
+.mk-film-words summary {
+  width: fit-content;
+  padding-block: 10px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.mk-film-words p {
+  max-width: 46rem;
+  color: #bcc3ca;
+}
+@media (max-width: 479px) {
+  .mk-film .mk-btn {
+    min-height: 44px;
+    padding-inline: 0.75rem;
+    font-size: 0.875rem;
+  }
+  .mk-film-start .mk-btn {
+    bottom: 12px;
+  }
+  .mk-film-end .mk-h2 {
+    font-size: 1.375rem;
+  }
+}
+
 /* Pairs: a thing on the left, what happens on the right. */
 .mk-pairs > div {
   display: grid;

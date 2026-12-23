@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { SITE } from "@/config/site";
 import { TRIAL } from "@/config/pricing";
+import { FILM } from "./film-info";
 
 const WIDE = "M40 170 C 180 330, 260 300, 400 230 S 620 90, 730 150 S 980 360, 1190 250";
 const TALL = "M20 40 C 44 160, -4 240, 20 360 S 40 560, 20 640 S 2 840, 20 960";
@@ -103,8 +104,8 @@ export function Hero() {
             <Link to={SITE.routes.signup} className="mk-btn mk-btn-go">
               Start your free trial <span aria-hidden="true">→</span>
             </Link>
-            <a href="/#how" className="mk-btn mk-btn-line">
-              See how it works
+            <a href="#film" className="mk-btn mk-btn-line" onClick={() => window.dispatchEvent(new Event(FILM.playEvent))}>
+              Watch the film <span className="font-medium">{FILM.length}</span>
             </a>
           </div>
           <ul className="mk-ticks mt-5" aria-label="About the trial">

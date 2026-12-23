@@ -1,0 +1,20 @@
+[
+ {"id": "ask", "dur": 2.2222, "vo": "Let me ask you something."},
+ {"id": "off", "dur": 3.3333, "vo": "If you switched off your phone this Sunday…"},
+ {"id": "run", "dur": 4.4444, "vo": "…would your ISP still run?"},
+ {"id": "check", "dur": 3.3333, "vo": "Because the one who checks the M-Pesa message? It's you."},
+ {"id": "switch", "dur": 3.3333, "vo": "The one who switches a customer back on? It's you."},
+ {"id": "call", "dur": 4.4444, "vo": "And when the internet goes down at night… si it's you they call?"},
+ {"id": "build", "dur": 5.5556, "vo": "You started this to build a business. Not to become its switch."},
+ {"id": "leave", "dur": 6.6667, "vo": "And a customer who has paid, but is still offline, won't complain forever. They'll just leave."},
+ {"id": "same", "dur": 4.4444, "vo": "Now. Same Sunday. With NetPort."},
+ {"id": "pays", "dur": 2.2222, "vo": "Amina pays."},
+ {"id": "online", "dur": 2.2222, "vo": "She's back online."},
+ {"id": "sms", "dur": 4.4444, "vo": "She gets an SMS, with your name on it."},
+ {"id": "touch", "dur": 4.4444, "vo": "And you? You didn't touch a thing."},
+ {"id": "monday", "dur": 8.8889, "vo": "Monday morning, you open one screen. What came in. Who's online. What needs you."},
+ {"id": "money", "dur": 4.4444, "vo": "The money goes straight to your own Paybill. We never hold it."},
+ {"id": "next", "dur": 6.6667, "vo": "So now you can think about the next estate. Not the next phone call."},
+ {"id": "try", "dur": 4.4444, "vo": "Try it on one router. Fourteen days, free. No card."},
+ {"id": "end", "dur": 7.7778, "vo": "NetPort. Biashara iendelee. Wewe pumzika."}
+]
