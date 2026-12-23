@@ -15,8 +15,14 @@ import type {
   PlatformAuditEntry,
   PlatformInvoice,
   PlatformMetrics,
+  FeedbackKind,
+  FeedbackStatus,
+  NetportFeedback,
+  PlatformMoney,
   PlatformOwner,
   PlatformPaymentMethod,
+  PlatformRole,
+  TenantDiagnostics,
   PlatformSecurityEvent,
   Tenant,
   TenantBillingOverrideInput,
@@ -73,8 +79,19 @@ export const platformApi = {
   listAudit: (limit = 100) => rows<PlatformAuditEntry>("/platform/audit", { limit }),
   listSecurityEvents: (limit = 100) => rows<PlatformSecurityEvent>("/platform/security", { limit }),
   listOwners: () => rows<PlatformOwner>("/platform/owners"),
-  inviteOwner: (input: { email: string; fullName: string }) =>
-    api.post<Pick<PlatformOwner, "id" | "email" | "fullName" | "status">>("/platform/owners/invite", input),
+  inviteOwner: (input: { email: string; fullName: string; role: PlatformRole }) =>
+    api.post<Pick<PlatformOwner, "id" | "email" | "fullName" | "status" | "role">>("/platform/owners/invite", input),
+  updateOwner: (id: string, patch: { role?: PlatformRole; status?: "active" | "disabled" }) => api.patch<PlatformOwner>(`/platform/owners/${enc(id)}`, patch),
+
+  // ---------- owner insights ----------
+  money: () => api.get<PlatformMoney>("/platform/money"),
+  tenantDiagnostics: (id: string, days = 7) => api.get<TenantDiagnostics>(`/platform/tenants/${enc(id)}/diagnostics`, { days }),
+  exportTenantZip: (id: string) => api.blob(`/platform/tenants/${enc(id)}/export.zip`),
+
+  // ---------- feedback from ISPs ----------
+  listFeedback: (q: { status?: FeedbackStatus; kind?: FeedbackKind } = {}) =>
+    api.get<{ data: NetportFeedback[]; counts: Partial<Record<FeedbackStatus, number>> }>("/platform/feedback", q),
+  respondFeedback: (id: string, patch: { status?: FeedbackStatus; reply?: string | null }) => api.patch<NetportFeedback>(`/platform/feedback/${enc(id)}`, patch),
 
   // Prepaid SMS credits
   getTenantMessaging: (id: string) =>

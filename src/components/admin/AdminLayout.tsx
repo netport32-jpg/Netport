@@ -23,6 +23,7 @@ const titles: Record<string, string> = {
   "/admin/invoices": "Invoices & quotes",
   "/admin/expenses": "Expenses & VAT",
   "/admin/developers": "Developers",
+  "/admin/data": "Data & recovery",
   "/admin/network": "Network",
   "/admin/whats-new": "What's new",
 };

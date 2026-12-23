@@ -1,6 +1,6 @@
 import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
 import { z } from 'zod';
-import { Audit, CurrentOwner, CurrentStaff, Principals, RequirePermissions, RequireStepUp } from '../common/decorators';
+import { Audit, CurrentOwner, CurrentStaff, Principals, RequirePermissions, RequireStepUp, PlatformRoles } from '../common/decorators';
 import { listOf } from '../common/pagination';
 import type { PlatformOwnerPrincipal, StaffPrincipal } from '../common/principal';
 import { zBody } from '../common/zod.pipe';
@@ -77,6 +77,7 @@ export class PlatformSupportAccessController {
   }
 
   @Audit('support_access.request', 'support_access')
+  @PlatformRoles('support')
   @Post()
   request(@CurrentOwner() o: PlatformOwnerPrincipal, @Body(zBody(askBody)) b: z.infer<typeof askBody>) {
     return this.support.request(o, b);
@@ -84,6 +85,7 @@ export class PlatformSupportAccessController {
 
   @RequireStepUp()
   @Audit('support_access.incident_open', 'support_access')
+  @PlatformRoles('support')
   @Post('incident')
   incident(@CurrentOwner() o: PlatformOwnerPrincipal, @Body(zBody(askBody)) b: z.infer<typeof askBody>) {
     return this.support.openForIncident(o, b);
@@ -91,12 +93,14 @@ export class PlatformSupportAccessController {
 
   @RequireStepUp()
   @Audit('support_access.enter', 'support_access')
+  @PlatformRoles('support')
   @Post(':id/session')
   session(@CurrentOwner() o: PlatformOwnerPrincipal, @Param('id', ParseUUIDPipe) id: string) {
     return this.support.openSession(o, id);
   }
 
   @Audit('support_access.end', 'support_access')
+  @PlatformRoles('support')
   @Post(':id/end')
   end(@CurrentOwner() o: PlatformOwnerPrincipal, @Param('id', ParseUUIDPipe) id: string) {
     return this.support.endByPlatform(o, id);

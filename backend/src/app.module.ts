@@ -32,6 +32,8 @@ import { AssistantModule } from './assistant/assistant.module';
 import { TwaModule } from './twa/twa.module';
 import { EntitlementsModule } from './entitlements/entitlements.module';
 import { SupportAccessModule } from './support-access/support-access.module';
+import { WorkspaceModule } from './workspace/workspace.module';
+import { FeedbackModule } from './feedback/feedback.module';
 import { StatusModule } from './status/status.module';
 import { WhatsNewModule } from './whats-new/whats-new.module';
 import { NotificationsModule } from './notifications/notifications.module';
@@ -74,6 +76,8 @@ export const DOMAIN_MODULES = [
   AssistantModule,
   TwaModule,
   SupportAccessModule,
+  WorkspaceModule,
+  FeedbackModule,
   StatusModule,
   WhatsNewModule,
   WorkerModule,

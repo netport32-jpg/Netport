@@ -391,6 +391,8 @@ export const staffUsers = pgTable(
     lockedUntil: ts('locked_until'),
     lastLoginAt: ts('last_login_at'),
     lastSeenAt: ts('last_seen_at'),
+    /** Up to 6 menu pages this person pinned to the top of their sidebar. */
+    navPins: jsonb('nav_pins').$type<string[]>().notNull().default(sql`'[]'::jsonb`),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },

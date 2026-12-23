@@ -366,7 +366,7 @@ export class FinanceService {
           spentOn: p.day,
           category: (p.kind === 'sms_credits' ? 'sms' : 'netport'),
           vendor: 'NetPort',
-          description: p.kind === 'sms_credits' ? 'SMS credits' : p.kind === 'ai_credits' ? 'Assistant (AI) credits' : p.kind === 'plan_start' ? 'NetPort plan (first payment)' : 'NetPort plan invoice',
+          description: p.kind === 'sms_credits' ? 'SMS credits' : p.kind === 'ai_credits' ? 'Assistant (AI) credits' : p.kind === 'plan_start' ? 'NetPort plan (first payment)' : p.kind === 'prepay' ? 'NetPort plan, paid ahead' : 'NetPort plan invoice',
           amount: Number(p.amount),
           taxAmount: 0,
           reference: p.reference || null,

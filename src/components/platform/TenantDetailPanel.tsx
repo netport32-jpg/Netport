@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Ban, Mail, Phone, PlayCircle, Receipt, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatusBadge } from "@/components/ui/status-badge";
@@ -15,6 +16,7 @@ import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from "@/components/ui/table";
 import { platformApi } from "@/lib/platform-api";
+import { TenantDiagnosticsCard } from "./TenantDiagnosticsCard";
 import type { PlatformBillingModel, Tenant, TenantPlanTier } from "@/lib/platform-types";
 import { errorMessage } from "@/lib/api";
 import { formatDate } from "@/lib/format";
@@ -265,6 +267,8 @@ export function TenantDetailPanel({ tenantId, onSuspend, onReactivate, onIssueIn
 
       {tenant.status !== "cancelled" ? <BillingOverrideCard tenant={tenant} /> : null}
 
+      <TenantDiagnosticsCard tenantId={tenant.id} tenantSlug={tenant.slug} />
+
       <section>
         <h3 className="mb-2 flex items-center gap-2 text-sm font-semibold">
           <Users className="h-4 w-4" /> Staff users
@@ -389,15 +393,23 @@ function BillingOverrideCard({ tenant }: { tenant: Tenant }) {
   );
   const [rate, setRate] = useState(String(tenant.billingRateKesOverride ?? tenant.billingRateKes));
   const [pct, setPct] = useState(String((tenant.billingPercentBpsOverride ?? tenant.billingPercentBps) / 100));
+  const [until, setUntil] = useState(tenant.billingOverrideUntil ? tenant.billingOverrideUntil.slice(0, 10) : "");
+  const [planName, setPlanName] = useState(tenant.customPlanName ?? "");
+  const [terms, setTerms] = useState(tenant.customTerms ?? "");
+  // End of the chosen day in Nairobi (UTC+3), so the deal covers that whole day.
+  const untilIso = until ? `${until}T23:59:59+03:00` : null;
 
   const save = useMutation({
     mutationFn: () =>
       model === "catalogue"
-        ? platformApi.setBillingOverride(tenant.id, { billingModel: null, rateKes: null, percentBps: null })
+        ? platformApi.setBillingOverride(tenant.id, { billingModel: null, rateKes: null, percentBps: null, customPlanName: planName.trim() || null, customTerms: terms.trim() || null })
         : platformApi.setBillingOverride(tenant.id, {
             billingModel: model,
             rateKes: Number(rate) || 0,
             percentBps: Math.round((Number(pct) || 0) * 100),
+            until: untilIso,
+            customPlanName: planName.trim() || null,
+            customTerms: terms.trim() || null,
           }),
     onSuccess: () => {
       toast({ title: "Price saved", description: "Recorded in the audit log." });
@@ -438,6 +450,24 @@ function BillingOverrideCard({ tenant }: { tenant: Tenant }) {
             <Input type="number" min={0} max={100} step="0.1" value={pct} onChange={(e) => setPct(e.target.value)} />
           </div>
         ) : null}
+      </div>
+      {model !== "catalogue" && (
+        <div className="mt-3 grid gap-1.5 sm:max-w-xs">
+          <Label>Agreed price ends on (optional)</Label>
+          <Input type="date" value={until} min={new Date().toISOString().slice(0, 10)} onChange={(e) => setUntil(e.target.value)} />
+          <p className="text-xs text-muted-foreground">From the next day the plan's standard price applies again, so a promotion never runs forever by accident.</p>
+        </div>
+      )}
+      <div className="mt-3 grid gap-3 sm:grid-cols-2">
+        <div className="grid gap-1.5">
+          <Label>Private plan name (optional)</Label>
+          <Input value={planName} maxLength={60} placeholder="e.g. Safelink Enterprise" onChange={(e) => setPlanName(e.target.value)} />
+        </div>
+        <div className="grid gap-1.5 sm:col-span-2">
+          <Label>The deal in plain words (optional)</Label>
+          <Textarea value={terms} maxLength={1000} rows={3} placeholder="e.g. KES 4,000 a month flat until 31 March 2027, then the Growth plan price. Includes onboarding." onChange={(e) => setTerms(e.target.value)} />
+          <p className="text-xs text-muted-foreground">The ISP sees the name and these words on their billing page, so both sides read the same terms.</p>
+        </div>
       </div>
       <Button size="sm" className="mt-3" disabled={save.isPending} onClick={() => save.mutate()}>
         {save.isPending ? "Saving…" : "Save price"}

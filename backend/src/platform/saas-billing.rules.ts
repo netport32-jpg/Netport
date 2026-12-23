@@ -47,17 +47,18 @@ export function toPlatformInvoiceDto(i: InvoiceRow, tenantName: string) {
   };
 }
 
-export function resolveTenantBilling(tenant: TenantRow, plan: PlanRow | undefined) {
-  const model: PlatformBillingModel = tenant.billingModelOverride ?? plan?.billingModel ?? 'flat_monthly';
-  const rateKes = tenant.billingRateKesOverride ?? plan?.priceKes ?? 0;
-  const percentBps = tenant.billingPercentBpsOverride ?? plan?.percentBps ?? 0;
-  const overrideActive = !!(
-    tenant.billingModelOverride ||
-    tenant.billingRateKesOverride != null ||
-    tenant.billingPercentBpsOverride != null
-  );
+export function resolveTenantBilling(tenant: TenantRow, plan: PlanRow | undefined, now = new Date()) {
+  // A deal with an end date: from that day the plan's standard price applies again.
+  const ended = !!tenant.billingOverrideUntil && tenant.billingOverrideUntil <= now;
+  const o = ended
+    ? { model: null, rate: null, percent: null }
+    : { model: tenant.billingModelOverride, rate: tenant.billingRateKesOverride, percent: tenant.billingPercentBpsOverride };
+  const model: PlatformBillingModel = o.model ?? plan?.billingModel ?? 'flat_monthly';
+  const rateKes = o.rate ?? plan?.priceKes ?? 0;
+  const percentBps = o.percent ?? plan?.percentBps ?? 0;
+  const overrideActive = !!(o.model || o.rate != null || o.percent != null);
   // An agreed rate is the whole rate: the catalogue's volume price no longer applies to it.
-  const volume = tenant.billingRateKesOverride == null && plan?.volumeFrom != null && plan.volumeRateKes != null ? { from: plan.volumeFrom, rateKes: plan.volumeRateKes } : null;
+  const volume = o.rate == null && plan?.volumeFrom != null && plan.volumeRateKes != null ? { from: plan.volumeFrom, rateKes: plan.volumeRateKes } : null;
   const minimumKes = model === 'active_plus_hotspot' ? (plan?.minimumKes ?? 0) : 0;
   return { model, rateKes, percentBps, minimumKes, volume, overrideActive };
 }

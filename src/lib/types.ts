@@ -72,6 +72,8 @@ export interface Session {
   recoveryCodes?: string[];
   /** NetPort support inside an ISP console: in this tab only, never refreshed. */
   support?: { grantId: UUID; level: "view" | "fix"; expiresAt: ISODate };
+  /** NetPort team members: what they may change in the platform console. */
+  platformRole?: "owner" | "finance" | "support" | "viewer";
 }
 
 export type MfaMethod = "totp" | "passkey" | "recovery";

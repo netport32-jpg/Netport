@@ -83,6 +83,11 @@ export interface TenantBillingOverrideInput {
   billingModel: PlatformBillingModel | null;
   rateKes: number | null;
   percentBps: number | null;
+  /** The agreed price ends on this date (ISO); null = no end date. */
+  until?: string | null;
+  /** A private plan name and the deal in plain words, both shown to the ISP. */
+  customPlanName?: string | null;
+  customTerms?: string | null;
 }
 
 export interface Tenant {
@@ -113,6 +118,9 @@ export interface Tenant {
   billingModelOverride?: PlatformBillingModel | null;
   billingRateKesOverride?: number | null;
   billingPercentBpsOverride?: number | null;
+  billingOverrideUntil?: string | null;
+  customPlanName?: string | null;
+  customTerms?: string | null;
   /** Number of end customers provisioned under this tenant. */
   customerCount: number;
   /** Estimated monthly SaaS fee in KES (0 unless active/past_due). */
@@ -270,10 +278,13 @@ export interface PlatformMetrics {
   endCustomersTotal: number;
 }
 
+export type PlatformRole = "owner" | "finance" | "support" | "viewer";
+
 export interface PlatformOwner {
   id: UUID;
   email: string;
   fullName: string;
+  role: PlatformRole;
   status: "active" | "invited" | "disabled";
   lastLoginAt: ISODate | null;
   createdAt: ISODate;
@@ -281,3 +292,60 @@ export interface PlatformOwner {
 
 export const formatKes = (n: number) =>
   new Intl.NumberFormat("en-KE", { style: "currency", currency: "KES", maximumFractionDigits: 0 }).format(n);
+
+// ---------- owner insights ----------
+
+export interface PlatformMoney {
+  /** Credits sold but not used yet: service NetPort still owes. Keep this much prepaid with providers. */
+  owedInService: { smsKes: number; smsSegments: number; aiKes: number; aiCostUsdEstimate: number; advanceKes: number };
+  cashByMonth: ({ month: string; total: number } & Record<string, number | string>)[];
+  invoicedByMonth: { month: string; kes: number; invoices: number }[];
+  trialFunnel: { month: string; signups: number; paid: number; left: number }[];
+}
+
+export interface TenantDiagnostics {
+  days: number;
+  issues: string[];
+  sms: { counts: Record<string, number>; recentFailures: { at: string | null; channel: string; provider: string | null; to: string | null; error: string | null }[] };
+  payments: { counts: Record<string, number>; recentFailures: { at: string | null; provider: string; amount: number; reason: string | null }[] };
+  mpesaCallbacks: { result: string; count: number; lastError: string | null }[];
+  routerCommands: { counts: Record<string, number>; recentFailures: { at: string | null; action: string; error: string | null }[] };
+  assistantHandoffs: { reason: string; count: number }[];
+  webhooks: { status: string; count: number; lastError: string | null }[];
+  routers: { name: string; status: string; lastSeenAt: string | null; lastHeartbeatAt: string | null; lastError: string | null }[];
+  openIncidents: { title: string; status: string; at: string | null }[];
+  imports: { file: string; status: string; errors: number; at: string | null }[];
+}
+
+// ---------- feedback from ISPs ----------
+
+export type FeedbackKind = "idea" | "problem" | "praise";
+export type FeedbackStatus = "new" | "planned" | "in_progress" | "done" | "declined";
+
+export interface NetportFeedback {
+  id: string;
+  tenantId: string;
+  tenantName: string | null;
+  staffName: string;
+  kind: FeedbackKind;
+  area: string;
+  title: string;
+  body: string;
+  page: string | null;
+  status: FeedbackStatus;
+  reply: string | null;
+  repliedAt: string | null;
+  repliedByName: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export const FEEDBACK_STATUS_LABEL: Record<FeedbackStatus, string> = {
+  new: "New",
+  planned: "Planned",
+  in_progress: "Being built",
+  done: "Done",
+  declined: "Not planned",
+};
+export const FEEDBACK_KIND_LABEL: Record<FeedbackKind, string> = { idea: "Idea", problem: "Problem", praise: "Praise" };
+export const FEEDBACK_AREAS = ["Customers", "Payments", "Billing & invoices", "Network & routers", "Hotspot & vouchers", "Messages & WhatsApp", "AI assistant", "Reports", "Customer app", "Something else"] as const;

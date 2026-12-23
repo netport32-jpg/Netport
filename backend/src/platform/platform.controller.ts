@@ -1,6 +1,10 @@
-import { Body, Controller, Delete, Get, Header, Param, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
+import type { Response } from 'express';
+import { PlatformInsightsService } from './platform-insights.service';
+import { DataExportService } from '../workspace/data-export.service';
+import type { PlatformRole } from '../database/schema';
+import { Body, Controller, Delete, Get, Header, Param, ParseUUIDPipe, Patch, Post, Put, Query, Res } from '@nestjs/common';
 import { z } from 'zod';
-import { Audit, CurrentOwner, Principals } from '../common/decorators';
+import { Audit, CurrentOwner, Principals, PlatformRoles, RequireStepUp } from '../common/decorators';
 import type { PlatformOwnerPrincipal } from '../common/principal';
 import { badRequest } from '../common/errors';
 import { listOf } from '../common/pagination';
@@ -78,11 +82,18 @@ const receivingSchema = z
   })
   .partial()
   .strict();
+const platformRole = z.enum(['owner', 'finance', 'support', 'viewer']);
+
 const billingOverrideSchema = z
   .object({
     billingModel: billingModel.nullable(),
     rateKes: zKes.nullable(),
     percentBps: z.coerce.number().int().min(0).max(10_000).nullable(),
+    /** The custom price ends at this instant (ISO date); null = no end date. */
+    until: z.iso.datetime({ offset: true }).nullable().optional(),
+    /** A private plan name the ISP sees, and the deal in plain words. */
+    customPlanName: z.string().trim().max(60).nullable().optional(),
+    customTerms: z.string().trim().max(1000).nullable().optional(),
   })
   .strict();
 
@@ -137,7 +148,34 @@ export class PlatformController {
     private readonly lifecycle: PlatformLifecycleService,
     private readonly invoicing: SaasInvoicingService,
     private readonly ops: SaasOpsService,
+    private readonly insights: PlatformInsightsService,
+    private readonly exporter: DataExportService,
   ) {}
+
+  // ---------- owner insights: money, one ISP's problems, a full export ----------
+
+  @Get('money')
+  money() {
+    return this.insights.money();
+  }
+
+  @Get('tenants/:id/diagnostics')
+  diagnostics(@Param('id', ParseUUIDPipe) id: string, @Query(zBody(z.object({ days: z.coerce.number().int().min(1).max(30).default(7) }).strict())) q: { days: number }) {
+    return this.insights.diagnostics(id, q.days);
+  }
+
+  /** An ISP's whole workspace as a zip, e.g. for one that left and asks for its data. Owners only. */
+  @PlatformRoles()
+  @RequireStepUp()
+  @Audit('tenant.export', 'tenant')
+  @Get('tenants/:id/export.zip')
+  async exportTenant(@Param('id', ParseUUIDPipe) id: string, @Res() res: Response) {
+    const out = await this.exporter.build(id);
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', `attachment; filename="${out.filename}"`);
+    res.setHeader('Cache-Control', 'no-store');
+    res.end(out.zip);
+  }
 
   // ---------- receiving (Till / bank for ISP → NetPort) ----------
 
@@ -162,17 +200,18 @@ export class PlatformController {
           .object({
             tenantId: z.uuid().optional(),
             status: z.enum(['pending_approval', 'processing', 'success', 'failed', 'rejected']).optional(),
-            kind: z.enum(['saas_invoice', 'sms_credits', 'plan_start', 'ai_credits']).optional(),
+            kind: z.enum(['saas_invoice', 'sms_credits', 'plan_start', 'ai_credits', 'prepay']).optional(),
           })
           .strict(),
       ),
     )
-    q: { tenantId?: string; status?: 'pending_approval' | 'processing' | 'success' | 'failed' | 'rejected'; kind?: 'saas_invoice' | 'sms_credits' | 'plan_start' | 'ai_credits' },
+    q: { tenantId?: string; status?: 'pending_approval' | 'processing' | 'success' | 'failed' | 'rejected'; kind?: 'saas_invoice' | 'sms_credits' | 'plan_start' | 'ai_credits' | 'prepay' },
   ) {
     return listOf(await this.payments.list(q));
   }
 
   @Audit('saas.payment_approve', 'platform_payment')
+  @PlatformRoles('finance')
   @Post('payments/:id/approve')
   approvePayment(
     @CurrentOwner() o: PlatformOwnerPrincipal,
@@ -183,6 +222,7 @@ export class PlatformController {
   }
 
   @Audit('saas.payment_reject', 'platform_payment')
+  @PlatformRoles('finance')
   @Post('payments/:id/reject')
   rejectPayment(
     @CurrentOwner() o: PlatformOwnerPrincipal,
@@ -199,6 +239,7 @@ export class PlatformController {
   }
 
   @Audit('saas.grace_extend', 'tenant')
+  @PlatformRoles('finance', 'support')
   @Post('tenants/:id/extend-grace')
   extendGrace(
     @Param('id', ParseUUIDPipe) id: string,
@@ -208,6 +249,7 @@ export class PlatformController {
   }
 
   @Audit('saas.purge_cancel', 'tenant')
+  @PlatformRoles('finance')
   @Post('tenants/:id/cancel-purge')
   cancelPurge(@Param('id', ParseUUIDPipe) id: string) {
     return this.lifecycle.cancelPurge(id);
@@ -261,12 +303,14 @@ export class PlatformController {
   }
 
   @Audit('tenant.upgrade', 'tenant')
+  @PlatformRoles('finance')
   @Post('tenants/:id/plan')
   changePlan(@Param('id', ParseUUIDPipe) id: string, @Body(zBody(z.object({ planTier: tier }).strict())) b: { planTier: z.infer<typeof tier> }) {
     return this.platform.changePlan(id, b.planTier);
   }
 
   @Audit('tenant.billing_override', 'tenant')
+  @PlatformRoles('finance')
   @Post('tenants/:id/billing-override')
   setBillingOverride(
     @Param('id', ParseUUIDPipe) id: string,
@@ -306,18 +350,21 @@ export class PlatformController {
   }
 
   @Audit('invoice.create', 'platform_invoice')
+  @PlatformRoles('finance')
   @Post('invoices')
   createInvoice(@Body(zBody(createInvoiceSchema)) b: z.infer<typeof createInvoiceSchema>) {
     return this.platform.createInvoice(b.tenantId, b);
   }
 
   @Audit('invoice.mark_paid', 'platform_invoice')
+  @PlatformRoles('finance')
   @Post('invoices/:id/mark-paid')
   markPaid(@Param('id', ParseUUIDPipe) id: string, @Body(zBody(markPaidSchema)) b: z.infer<typeof markPaidSchema>) {
     return this.payments.markInvoicePaid(id, b.method, b.reference);
   }
 
   @Audit('invoice.void', 'platform_invoice')
+  @PlatformRoles('finance')
   @Post('invoices/:id/void')
   voidInvoice(@Param('id', ParseUUIDPipe) id: string) {
     return this.platform.voidInvoice(id);
@@ -330,6 +377,7 @@ export class PlatformController {
   }
 
   @Audit('billing.generate_monthly', 'platform')
+  @PlatformRoles('finance')
   @Post('billing/generate-monthly')
   generateMonthly() {
     return this.invoicing.generateMonthly({ automatic: false });
@@ -337,12 +385,14 @@ export class PlatformController {
 
   /** Sends reviewed drafts to their ISPs. */
   @Audit('invoice.approve', 'platform_invoice')
+  @PlatformRoles('finance')
   @Post('billing/approve')
   async approveInvoices(@Body(zBody(z.object({ ids: z.array(z.uuid()).min(1).max(1000) }).strict())) b: { ids: string[] }) {
     return listOf(await this.invoicing.approve(b.ids));
   }
 
   @Audit('invoice.adjust_draft', 'platform_invoice')
+  @PlatformRoles('finance')
   @Patch('invoices/:id')
   adjustDraft(
     @Param('id', ParseUUIDPipe) id: string,
@@ -388,6 +438,7 @@ export class PlatformController {
   }
 
   @Audit('dunning.run', 'platform')
+  @PlatformRoles('finance')
   @Post('billing/dunning/run')
   runDunning() {
     return this.platform.runDunning();
@@ -409,14 +460,26 @@ export class PlatformController {
 
   @Get('owners')
   async owners() {
-    return listOf(await this.platform.listOwners());
+    return listOf(await this.insights.listTeam());
+  }
+
+  @Audit('owner.update', 'platform_user')
+  @RequireStepUp()
+  @Patch('owners/:id')
+  updateOwner(
+    @CurrentOwner() o: PlatformOwnerPrincipal,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body(zBody(z.object({ role: platformRole.optional(), status: z.enum(['active', 'disabled']).optional() }).strict())) b: { role?: PlatformRole; status?: 'active' | 'disabled' },
+  ) {
+    return this.insights.updateMember(o, id, b);
   }
 
   @Audit('owner.invite', 'platform_user')
   @Post('owners/invite')
   inviteOwner(
     @CurrentOwner() o: PlatformOwnerPrincipal,
-    @Body(zBody(z.object({ email: zEmail, fullName: z.string().trim().min(2).max(120) }).strict())) b: { email: string; fullName: string },
+    @Body(zBody(z.object({ email: zEmail, fullName: z.string().trim().min(2).max(120), role: platformRole.default('viewer') }).strict()))
+    b: { email: string; fullName: string; role: PlatformRole },
   ) {
     return this.platform.inviteOwner(o, b);
   }
@@ -447,6 +510,7 @@ export class PlatformController {
   }
 
   @Audit('messaging.credit', 'tenant_message_balance')
+  @PlatformRoles('finance')
   @Post('tenants/:id/messaging/credit')
   creditMessaging(
     @CurrentOwner() o: PlatformOwnerPrincipal,
@@ -468,6 +532,7 @@ export class PlatformController {
   }
 
   @Audit('messaging.debit', 'tenant_message_balance')
+  @PlatformRoles('finance')
   @Post('tenants/:id/messaging/debit')
   debitMessaging(
     @CurrentOwner() o: PlatformOwnerPrincipal,
@@ -488,6 +553,7 @@ export class PlatformController {
   }
 
   @Audit('messaging.pricing', 'tenant_message_balance')
+  @PlatformRoles('finance')
   @Patch('tenants/:id/messaging/pricing')
   setMessagingPricing(
     @Param('id', ParseUUIDPipe) id: string,
@@ -507,6 +573,7 @@ export class PlatformController {
   }
 
   /** Stub: M-Pesa STK top-up for SMS credits (manual platform credit for v1). */
+  @PlatformRoles('finance')
   @Post('tenants/:id/messaging/topup-mpesa')
   mpesaTopup(
     @Param('id', ParseUUIDPipe) id: string,

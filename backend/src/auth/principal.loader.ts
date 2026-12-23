@@ -57,7 +57,7 @@ export class PrincipalLoader {
         tx.select().from(platformUsers).where(eq(platformUsers.id, claims.sub)).limit(1),
       );
       if (!u || u.status !== 'active') throw unauthorized('Account disabled', 'ACCOUNT_DISABLED');
-      return { type: 'platform_owner', id: u.id, sessionId: s.id, email: u.email, name: u.fullName, stepUpAt: s.stepUpAt };
+      return { type: 'platform_owner', id: u.id, sessionId: s.id, email: u.email, name: u.fullName, role: u.role, stepUpAt: s.stepUpAt };
     }
 
     // Runs on every signed-in request, so it is one transaction, inside the ISP's own scope.

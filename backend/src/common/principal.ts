@@ -1,4 +1,4 @@
-import type { PrincipalType } from '../database/schema';
+import type { PlatformRole, PrincipalType } from '../database/schema';
 
 export type { PrincipalType };
 
@@ -8,6 +8,8 @@ export interface PlatformOwnerPrincipal {
   sessionId: string;
   email: string;
   name: string;
+  /** NetPort team role: owner, finance, support or viewer. */
+  role: PlatformRole;
   /** Last time this session re-entered a second factor (§7.3 step-up). */
   stepUpAt: Date | null;
 }

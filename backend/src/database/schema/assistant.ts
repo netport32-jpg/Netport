@@ -89,6 +89,19 @@ export type AssistantKeyMode = 'managed' | 'byo';
 export type AiProvider = 'anthropic' | 'openai' | 'gemini' | 'xai' | 'deepseek' | 'mistral' | 'openrouter';
 
 /** Per-ISP assistant configuration. Absent row = assistant off. */
+export type WelcomeMenuAction = 'answer' | 'ask' | 'agent';
+export interface WelcomeMenuItem {
+  title: string;
+  /** answer: send `answer` (no AI); ask: hand the title to the assistant; agent: a person takes over. */
+  action: WelcomeMenuAction;
+  answer?: string;
+}
+export interface WelcomeMenu {
+  enabled: boolean;
+  greeting: string;
+  items: WelcomeMenuItem[];
+}
+
 export const assistantSettings = pgTable('assistant_settings', {
   tenantId: uuid('tenant_id')
     .primaryKey()
@@ -111,6 +124,8 @@ export const assistantSettings = pgTable('assistant_settings', {
   monthlyCapCredits: integer('monthly_cap_credits'),
   /** Credits one conversation may spend before it goes to a person. */
   conversationCapCredits: integer('conversation_cap_credits').notNull().default(2000),
+  /** Fixed WhatsApp menu sent on a greeting; items with a written answer are answered without the AI. */
+  welcomeMenu: jsonb('welcome_menu').$type<WelcomeMenu>().notNull().default({ enabled: false, greeting: '', items: [] }),
   /** Days to keep transcripts (§9.3 privacy; default 90). */
   retentionDays: integer('retention_days').notNull().default(90),
   updatedAt: updatedAt(),
@@ -303,4 +318,36 @@ export const assistantKnowledgeChunks = pgTable(
     index('assistant_knowledge_chunks_fts').using('gin', sql`to_tsvector('english', ${t.content})`),
     index('assistant_knowledge_chunks_tenant_idx').on(t.tenantId),
   ],
+);
+
+export type WhatsappTemplateStatus = 'draft' | 'pending' | 'approved' | 'rejected' | 'paused';
+export type WhatsappTemplateLanguage = 'en' | 'sw';
+
+/** Meta-approved message templates: how notices reach a customer on WhatsApp outside a chat. */
+export const whatsappTemplates = pgTable(
+  'whatsapp_templates',
+  {
+    id: pk(),
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    /** The notice it carries (message_templates event key). */
+    eventKey: text('event_key').notNull(),
+    /** Name registered with Meta: lowercase letters, digits and underscores. */
+    name: text('name').notNull(),
+    language: text('language').$type<WhatsappTemplateLanguage>().notNull(),
+    category: text('category').$type<'UTILITY' | 'MARKETING'>().notNull().default('UTILITY'),
+    /** Body with {{1}}, {{2}} … placeholders, in the order of `params`. */
+    body: text('body').notNull(),
+    /** Which notice variable fills each placeholder (name, plan, amount, account, paybill, due_date, isp). */
+    params: text('params').array().notNull().default(sql`'{}'::text[]`),
+    status: text('status').$type<WhatsappTemplateStatus>().notNull().default('draft'),
+    /** Meta template id, or the Twilio Content SID. */
+    providerRef: text('provider_ref'),
+    rejectionReason: text('rejection_reason'),
+    submittedAt: ts('submitted_at'),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex('whatsapp_templates_tenant_event_lang_uq').on(t.tenantId, t.eventKey, t.language)],
 );

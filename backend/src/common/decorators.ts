@@ -1,3 +1,4 @@
+import type { PlatformRole } from '../database/schema';
 import { applyDecorators, createParamDecorator, ExecutionContext, SetMetadata } from '@nestjs/common';
 import type { Principal, PlatformOwnerPrincipal, PrincipalType, StaffPrincipal, SubscriberPrincipal, ResellerPrincipal } from './principal';
 import { forbidden, unauthorized } from './errors';
@@ -15,6 +16,9 @@ export const Public = () => SetMetadata(IS_PUBLIC, true);
 
 /** Which principal types may call the route. Routes without @Public or @Principals are denied. */
 export const Principals = (...types: PrincipalType[]) => SetMetadata(PRINCIPALS, types);
+export const PLATFORM_ROLES = 'np:platform-roles';
+/** NetPort team roles (besides owners) allowed on this platform route; see platform/platform-roles.ts. */
+export const PlatformRoles = (...roles: Exclude<PlatformRole, 'owner'>[]) => SetMetadata(PLATFORM_ROLES, roles);
 
 /** Staff must hold ALL listed permissions (AND). Implies @Principals('staff') unless set otherwise. */
 export const RequirePermissions = (...codes: PermissionCode[]) => SetMetadata(PERMISSIONS, codes);

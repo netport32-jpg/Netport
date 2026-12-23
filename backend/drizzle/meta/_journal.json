@@ -295,6 +295,13 @@
       "when": 1798216000000,
       "tag": "0041_resale_and_channels",
       "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1798302400000,
+      "tag": "0042_trust_ops_whatsapp",
+      "breakpoints": true
     }
   ]
 }

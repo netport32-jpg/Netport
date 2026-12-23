@@ -1,7 +1,9 @@
+import { assertPlatformRole } from '../platform/platform-roles';
+import type { PlatformRole } from '../database/schema';
 import { CanActivate, ExecutionContext, Injectable } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import type { Request } from 'express';
-import { ANY_PERMISSIONS, IS_PUBLIC, PERMISSIONS, PRINCIPALS, STEP_UP } from '../common/decorators';
+import { ANY_PERMISSIONS, IS_PUBLIC, PERMISSIONS, PLATFORM_ROLES, PRINCIPALS, STEP_UP } from '../common/decorators';
 import { assertStepUp } from '../common/step-up';
 import { currentStore } from '../common/context';
 import { forbidden, unauthorized } from '../common/errors';
@@ -84,6 +86,11 @@ export class AuthGuard implements CanActivate {
           );
         }
       }
+    }
+
+    // NetPort's own team: routes only for the platform are limited by role (least privilege).
+    if (principal.type === 'platform_owner' && allowed.length === 1 && allowed[0] === 'platform_owner') {
+      assertPlatformRole(principal.role, req.method, this.reflector.getAllAndOverride<PlatformRole[] | undefined>(PLATFORM_ROLES, targets));
     }
 
     if (this.reflector.getAllAndOverride<boolean>(STEP_UP, targets)) assertStepUp(principal);

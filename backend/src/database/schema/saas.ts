@@ -127,3 +127,33 @@ export const whatsNewSeen = pgTable(
   },
   (t) => [primaryKey({ columns: [t.principalType, t.principalId] })],
 );
+
+export type PlatformFeedbackKind = 'idea' | 'problem' | 'praise';
+export type PlatformFeedbackStatus = 'new' | 'planned' | 'in_progress' | 'done' | 'declined';
+
+/** Ideas, problems and praise an ISP sends to NetPort, with NetPort's answer. */
+export const platformFeedback = pgTable(
+  'platform_feedback',
+  {
+    id: pk(),
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    staffId: uuid('staff_id'),
+    staffName: text('staff_name').notNull(),
+    kind: text('kind').$type<PlatformFeedbackKind>().notNull(),
+    /** Which part of NetPort it is about (customers, payments, network, …). */
+    area: text('area').notNull(),
+    title: text('title').notNull(),
+    body: text('body').notNull(),
+    /** The console page they were on when they wrote it. */
+    page: text('page'),
+    status: text('status').$type<PlatformFeedbackStatus>().notNull().default('new'),
+    reply: text('reply'),
+    repliedAt: ts('replied_at'),
+    repliedByName: text('replied_by_name'),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index('platform_feedback_tenant_idx').on(t.tenantId, t.createdAt), index('platform_feedback_status_idx').on(t.status, t.createdAt)],
+);

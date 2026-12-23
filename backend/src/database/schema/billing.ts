@@ -28,6 +28,8 @@ const tenantRef = () =>
 export type CustomerStatus = 'pending' | 'active' | 'suspended' | 'expired';
 export type PaymentRouteSource = 'customer' | 'router' | 'site' | 'default';
 
+export type CustomerIdType = 'national_id' | 'passport' | 'alien_id' | 'company_reg' | 'other';
+
 export const customers = pgTable(
   'customers',
   {
@@ -73,6 +75,14 @@ export const customers = pgTable(
     passwordSetAt: ts('password_set_at'),
     lastLoginAt: ts('last_login_at'),
     deletedAt: ts('deleted_at'),
+    /** Personal data removed 30 days after deletion (name, phone, email, address, ID); the row stays for payment records. */
+    erasedAt: ts('erased_at'),
+    /** KYC: what ID the customer showed. The number is encrypted; only its last 4 characters are readable. */
+    idType: text('id_type').$type<CustomerIdType>(),
+    idNumberEnc: text('id_number_enc'),
+    idNumberLast4: text('id_number_last4'),
+    kycVerifiedAt: ts('kyc_verified_at'),
+    kycVerifiedById: uuid('kyc_verified_by_id'),
     /** Free-form labels ("corporate", "student") used by segments and filters. */
     tags: text('tags').array().notNull().default(sql`'{}'::text[]`),
     /** Values of the ISP's own fields (custom_field_definitions, entity = customer). */
@@ -221,7 +231,8 @@ export const customerPlanOverrides = pgTable(
   (t) => [primaryKey({ columns: [t.customerId, t.planId] }), check('customer_plan_overrides_kind_ck', sql`${t.kind} in ('hide','only')`)],
 );
 
-export type SubscriptionStatus = 'pending' | 'active' | 'expired' | 'suspended' | 'cancelled';
+/** paused: the subscriber (or staff) froze the clock; expiresAt moves on by the paused time on resume. */
+export type SubscriptionStatus = 'pending' | 'active' | 'expired' | 'suspended' | 'cancelled' | 'paused';
 
 export const subscriptions = pgTable(
   'subscriptions',
@@ -235,6 +246,8 @@ export const subscriptions = pgTable(
       .notNull()
       .references(() => plans.id),
     status: text('status').$type<SubscriptionStatus>().notNull().default('pending'),
+    pausedAt: ts('paused_at'),
+    pausedUntil: ts('paused_until'),
     startedAt: ts('started_at'),
     expiresAt: ts('expires_at'),
     autoRenew: boolean('auto_renew').notNull().default(true),
@@ -528,4 +541,29 @@ export const customerCredits = pgTable(
     uniqueIndex('customer_credits_invoice_uq').on(t.invoiceId).where(sql`kind = 'invoice_settlement'`),
     uniqueIndex('customer_credits_reversal_uq').on(t.reversalId).where(sql`kind = 'reversal'`),
   ],
+);
+
+/** Each time service was paused: the subscriber's yearly allowance is counted from here. */
+export const subscriptionPauses = pgTable(
+  'subscription_pauses',
+  {
+    id: pk(),
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    subscriptionId: uuid('subscription_id')
+      .notNull()
+      .references(() => subscriptions.id, { onDelete: 'cascade' }),
+    customerId: uuid('customer_id')
+      .notNull()
+      .references(() => customers.id, { onDelete: 'cascade' }),
+    startedAt: ts('started_at').notNull(),
+    plannedUntil: ts('planned_until').notNull(),
+    endedAt: ts('ended_at'),
+    endedBy: text('ended_by').$type<'subscriber' | 'staff' | 'auto' | 'payment'>(),
+    requestedBy: text('requested_by').$type<'subscriber' | 'staff'>().notNull(),
+    requestedById: uuid('requested_by_id'),
+    createdAt: createdAt(),
+  },
+  (t) => [index('subscription_pauses_customer_idx').on(t.tenantId, t.customerId, t.startedAt), index('subscription_pauses_subscription_idx').on(t.subscriptionId)],
 );

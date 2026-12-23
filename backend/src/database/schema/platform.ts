@@ -45,12 +45,20 @@ export const tenants = pgTable(
     /** Hard purge runs after this instant (set at suspension = now + graceDays). */
     scheduledPurgeAt: ts('scheduled_purge_at'),
     notes: text('notes'),
+    /** The custom price (billing override) ends on this date and the plan's standard price applies again. */
+    billingOverrideUntil: ts('billing_override_until'),
+    /** Name of a private plan agreed with this ISP ("Safelink Enterprise"); shown to the ISP. */
+    customPlanName: text('custom_plan_name'),
+    /** The deal in plain words, shown on the ISP's billing page so both sides see the same terms. */
+    customTerms: text('custom_terms'),
     deletedAt: ts('deleted_at'),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
   (t) => [uniqueIndex('tenants_slug_uq').on(t.slug), index('tenants_status_idx').on(t.status)],
 );
+
+export type PlatformRole = 'owner' | 'finance' | 'support' | 'viewer';
 
 export const platformUsers = pgTable(
   'platform_users',
@@ -60,6 +68,8 @@ export const platformUsers = pgTable(
     fullName: text('full_name').notNull(),
     passwordHash: text('password_hash'),
     status: text('status').$type<'active' | 'invited' | 'disabled'>().notNull().default('active'),
+    /** What this NetPort team member may change (platform/platform-roles.ts). */
+    role: text('role').$type<PlatformRole>().notNull().default('owner'),
     mfaSecretEnc: text('mfa_secret_enc'),
     mfaGraceUntil: ts('mfa_grace_until'),
     failedLoginCount: integer('failed_login_count').notNull().default(0),
@@ -191,7 +201,7 @@ export const platformInvoices = pgTable(
   ],
 );
 
-export type PlatformPaymentKind = 'saas_invoice' | 'sms_credits' | 'plan_start' | 'ai_credits';
+export type PlatformPaymentKind = 'saas_invoice' | 'sms_credits' | 'plan_start' | 'ai_credits' | 'prepay';
 export type PlatformPaymentStatus = 'pending_approval' | 'processing' | 'success' | 'failed' | 'rejected';
 export type PlatformPaymentMethodKind = 'claim' | 'stk' | 'manual' | 'checkout';
 export type PlatformPaymentProvider = 'mpesa' | 'bank' | 'manual' | 'paystack';

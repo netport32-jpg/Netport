@@ -20,7 +20,7 @@ import { badRequest, notFound } from '../common/errors';
 import { PlatformReceivingService } from './platform-receiving.service';
 import { PlatformPaymentsService } from './platform-payments.service';
 import { PlatformLifecycleService } from './platform-lifecycle.service';
-import { SaasInvoicingService } from './saas-invoicing.service';
+import { SaasInvoicingService, PREPAY_OPTIONS, prepayQuote, type PrepayMonths } from './saas-invoicing.service';
 import { computePlatformFeeKes, currentNairobiMonthStart, resolveTenantBilling, toPlatformPlanDto } from './saas-billing.rules';
 import { CHECKOUT_REFERENCE, MIN_AI_TOPUP_KES, MIN_SMS_TOPUP_KES } from './platform-payments.service';
 
@@ -33,6 +33,7 @@ const smsAmount = z
     amountKes: z.coerce.number().int().min(MIN_SMS_TOPUP_KES).max(1_000_000).optional(),
   })
   .strict();
+const prepayMonths = z.object({ months: z.union([z.literal(3), z.literal(6), z.literal(12)]) });
 const aiAmount = z.object({ amountKes: z.coerce.number().int().min(MIN_AI_TOPUP_KES).max(1_000_000) });
 const oneAmount = (v: { segments?: number; amountKes?: number }) => (v.segments === undefined) !== (v.amountKes === undefined);
 const smsBody = smsAmount.refine(oneAmount, { message: 'Give either segments or amountKes' });
@@ -126,7 +127,16 @@ export class SaasBillingController {
         homeSubscribers: used.homeSubscribers,
         hotspotKes: used.hotspotKes,
         estimatedNextKes,
+        /** A private deal, shown so both sides see the same terms. */
+        customPlanName: t.customPlanName,
+        customTerms: t.customTerms,
+        customPriceUntil: billing.overrideActive ? (t.billingOverrideUntil?.toISOString() ?? null) : null,
+        customPriceActive: billing.overrideActive,
       },
+      prepay: t.status === 'trial' ? null : await this.db.asSystem(async (tx) => {
+        const base = await this.invoicing.prepayBaseKes(tx, t);
+        return base < 1 ? null : { baseMonthlyKes: base, options: PREPAY_OPTIONS.map((o) => prepayQuote(base, o.months)) };
+      }),
       plan: plan ? toPlatformPlanDto(plan) : null,
       plans: plans.map(toPlatformPlanDto),
       openInvoice: open
@@ -230,6 +240,29 @@ export class SaasBillingController {
     @Body(zBody(smsAmount.extend({ phone: zPhone }).strict().refine(oneAmount, { message: 'Give either segments or amountKes' }))) b: SmsAmount & { phone: string },
   ) {
     return this.payments.stkBuySms(s, b);
+  }
+
+  // ---- Paying several months ahead, at a discount: the credit comes off each monthly bill ----
+
+  @RequirePermissions('billing.manage')
+  @Audit('saas.prepay_stk', 'platform_payment')
+  @Post('prepay/stk')
+  stkPrepay(@CurrentStaff() s: StaffPrincipal, @Body(zBody(prepayMonths.extend({ phone: zPhone }).strict())) b: { months: PrepayMonths; phone: string }) {
+    return this.payments.stkPrepay(s, b);
+  }
+
+  @RequirePermissions('billing.manage')
+  @Audit('saas.prepay_checkout', 'platform_payment')
+  @Post('prepay/checkout')
+  checkoutPrepay(@CurrentStaff() s: StaffPrincipal, @Body(zBody(prepayMonths.strict())) b: { months: PrepayMonths }) {
+    return this.payments.startCheckout(s, { kind: 'prepay', months: b.months });
+  }
+
+  @RequirePermissions('billing.manage')
+  @Audit('saas.prepay_claim', 'platform_payment')
+  @Post('prepay/claim')
+  claimPrepay(@CurrentStaff() s: StaffPrincipal, @Body(zBody(prepayMonths.extend(claimFields).strict())) b: { months: PrepayMonths } & Claim) {
+    return this.payments.claimPrepay(s, b);
   }
 
   // ---- Assistant (AI) credits: pay NetPort, credits land automatically once the payment is confirmed ----

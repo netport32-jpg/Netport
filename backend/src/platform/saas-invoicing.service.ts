@@ -6,7 +6,7 @@ import { DatabaseService, type Tx } from '../database/database.service';
 import { payments, plans, platformInvoices, platformPlans, platformUsers, subscriptions, tenants, tenantUsageDaily } from '../database/schema';
 import { MessagingService } from '../messaging/messaging.service';
 import { PlatformReceivingService } from './platform-receiving.service';
-import { computePlatformFeeKes, nairobiYear, previousNairobiMonth, resolveTenantBilling, toPlatformInvoiceDto } from './saas-billing.rules';
+import { computePlatformFeeKes, currentNairobiMonthStart, nairobiYear, previousNairobiMonth, resolveTenantBilling, toPlatformInvoiceDto } from './saas-billing.rules';
 
 const DAY = 86_400_000;
 const DUE_DAYS = 7;
@@ -19,6 +19,21 @@ export interface MonthlyRun {
   skipped: { tenantId: string; tenantName: string; reason: string }[];
   periodStart: string;
   periodEnd: string;
+}
+
+/** Paying several months ahead earns a discount: 12 months costs 10. */
+export const PREPAY_OPTIONS = [
+  { months: 3, discount: 0.03 },
+  { months: 6, discount: 0.07 },
+  { months: 12, discount: 2 / 12 },
+] as const;
+export type PrepayMonths = (typeof PREPAY_OPTIONS)[number]['months'];
+
+export function prepayQuote(baseMonthlyKes: number, months: PrepayMonths) {
+  const opt = PREPAY_OPTIONS.find((o) => o.months === months)!;
+  const creditKes = Math.round(baseMonthlyKes * months);
+  const payKes = Math.round(creditKes * (1 - opt.discount));
+  return { months, payKes, creditKes, saveKes: creditKes - payKes };
 }
 
 /**
@@ -54,7 +69,7 @@ export class SaasInvoicingService {
    */
   async creditKes(tx: Tx, tenantId: string): Promise<number> {
     const res = await tx.execute<{ credit: number | string | null }>(sql`
-      select coalesce(sum(amount_kes) filter (where status = 'paid' and billing_basis->>'kind' = 'advance'), 0)
+      select coalesce(sum(coalesce((billing_basis->>'creditKes')::int, amount_kes)) filter (where status = 'paid' and billing_basis->>'kind' = 'advance'), 0)
            - coalesce(sum((billing_basis->>'creditAppliedKes')::int) filter (where status <> 'void' and billing_basis ? 'creditAppliedKes'), 0) as credit
       from platform_invoices where tenant_id = ${tenantId}`);
     return Math.max(0, Number(res.rows[0]?.credit ?? 0));
@@ -69,6 +84,8 @@ export class SaasInvoicingService {
     method: InvoiceRow['method'];
     reference: string;
     paidAt: Date;
+    /** Paying several months ahead: the credit is more than was paid (the discount). */
+    prepay?: { months: number; creditKes: number };
   }): Promise<InvoiceRow> {
     return this.db.asSystem(async (tx) => {
       const [inv] = await tx
@@ -77,18 +94,39 @@ export class SaasInvoicingService {
           tenantId: input.tenantId,
           number: await this.nextNumber(tx, input.paidAt),
           amountKes: input.amountKes,
-          billingBasis: { kind: 'advance', planTier: input.planTier },
+          billingBasis: input.prepay
+            ? { kind: 'advance', planTier: input.planTier, months: input.prepay.months, creditKes: input.prepay.creditKes }
+            : { kind: 'advance', planTier: input.planTier },
           status: 'paid',
           issuedAt: input.paidAt,
           dueAt: input.paidAt,
           paidAt: input.paidAt,
           method: input.method,
           reference: input.reference,
-          notes: `First month of ${input.planName} paid in advance. It is taken off your next NetPort bills.`,
+          notes: input.prepay
+            ? `${input.prepay.months} months of ${input.planName} paid ahead: KES ${input.prepay.creditKes.toLocaleString('en-KE')} of credit for KES ${input.amountKes.toLocaleString('en-KE')}. It is taken off your monthly NetPort bills.`
+            : `First month of ${input.planName} paid in advance. It is taken off your next NetPort bills.`,
         })
         .returning();
       return inv;
     });
+  }
+
+  /**
+   * A month's fee for paying ahead: the average of the last three monthly bills, or this month's
+   * fee at today's numbers for an ISP that has none yet.
+   */
+  async prepayBaseKes(tx: Tx, t: TenantRow): Promise<number> {
+    const res = await tx.execute<{ avg: number | string | null; n: number | string }>(sql`
+      select avg(coalesce((billing_basis->>'grossKes')::int, amount_kes)) as avg, count(*) as n from (
+        select billing_basis, amount_kes from platform_invoices
+        where tenant_id = ${t.id} and status <> 'void' and billing_basis ? 'periodLabel'
+        order by period_start desc limit 3) last3`);
+    const avg = Number(res.rows[0]?.avg ?? 0);
+    if (Number(res.rows[0]?.n ?? 0) > 0 && avg > 0) return Math.round(avg);
+    const [plan] = await tx.select().from(platformPlans).where(eq(platformPlans.id, t.planTier));
+    const used = await this.basis(tx, t.id, currentNairobiMonthStart(), new Date());
+    return computePlatformFeeKes({ ...resolveTenantBilling(t, plan), ...used, share: 1 });
   }
 
   /** What the fee is computed from, for one ISP over [from, to). */

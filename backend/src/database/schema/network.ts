@@ -368,3 +368,29 @@ export const routerDiscoveryParts = pgTable(
   },
   (t) => [primaryKey({ columns: [t.discoveryId, t.part] })],
 );
+
+export type IpPoolPurpose = 'customer_static' | 'infrastructure' | 'other';
+
+/**
+ * Address blocks the ISP hands out (IPAM). Customer addresses themselves live on
+ * service_accounts.framed_ip (what RADIUS sends); a pool only says which block they come from.
+ */
+export const ipPools = pgTable(
+  'ip_pools',
+  {
+    id: pk(),
+    tenantId: tenantRef(),
+    name: text('name').notNull(),
+    /** IPv4 block, e.g. 41.90.12.0/26. */
+    cidr: text('cidr').notNull(),
+    gateway: text('gateway'),
+    purpose: text('purpose').$type<IpPoolPurpose>().notNull().default('customer_static'),
+    siteId: uuid('site_id').references(() => sites.id, { onDelete: 'set null' }),
+    /** Addresses never handed out (routers, switches, broadcast is excluded automatically). */
+    reserved: text('reserved').array().notNull().default(sql`'{}'::text[]`),
+    notes: text('notes'),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index('ip_pools_tenant_idx').on(t.tenantId)],
+);

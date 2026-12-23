@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { z } from 'zod';
-import { Audit, CurrentOwner, CurrentStaff, CurrentSubscriber, Principals, RequireAnyPermission, RequirePermissions, RequireStepUp } from '../common/decorators';
+import { Audit, CurrentOwner, CurrentStaff, CurrentSubscriber, Principals, RequireAnyPermission, RequirePermissions, RequireStepUp, PlatformRoles } from '../common/decorators';
 import { zPageQuery } from '../common/pagination';
 import type { PlatformOwnerPrincipal, StaffPrincipal, SubscriberPrincipal } from '../common/principal';
 import { zBody } from '../common/zod.pipe';
@@ -230,6 +230,7 @@ export class PlatformAssistantController {
   }
 
   @Audit('assistant.credit', 'assistant_balance')
+  @PlatformRoles('finance')
   @Post('tenants/:id/credit')
   credit(
     @CurrentOwner() o: PlatformOwnerPrincipal,

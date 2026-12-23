@@ -23,7 +23,7 @@ import { parseDarajaTime, type StkCallbackBody } from '../payments/mpesa/callbac
 import type { PlatformOwnerPrincipal, StaffPrincipal } from '../common/principal';
 import { PlatformReceivingService } from './platform-receiving.service';
 import { PlatformLifecycleService } from './platform-lifecycle.service';
-import { SaasInvoicingService } from './saas-invoicing.service';
+import { prepayQuote, SaasInvoicingService, type PrepayMonths } from './saas-invoicing.service';
 import { AssistantCreditsService } from '../assistant/credits.service';
 import { computePlatformFeeKes, currentNairobiMonthStart, resolveTenantBilling } from './saas-billing.rules';
 
@@ -34,7 +34,8 @@ export type PayFor =
   | { kind: 'saas_invoice'; invoiceId: string }
   | { kind: 'sms_credits'; segments?: number; amountKes?: number }
   | { kind: 'plan_start'; planTier: TenantPlanTier }
-  | { kind: 'ai_credits'; amountKes: number };
+  | { kind: 'ai_credits'; amountKes: number }
+  | { kind: 'prepay'; months: PrepayMonths };
 
 interface Quote {
   kind: PlatformPaymentKind;
@@ -45,7 +46,12 @@ interface Quote {
   label: string;
   accountRef: string;
   description: string;
+  /** Kept on the payment row: what to do once it is confirmed. */
+  extra?: Record<string, unknown>;
 }
+
+const rawOf = (q: { planTier?: TenantPlanTier; extra?: Record<string, unknown> }) =>
+  q.planTier || q.extra ? { ...(q.planTier ? { planTier: q.planTier } : {}), ...(q.extra ?? {}) } : null;
 
 export const MIN_SMS_TOPUP_KES = 50;
 export const MIN_AI_TOPUP_KES = 100;
@@ -60,7 +66,7 @@ export const bonusRate = (table: readonly [number, number][], kes: number) => ta
 export const BONUS_TABLES = { sms: SMS_BONUS, ai: AI_BONUS };
 /** M-Pesa usually calls back within a minute; after this, ask it directly. */
 const STK_QUERY_AFTER_MS = 25_000;
-const REF_PREFIX: Record<PlatformPaymentKind, string> = { saas_invoice: 'inv', sms_credits: 'sms', plan_start: 'pln', ai_credits: 'ai' };
+const REF_PREFIX: Record<PlatformPaymentKind, string> = { saas_invoice: 'inv', sms_credits: 'sms', plan_start: 'pln', ai_credits: 'ai', prepay: 'pre' };
 /** Paystack references NetPort creates for its own invoices, SMS credits and plan starts. */
 export const CHECKOUT_REFERENCE = /^np_(inv|sms|pln|ai)_[0-9a-f]{18}$/;
 
@@ -142,6 +148,27 @@ export class PlatformPaymentsService {
       const credits = amountKes * 100 + Math.floor(amountKes * 100 * bonusRate(AI_BONUS, amountKes));
       return { kind: 'ai_credits', invoiceId: null, segments: credits, amountKes, label: `Assistant credits (KES ${amountKes})`, accountRef: 'AICREDITS', description: 'Assistant credits' };
     }
+    if (f.kind === 'prepay') {
+      const p = await this.db.asSystem(async (tx) => {
+        const [t] = await tx.select().from(tenants).where(eq(tenants.id, tenantId)).limit(1);
+        if (!t) throw notFound('Tenant', 'TENANT_NOT_FOUND');
+        if (t.status === 'trial') throw conflict('ON_TRIAL', 'Start your plan first; paying ahead is for ISPs already on a plan.');
+        const base = await this.invoicing.prepayBaseKes(tx, t);
+        if (base < 1) throw conflict('NOTHING_TO_PAY', 'Your plan has no monthly amount yet, so there is nothing to pay ahead.');
+        return { ...prepayQuote(base, f.months), planTier: t.planTier, slug: t.slug };
+      });
+      return {
+        kind: 'prepay',
+        invoiceId: null,
+        segments: p.creditKes,
+        amountKes: p.payKes,
+        planTier: p.planTier,
+        label: `${p.months} months of NetPort, paid ahead (KES ${p.creditKes.toLocaleString('en-KE')} of credit)`,
+        accountRef: p.slug,
+        description: 'NetPort paid ahead',
+        extra: { months: p.months },
+      };
+    }
     const advance = await this.planAdvance(tenantId, f.planTier);
     return {
       kind: 'plan_start',
@@ -208,7 +235,7 @@ export class PlatformPaymentsService {
           segments: q.segments,
           checkoutRequestId: reference,
           submittedByStaffId: staff.id,
-          raw: q.planTier ? { planTier: q.planTier } : null,
+          raw: rawOf(q),
         })
         .returning(),
     );
@@ -340,7 +367,7 @@ export class PlatformPaymentsService {
           providerReceipt: reference,
           note: input.note?.slice(0, 500) ?? null,
           submittedByStaffId: staff.id,
-          raw: q.planTier ? { planTier: q.planTier } : null,
+          raw: rawOf(q),
         })
         .returning();
       return toDto(p);
@@ -448,6 +475,14 @@ export class PlatformPaymentsService {
     return this.stk(staff, { kind: 'saas_invoice', invoiceId: input.invoiceId }, input.phone);
   }
 
+  stkPrepay(staff: StaffPrincipal, input: { months: PrepayMonths; phone: string }) {
+    return this.stk(staff, { kind: 'prepay', months: input.months }, input.phone);
+  }
+
+  claimPrepay(staff: StaffPrincipal, input: { months: PrepayMonths; provider: PlatformPaymentProvider; reference: string; note?: string }) {
+    return this.claim(staff, { kind: 'prepay', months: input.months }, input);
+  }
+
   stkBuyAi(staff: StaffPrincipal, input: { amountKes: number; phone: string }) {
     return this.stk(staff, { kind: 'ai_credits', amountKes: input.amountKes }, input.phone);
   }
@@ -483,7 +518,7 @@ export class PlatformPaymentsService {
           segments: input.segments,
           phone: input.phone,
           submittedByStaffId: staff.id,
-          raw: input.planTier ? { planTier: input.planTier } : null,
+          raw: rawOf(input),
         })
         .returning(),
     );
@@ -712,6 +747,8 @@ export class PlatformPaymentsService {
         await this.lifecycle.activateOnSaasPayment(p.row.tenantId);
       } else if (p.row.kind === 'plan_start') {
         await this.startPlanFromPayment(p.row);
+      } else if (p.row.kind === 'prepay') {
+        await this.recordPrepay(p.row);
       } else if (p.row.kind === 'ai_credits' && p.row.segments) {
         await this.aiCredits.adjust(p.row.tenantId, p.row.segments, 'topup', null, `Bought for KES ${p.row.amountKes} (payment ${p.row.id.slice(0, 8)})`);
       } else if (p.row.kind === 'sms_credits' && p.row.segments) {
@@ -733,6 +770,25 @@ export class PlatformPaymentsService {
   }
 
   /** A paid first month: keep the receipt as a paid invoice, then switch the plan on. */
+  /** Months paid ahead become credit (more than was paid), taken off each monthly bill. */
+  private async recordPrepay(p: PaymentRow) {
+    const months = Number((p.raw as { months?: number } | null)?.months ?? 0);
+    const planTier = ((p.raw as { planTier?: TenantPlanTier } | null)?.planTier ?? 'starter') as TenantPlanTier;
+    const [plan] = await this.db.asSystem((tx) => tx.select({ name: platformPlans.name }).from(platformPlans).where(eq(platformPlans.id, planTier)).limit(1));
+    const inv = await this.invoicing.recordAdvance({
+      tenantId: p.tenantId,
+      amountKes: p.amountKes,
+      planTier,
+      planName: plan?.name ?? planTier,
+      method: invoiceMethodOf(p.provider),
+      reference: p.providerReceipt ?? p.id.slice(0, 12),
+      paidAt: p.paidAt ?? new Date(),
+      prepay: { months, creditKes: p.segments ?? p.amountKes },
+    });
+    await this.db.asSystem((tx) => tx.update(platformPayments).set({ invoiceId: inv.id }).where(eq(platformPayments.id, p.id)));
+    await this.lifecycle.activateOnSaasPayment(p.tenantId);
+  }
+
   private async startPlanFromPayment(p: PaymentRow) {
     const planTier = (p.raw as { planTier?: TenantPlanTier } | null)?.planTier;
     if (!planTier) {

@@ -11,6 +11,8 @@ const titles: Record<string, string> = {
   "/platform/billing": "SaaS billing",
   "/platform/plans": "Subscription plans",
   "/platform/audit": "Platform audit",
+  "/platform/team": "Team & roles",
+  "/platform/feedback": "ISP feedback",
   "/platform/health": "ISP health",
   "/platform/status": "Status page",
   "/platform/whats-new": "What's new",

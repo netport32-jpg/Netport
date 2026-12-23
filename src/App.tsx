@@ -67,6 +67,7 @@ const AdminPlansPage = lazy(() => import("@/pages/admin/AdminPlansPage"));
 const AdminDocumentsPage = lazy(() => import("@/pages/admin/AdminDocumentsPage"));
 const AdminExpensesPage = lazy(() => import("@/pages/admin/AdminExpensesPage"));
 const AdminDevelopersPage = lazy(() => import("@/pages/admin/AdminDevelopersPage"));
+const AdminDataPage = lazy(() => import("@/pages/admin/AdminDataPage"));
 const AdminPortalPage = lazy(() => import("@/pages/admin/AdminPortalPage"));
 const ResellerLoginPage = lazy(() => import("@/pages/reseller/ResellerLoginPage"));
 const ResellerLayout = lazy(() => import("@/pages/reseller/ResellerLayout").then((m) => ({ default: m.ResellerLayout })));
@@ -117,6 +118,8 @@ const PlatformAssistantPage = lazy(() => import("@/pages/platform/PlatformAssist
 const PlatformMessagingPage = lazy(() => import("@/pages/platform/PlatformMessagingPage"));
 const PlatformPlansPage = lazy(() => import("@/pages/platform/PlatformPlansPage"));
 const PlatformAuditPage = lazy(() => import("@/pages/platform/PlatformAuditPage"));
+const PlatformTeamPage = lazy(() => import("@/pages/platform/PlatformTeamPage"));
+const PlatformFeedbackPage = lazy(() => import("@/pages/platform/PlatformFeedbackPage"));
 const PlatformSecurityPage = lazy(() => import("@/pages/platform/PlatformSecurityPage"));
 const PlatformDocsPage = lazy(() => import("@/pages/platform/PlatformDocsPage"));
 const InstallPage = lazy(() => import("@/pages/public/InstallPage"));
@@ -315,6 +318,7 @@ const App = () => (
                 <Route path="audit" element={<PermissionRoute permission="audit.view"><AdminAuditPage /></PermissionRoute>} />
                 <Route path="settings" element={<PermissionRoute permission="settings.manage"><AdminSettingsPage /></PermissionRoute>} />
                 <Route path="developers" element={<PermissionRoute permission="developers.manage"><AdminDevelopersPage /></PermissionRoute>} />
+                <Route path="data" element={<PermissionRoute any permission={["settings.manage", "customers.edit", "plans.manage", "vouchers.manage", "campaigns.manage"]}><AdminDataPage /></PermissionRoute>} />
                 <Route path="whats-new" element={<WhatsNewPage />} />
                 <Route path="docs" element={<AdminDocsPage />} />
                 <Route path="docs/:slug" element={<AdminDocsPage />} />
@@ -340,6 +344,8 @@ const App = () => (
                 <Route path="assistant" element={<PlatformAssistantPage />} />
                 <Route path="plans" element={<PlatformPlansPage />} />
                 <Route path="audit" element={<PlatformAuditPage />} />
+                <Route path="team" element={<PlatformTeamPage />} />
+                <Route path="feedback" element={<PlatformFeedbackPage />} />
                 <Route path="security" element={<PlatformSecurityPage />} />
                 <Route path="account" element={<AccountSecurityPage />} />
                 <Route path="health" element={<PlatformHealthPage />} />

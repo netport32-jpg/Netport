@@ -13,6 +13,7 @@ import {
   type PlatformBillingModel,
   type TenantPlanTier,
   type TenantStatus,
+  type PlatformRole,
 } from '../database/schema';
 import { badRequest, conflict, notFound } from '../common/errors';
 import { csvRow } from '../common/csv';
@@ -217,6 +218,9 @@ export class PlatformService {
         billingPercentBps: billing.percentBps,
         billingOverrideActive: billing.overrideActive,
         billingModelOverride: t.billingModelOverride ?? null,
+        billingOverrideUntil: t.billingOverrideUntil?.toISOString() ?? null,
+        customPlanName: t.customPlanName ?? null,
+        customTerms: t.customTerms ?? null,
         billingRateKesOverride: t.billingRateKesOverride ?? null,
         billingPercentBpsOverride: t.billingPercentBpsOverride ?? null,
         customerCount: s?.customer_count ?? 0,
@@ -332,9 +336,17 @@ export class PlatformService {
   /** Set or clear per-tenant SaaS pricing overrides (catalogue remains the default). */
   async setBillingOverride(
     id: string,
-    input: { billingModel: PlatformBillingModel | null; rateKes: number | null; percentBps: number | null },
+    input: {
+      billingModel: PlatformBillingModel | null;
+      rateKes: number | null;
+      percentBps: number | null;
+      until?: string | null;
+      customPlanName?: string | null;
+      customTerms?: string | null;
+    },
   ) {
     const clear = input.billingModel === null && input.rateKes === null && input.percentBps === null;
+    if (!clear && input.until && new Date(input.until) <= new Date()) throw badRequest('UNTIL_IN_PAST', 'The end date must be in the future');
     const [t] = await this.db.tx((tx) =>
       tx
         .update(tenants)
@@ -342,6 +354,9 @@ export class PlatformService {
           billingModelOverride: clear ? null : input.billingModel,
           billingRateKesOverride: clear ? null : input.rateKes,
           billingPercentBpsOverride: clear ? null : input.percentBps,
+          billingOverrideUntil: clear || !input.until ? null : new Date(input.until),
+          ...(input.customPlanName !== undefined ? { customPlanName: input.customPlanName || null } : {}),
+          ...(input.customTerms !== undefined ? { customTerms: input.customTerms || null } : {}),
         })
         .where(eq(tenants.id, id))
         .returning({ id: tenants.id }),
@@ -673,8 +688,8 @@ export class PlatformService {
     return rows.map((u) => ({ id: u.id, email: u.email, fullName: u.fullName, status: u.status, lastLoginAt: u.lastLoginAt?.toISOString() ?? null, createdAt: u.createdAt.toISOString() }));
   }
 
-  async inviteOwner(actor: PlatformOwnerPrincipal, input: { email: string; fullName: string }) {
-    const [u] = await this.db.tx((tx) => tx.insert(platformUsers).values({ email: input.email, fullName: input.fullName, status: 'invited' }).returning());
+  async inviteOwner(actor: PlatformOwnerPrincipal, input: { email: string; fullName: string; role?: PlatformRole }) {
+    const [u] = await this.db.tx((tx) => tx.insert(platformUsers).values({ email: input.email, fullName: input.fullName, role: input.role ?? 'viewer', status: 'invited' }).returning());
     await this.auth.createInvite({
       principalType: 'platform_owner',
       principalId: u.id,
@@ -685,6 +700,6 @@ export class PlatformService {
       invitedByType: 'platform_owner',
       invitedById: actor.id,
     });
-    return { id: u.id, email: u.email, fullName: u.fullName, status: u.status };
+    return { id: u.id, email: u.email, fullName: u.fullName, role: u.role, status: u.status };
   }
 }

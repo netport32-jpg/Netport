@@ -2,7 +2,7 @@ import { Body, Controller, Get, Header, Param, ParseUUIDPipe, Patch, Post, Put, 
 import { Throttle } from '@nestjs/throttler';
 import type { Request } from 'express';
 import { z } from 'zod';
-import { Audit, CurrentOwner, CurrentStaff, Principals, Public, RequirePermissions } from '../common/decorators';
+import { Audit, CurrentOwner, CurrentStaff, Principals, Public, RequirePermissions, PlatformRoles } from '../common/decorators';
 import { listOf } from '../common/pagination';
 import type { PlatformOwnerPrincipal, StaffPrincipal } from '../common/principal';
 import { zBody } from '../common/zod.pipe';
@@ -64,6 +64,7 @@ export class StatusController {
 
   @Principals('platform_owner')
   @Audit('status_post.create', 'status_post')
+  @PlatformRoles('support')
   @Post('platform/status-posts')
   create(@CurrentOwner() o: PlatformOwnerPrincipal, @Body(zBody(postSchema)) b: z.infer<typeof postSchema>) {
     return this.status.createPost(o.id, b);
@@ -71,6 +72,7 @@ export class StatusController {
 
   @Principals('platform_owner')
   @Audit('status_post.update', 'status_post')
+  @PlatformRoles('support')
   @Patch('platform/status-posts/:id')
   update(@Param('id', ParseUUIDPipe) id: string, @Body(zBody(patchSchema)) b: z.infer<typeof patchSchema>) {
     return this.status.updatePost(id, b);

@@ -16,6 +16,7 @@ import {
 } from "@/components/ui/dialog";
 import { OperatorChecklist } from "@/components/platform/OperatorChecklist";
 import { platformApi } from "@/lib/platform-api";
+import { MoneyCard } from "@/components/platform/MoneyCard";
 import { errorMessage } from "@/lib/api";
 import { toast } from "@/hooks/use-toast";
 import { formatDate } from "@/lib/format";
@@ -152,81 +153,8 @@ export default function PlatformOverviewPage() {
         </section>
       ) : null}
 
-      <PlatformOwnersCard />
+      <MoneyCard />
     </div>
   );
 }
 
-function PlatformOwnersCard() {
-  const qc = useQueryClient();
-  const [open, setOpen] = useState(false);
-  const [v, setV] = useState({ fullName: "", email: "" });
-  const { data, isLoading } = useQuery({ queryKey: ["plat", "owners"], queryFn: platformApi.listOwners });
-  const invite = useMutation({
-    mutationFn: platformApi.inviteOwner,
-    onSuccess: (o) => {
-      toast({ title: "Invitation sent", description: `${o.email} will receive an email to set a password.` });
-      setOpen(false);
-      setV({ fullName: "", email: "" });
-      qc.invalidateQueries({ queryKey: ["plat", "owners"] });
-      qc.invalidateQueries({ queryKey: ["plat", "audit"] });
-    },
-    onError: (e) => toast({ title: "Could not invite owner", description: errorMessage(e), variant: "destructive" }),
-  });
-
-  return (
-    <div className="rounded-xl border border-border/60 bg-card">
-      <div className="flex items-center justify-between border-b border-border/60 px-4 py-3">
-        <h2 className="flex items-center gap-2 text-sm font-semibold">
-          <ShieldCheck className="h-4 w-4" /> Platform owners
-        </h2>
-        <Dialog open={open} onOpenChange={setOpen}>
-          <DialogTrigger asChild>
-            <Button variant="ghost" size="sm"><Plus className="mr-1 h-3.5 w-3.5" /> Invite owner</Button>
-          </DialogTrigger>
-          <DialogContent>
-            <DialogHeader>
-              <DialogTitle>Invite a platform owner</DialogTitle>
-              <DialogDescription>They get full access to this console after accepting the emailed invitation.</DialogDescription>
-            </DialogHeader>
-            <div className="grid gap-3">
-              <div className="grid gap-1.5">
-                <Label>Full name</Label>
-                <Input value={v.fullName} onChange={(e) => setV({ ...v, fullName: e.target.value })} />
-              </div>
-              <div className="grid gap-1.5">
-                <Label>Email</Label>
-                <Input type="email" value={v.email} onChange={(e) => setV({ ...v, email: e.target.value })} />
-              </div>
-            </div>
-            <DialogFooter>
-              <Button disabled={invite.isPending || v.fullName.trim().length < 2 || !v.email} onClick={() => invite.mutate(v)}>
-                {invite.isPending ? "Sending…" : "Send invitation"}
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-      </div>
-      <div className="space-y-1 p-3">
-        {isLoading ? (
-          <Skeleton className="h-12 w-full" />
-        ) : (data ?? []).length === 0 ? (
-          <EmptyState title="No platform owners listed" description="Invite a colleague to share console access." />
-        ) : (data ?? []).map((o) => (
-          <div key={o.id} className="flex items-center justify-between rounded-lg px-3 py-2.5">
-            <div className="min-w-0">
-              <p className="truncate font-medium">{o.fullName}</p>
-              <p className="text-xs text-muted-foreground">
-                {o.email} · {o.lastLoginAt ? `last sign-in ${formatDate(o.lastLoginAt)}` : "never signed in"}
-              </p>
-            </div>
-            <StatusBadge
-              status={o.status === "invited" ? "pending" : o.status === "disabled" ? "suspended" : "active"}
-              label={o.status === "invited" ? "Invited" : o.status === "disabled" ? "Disabled" : "Active"}
-            />
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}

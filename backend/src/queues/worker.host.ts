@@ -21,6 +21,7 @@ import { RouterUpdatesService } from '../network/updates/router-updates.service'
 import { UsageService } from '../usage/usage.service';
 import { AssistantService } from '../assistant/assistant.service';
 import { RetentionService } from '../platform/retention.service';
+import { RecycleService } from '../workspace/recycle.service';
 import { SaasOpsService } from '../platform/saas-ops.service';
 import { WhatsNewService } from '../whats-new/whats-new.service';
 import { WebhookSender } from '../developer/webhook-sender.service';
@@ -82,6 +83,7 @@ export class WorkerHost implements OnApplicationShutdown {
     private readonly saasOps: SaasOpsService,
     private readonly whatsNew: WhatsNewService,
     private readonly retention: RetentionService,
+    private readonly recycle: RecycleService,
     private readonly webhooks: WebhookSender,
     private readonly push: PushService,
   ) {}
@@ -127,7 +129,7 @@ export class WorkerHost implements OnApplicationShutdown {
           const d = job.data as { tenantId: string; runId: string };
           return this.compensation.processApply(d.tenantId, d.runId);
         }
-        if (job.name === 'retention') return this.retention.run();
+        if (job.name === 'retention') return Promise.all([this.retention.run(), this.recycle.eraseExpired()]).then(([r, erasedCustomers]) => ({ ...r, erasedCustomers }));
         if (job.name === 'saas-ops') return this.saasOps.runHourly();
         if (job.name === 'whats-new-digest') return this.whatsNew.sendDigests();
         return this.billing.handle(job.name, job.data as Record<string, unknown>);

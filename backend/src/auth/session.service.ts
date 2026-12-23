@@ -1,3 +1,4 @@
+import type { PlatformRole } from '../database/schema';
 import { Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { and, desc, eq, gt, isNull, ne, sql } from 'drizzle-orm';
@@ -56,6 +57,8 @@ export interface SessionPayload {
   mustChangePassword?: boolean;
   /** NetPort support inside an ISP console (src/support-access). */
   support?: { grantId: string; level: 'view' | 'fix'; expiresAt: string };
+  /** NetPort team members: what they may change in the platform console. */
+  platformRole?: PlatformRole;
 }
 
 export interface SessionSecurity {
@@ -333,6 +336,7 @@ export class SessionService {
       return {
         ...base,
         role: 'platform_owner',
+        platformRole: u.role,
         user: { id: u.id, ispId: null, fullName: u.fullName, email: u.email, phone: '', accountNumber: '', status: 'active', createdAt: u.createdAt.toISOString() },
         tenant: null,
         permissions: [],
