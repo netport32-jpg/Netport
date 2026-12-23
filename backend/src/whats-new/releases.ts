@@ -15,6 +15,16 @@ export interface ReleaseNote {
 
 export const RELEASES: ReleaseNote[] = [
   {
+    id: '2026-12-help-manual',
+    date: '2026-12-23T18:00:00+03:00',
+    title: 'Help & guides is now a full manual',
+    audience: 'isp',
+    items: [
+      { text: 'Step-by-step guides for every part of NetPort, grouped by topic, with a search box and a "Problems and fixes" list for when something goes wrong.', link: '/admin/docs/getting-started' },
+      { text: 'Each guide has a button that opens the page it is about, and a link to tell us if a guide is out of date.' },
+    ],
+  },
+  {
     id: '2026-12-live-console-locations',
     date: '2026-12-23T16:00:00+03:00',
     title: 'Live console, clearer badges, home locations for technicians, referral wait you choose',

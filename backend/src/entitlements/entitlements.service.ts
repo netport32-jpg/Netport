@@ -26,7 +26,7 @@ export class EntitlementsService {
   private async load(tx: Tx, tenantId: string): Promise<Resolved & { planName: string }> {
     const [row] = await tx.select({ t: tenants, p: platformPlans }).from(tenants).leftJoin(platformPlans, eq(platformPlans.id, tenants.planTier)).where(eq(tenants.id, tenantId));
     if (!row) throw new AppError(HttpStatus.NOT_FOUND, 'TENANT_NOT_FOUND', 'Workspace not found');
-    return { ...resolveEntitlements(row.t, row.p ? planEntitlements(row.p) : null, env.TRIAL_SUBSCRIBER_CAP), planName: row.p?.name ?? row.t.planTier };
+    return { ...resolveEntitlements(row.t, row.p ? planEntitlements(row.p) : null, env.TRIAL_SUBSCRIBER_CAP ?? null), planName: row.p?.name ?? row.t.planTier };
   }
 
   /** Current counts. Active subscribers = customers with a paid, unexpired package (the billing unit). */

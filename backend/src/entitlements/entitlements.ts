@@ -48,11 +48,11 @@ export interface Resolved {
   features: Record<FeatureKey, boolean>;
 }
 
-/** Trial: every feature, up to `trialCap` active subscribers. Afterwards the plan decides; overrides win over both. */
+/** Trial: every feature, up to `trialCap` active subscribers (null = no limit). Afterwards the plan decides; overrides win over both. */
 export function resolveEntitlements(
   tenant: { status: TenantStatus; trialEndsAt: Date | null; entitlementOverrides: EntitlementOverrides | null },
   plan: PlanEntitlements | null,
-  trialCap: number,
+  trialCap: number | null,
   now = new Date(),
 ): Resolved {
   const trial = tenant.status === 'trial' && (!tenant.trialEndsAt || tenant.trialEndsAt > now);

@@ -178,9 +178,9 @@ const schema = z
     GENIEACS_PASSWORD: z.string().optional(),
 
     SIGNUP_ENABLED: bool(true),
-    TRIAL_DAYS: z.coerce.number().int().default(30),
-    /** Active subscribers a free trial may have (the public promise on the pricing page). */
-    TRIAL_SUBSCRIBER_CAP: z.coerce.number().int().min(1).default(50),
+    TRIAL_DAYS: z.coerce.number().int().min(1).default(14),
+    /** Active subscribers a free trial may have. Unset = no limit (the public promise on the website). */
+    TRIAL_SUBSCRIBER_CAP: z.coerce.number().int().min(1).optional(),
 
     /**
      * Captcha for staff/platform password login.

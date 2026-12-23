@@ -18,6 +18,12 @@ describe('plan limits', () => {
     expect(ended).toMatchObject({ trial: false, limits: { customers: 100, routers: 1 }, features: { hotspot: true, ai_agent: false } });
   });
 
+  it('a trial with no cap has no customer limit', () => {
+    const now = new Date('2026-12-17T00:00:00Z');
+    const r = resolveEntitlements(tenant({ status: 'trial', trialEndsAt: new Date('2026-12-20T00:00:00Z') }), plan, null, now);
+    expect(r.limits.customers).toBeNull();
+  });
+
   it('exceptions for one ISP win, including "no limit" and taking a feature away', () => {
     const r = resolveEntitlements(tenant({ entitlementOverrides: { limits: { routers: null, staff: 10 }, features: { whatsapp: true, hotspot: false } } }), plan, 50);
     expect(r.limits).toEqual({ customers: 100, routers: null, staff: 10, sites: 1 });
