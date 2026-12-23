@@ -1,6 +1,6 @@
 import {
   LayoutDashboard, Users, Wallet, LifeBuoy, Network, Wifi, Megaphone, BarChart3, UserCog, Settings, MessagesSquare, Receipt,
-  type LucideIcon,
+  Coins, Lightbulb, BookOpen, type LucideIcon,
 } from "lucide-react";
 import type { PermissionCode } from "@/lib/rbac";
 import { SEE_INCIDENTS } from "@/lib/incidents-api";
@@ -13,12 +13,13 @@ export type NavSection = { id: string; label: string; icon: LucideIcon; to?: str
 /**
  * The admin console menu, in the order an ISP's day runs: the overview, customers, finance,
  * support, conversations and messages, the network, hotspot sales, marketing, reports, the team,
- * what the ISP pays NetPort, and setup. A section with one destination is a plain link; the rest
- * open into a submenu. Messages are their own section because receipts, outage notices and
+ * and the ISP's own settings. A section with one destination is a plain link; the rest open into
+ * a submenu. Everything here is the ISP's own business; the ISP's account with NetPort (its bill,
+ * credits, feedback to NetPort) is NETPORT_NAV, drawn apart at the bottom so the two never mix. Messages are their own section because receipts, outage notices and
  * customer chats are not marketing; Marketing keeps only what grows sales.
  */
 export const ADMIN_NAV: NavSection[] = [
-  { id: "overview", label: "Overview", icon: LayoutDashboard, to: "/admin", perm: "overview.view" },
+  { id: "overview", label: "Today", icon: LayoutDashboard, to: "/admin", perm: "overview.view" },
   {
     id: "customers",
     label: "Customers",
@@ -62,6 +63,7 @@ export const ADMIN_NAV: NavSection[] = [
       { to: "/admin/routers", label: "Routers & sites", perm: "network.view" },
       { to: "/admin/devices", label: "Customer devices", perm: "network.view" },
       { to: "/admin/network-map", label: "Network & fibre map", perm: "network.view" },
+      { to: "/admin/ip-addresses", label: "IP addresses", perm: "network.view" },
       { to: "/admin/equipment", label: "Equipment", perm: "equipment.view" },
       { to: "/admin/router-updates", label: "Router updates", perm: "network.view" },
     ],
@@ -118,15 +120,6 @@ export const ADMIN_NAV: NavSection[] = [
     ],
   },
   {
-    id: "billing",
-    label: "Billing",
-    icon: Receipt,
-    items: [
-      { to: "/admin/billing", label: "Plan & payments", perm: "billing.manage" },
-      { to: "/admin/billing/sms", label: "SMS credits", perm: "billing.manage" },
-    ],
-  },
-  {
     id: "setup",
     label: "Settings",
     icon: Settings,
@@ -134,10 +127,26 @@ export const ADMIN_NAV: NavSection[] = [
       { to: "/admin/settings", label: "Business settings", perm: "settings.manage" },
       { to: "/admin/assistant", label: "AI assistant & WhatsApp", perm: "assistant.manage" },
       { to: "/admin/developers", label: "Developers (API)", perm: "developers.manage" },
-      { to: "/admin/security", label: "Your sign-in" },
-      { to: "/admin/docs", label: "Help & guides" },
+      { to: "/admin/data", label: "Data & recovery", perm: ["settings.manage", "customers.edit", "plans.manage", "vouchers.manage", "campaigns.manage"] },
     ],
   },
+];
+
+/**
+ * Your NetPort account: what the ISP buys from NetPort and says to NetPort. Kept out of
+ * Settings on purpose, so "settings" always means the ISP's own business.
+ */
+export const NETPORT_NAV: NavSection[] = [
+  { id: "np-billing", label: "Plan & billing", icon: Receipt, to: "/admin/billing", perm: "billing.manage" },
+  { id: "np-credits", label: "SMS & AI credits", icon: Coins, to: "/admin/billing/sms", perm: "billing.manage" },
+  { id: "np-ideas", label: "Ideas for NetPort", icon: Lightbulb, to: "/admin/feedback-to-netport" },
+  { id: "np-help", label: "Help & guides", icon: BookOpen, to: "/admin/docs" },
+];
+
+/** Every destination in both menus, e.g. for page titles and pinned shortcuts. */
+export const ALL_NAV_LINKS: NavLink[] = [
+  ...ADMIN_NAV.flatMap((s) => s.items ?? (s.to ? [{ to: s.to, label: s.label, perm: s.perm }] : [])),
+  ...NETPORT_NAV.map((s) => ({ to: s.to!, label: s.label, perm: s.perm })),
 ];
 
 /**

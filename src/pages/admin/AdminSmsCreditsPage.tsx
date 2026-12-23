@@ -11,6 +11,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { PayNetPort } from "@/components/admin/billing/PayNetPort";
+import { AiCreditSection } from "@/components/admin/billing/AiCreditSection";
 import { useCheckoutReturn } from "@/components/admin/billing/useCheckoutReturn";
 import { adminApi } from "@/lib/admin-api";
 import { errorMessage } from "@/lib/api";
@@ -28,7 +29,7 @@ const PAYMENT_STATUS: Record<string, { label: string; tone: "success" | "info" |
   rejected: { label: "Not found", tone: "danger" },
 };
 
-/** Billing → SMS credits: type an amount, choose how to pay, credits are added when it's confirmed. */
+/** Your NetPort account → SMS & AI credits: type an amount, choose how to pay, credits are added when it's confirmed. */
 export default function AdminSmsCreditsPage() {
   const qc = useQueryClient();
   const session = useAuth((s) => s.session);
@@ -54,7 +55,7 @@ export default function AdminSmsCreditsPage() {
   return (
     <div className="space-y-6">
       <header className="space-y-1">
-        <h1 className="text-2xl font-semibold tracking-tight">SMS credits</h1>
+        <h1 className="text-2xl font-semibold tracking-tight">SMS & AI credits</h1>
         <p className="text-sm text-muted-foreground">For messages sent through NetPort's SMS line: sign-in codes, receipts, reminders and your own messages.</p>
       </header>
 
@@ -167,6 +168,8 @@ export default function AdminSmsCreditsPage() {
           </Table>
         )}
       </section>
+
+      <AiCreditSection ai={billing.data.ai} />
     </div>
   );
 }

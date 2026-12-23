@@ -15,10 +15,12 @@ import { DiscoveryService } from './takeover/discovery.service';
 import { RouterOsReleasesService } from './updates/releases.service';
 import { RouterUpdatesController } from './updates/router-updates.controller';
 import { RouterUpdatesService } from './updates/router-updates.service';
+import { IpamController } from './ipam.controller';
+import { IpamService } from './ipam.service';
 
 @Global()
 @Module({
-  controllers: [NetworkController, RouterOnboardingController, DiscoveryController, RouterUpdatesController],
+  controllers: [NetworkController, RouterOnboardingController, DiscoveryController, RouterUpdatesController, IpamController],
   providers: [
     NetworkService,
     AccessQueueService,
@@ -31,6 +33,7 @@ import { RouterUpdatesService } from './updates/router-updates.service';
     ReconcilerService,
     RouterOsReleasesService,
     RouterUpdatesService,
+    IpamService,
     { provide: HubClient, useClass: HttpHubClient },
   ],
   exports: [NetworkService, AccessQueueService, AccessProcessor, RouterAdapterFactory, RouterOnboardingService, DiscoveryService, CredentialsService, ReconcilerService, HubClient, RouterOsReleasesService, RouterUpdatesService],

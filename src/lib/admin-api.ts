@@ -575,6 +575,9 @@ export const adminApi = {
 
   // ISP → NetPort SaaS billing
   getSaasBilling: () => api.get<SaasBillingSummary>("/saas-billing"),
+  stkPrepay: (b: { months: number; phone: string }) => api.post<SaasStkStarted>("/saas-billing/prepay/stk", b),
+  checkoutPrepay: (months: number) => api.post<SaasCheckout>("/saas-billing/prepay/checkout", { months }),
+  claimPrepay: (b: { months: number; provider: "mpesa" | "bank"; reference: string; note?: string }) => api.post<SaasPlatformPayment>("/saas-billing/prepay/claim", b),
   changeSaasPlan: (planTier: string) => api.post<SaasBillingSummary>("/saas-billing/plan", { planTier }),
   claimSaasInvoice: (invoiceId: string, input: { provider: "mpesa" | "bank"; reference: string; note?: string }) =>
     api.post<SaasPlatformPayment>(`/saas-billing/invoices/${invoiceId}/claim`, input),
@@ -663,7 +666,14 @@ export interface SaasBillingSummary {
     hotspotKes: number;
     /** This month so far, by the invoice rules. */
     estimatedNextKes: number;
+    /** A private deal agreed with NetPort: its name and terms, shown as written. */
+    customPlanName: string | null;
+    customTerms: string | null;
+    customPriceUntil: string | null;
+    customPriceActive: boolean;
   };
+  /** Pay 3, 6 or 12 months ahead at a discount; null on a trial or a free plan. */
+  prepay: { baseMonthlyKes: number; options: PrepayOption[] } | null;
   plan: TenantPlan | null;
   plans: TenantPlan[];
   openInvoice: {
@@ -698,6 +708,7 @@ export interface SaasBillingSummary {
     platformFallback: boolean;
     minTopUpKes: number;
   };
+  ai: { balanceKes: number; keyMode: "managed" | "byo"; minTopUpKes: number };
   receiving: SaasReceivingPublic;
   /** Paid in advance and not used by a bill yet. */
   creditKes: number;
@@ -706,9 +717,16 @@ export interface SaasBillingSummary {
   locked: boolean;
 }
 
+export interface PrepayOption {
+  months: 3 | 6 | 12;
+  payKes: number;
+  creditKes: number;
+  saveKes: number;
+}
+
 export interface SaasPlatformPayment {
   id: string;
-  kind: "saas_invoice" | "sms_credits" | "plan_start" | "ai_credits";
+  kind: "saas_invoice" | "sms_credits" | "plan_start" | "ai_credits" | "prepay";
   status: "pending_approval" | "processing" | "success" | "failed" | "rejected";
   method: string;
   provider: string;

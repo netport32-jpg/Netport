@@ -2,7 +2,7 @@ import { Outlet, useLocation, Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { AdminSidebar } from "@/components/admin/AdminSidebar";
-import { ADMIN_NAV, activeLink } from "@/components/admin/admin-nav";
+import { ALL_NAV_LINKS, activeLink } from "@/components/admin/admin-nav";
 import { ThemeToggle } from "@/components/theme/ThemeToggle";
 import { AlertTriangle, Building2, ShieldAlert } from "lucide-react";
 import { GlobalSearch } from "@/components/admin/GlobalSearch";
@@ -35,7 +35,7 @@ export function AdminLayout() {
   const tenantStatus = session?.tenant?.status;
   const saasLocked = tenantStatus === "suspended" || tenantStatus === "purge_scheduled";
   const onBilling = location.pathname.startsWith("/admin/billing");
-  const navHit = activeLink(location.pathname, ADMIN_NAV.flatMap((x) => x.items ?? []));
+  const navHit = activeLink(location.pathname, ALL_NAV_LINKS);
   const title =
     titles[location.pathname] ??
     (location.pathname.startsWith("/admin/customers/") && location.pathname !== "/admin/customers/import" ? "Customer detail" : navHit?.label ?? "Admin");

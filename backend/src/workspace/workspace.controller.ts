@@ -1,4 +1,8 @@
-import { Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Res } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Put, Res } from '@nestjs/common';
+import { and, eq } from 'drizzle-orm';
+import { DatabaseService } from '../database/database.service';
+import { staffUsers } from '../database/schema';
+import { zBody } from '../common/zod.pipe';
 import { Throttle } from '@nestjs/throttler';
 import type { Response } from 'express';
 import { z } from 'zod';
@@ -18,6 +22,7 @@ const KIND_PERMISSION: Record<RecycleKind, PermissionCode> = {
   campaign: 'campaigns.manage',
 };
 const kindSchema = z.enum(['customer', 'plan', 'voucher', 'campaign']);
+const navPinsSchema = z.object({ pins: z.array(z.string().regex(/^\/admin(\/[a-z0-9-]+){0,3}$/)).max(6) }).strict();
 
 /** The ISP's own data: download all of it, and bring back what was deleted by mistake. */
 @Controller('workspace')
@@ -25,7 +30,30 @@ export class WorkspaceController {
   constructor(
     private readonly exporter: DataExportService,
     private readonly recycle: RecycleService,
+    private readonly db: DatabaseService,
   ) {}
+
+  /** The menu shortcuts this person pinned to the top of their sidebar (up to 6 admin paths). */
+  @Principals('staff')
+  @Get('nav-pins')
+  async navPins(@CurrentStaff() s: StaffPrincipal) {
+    const [row] = await this.db.withTenant(s.tenantId, (tx) =>
+      tx.select({ pins: staffUsers.navPins }).from(staffUsers).where(and(eq(staffUsers.id, s.id), eq(staffUsers.tenantId, s.tenantId))),
+    );
+    return { pins: row?.pins ?? [] };
+  }
+
+  @Principals('staff')
+  @Put('nav-pins')
+  async setNavPins(@CurrentStaff() s: StaffPrincipal, @Body(zBody(navPinsSchema)) b: { pins: string[] }) {
+    // A support visit must not rearrange the ISP's own staff menus.
+    if (s.support) throw forbidden('Support visits cannot change shortcuts', 'SUPPORT_NOT_ALLOWED');
+    const pins = [...new Set(b.pins)];
+    await this.db.withTenant(s.tenantId, (tx) =>
+      tx.update(staffUsers).set({ navPins: pins }).where(and(eq(staffUsers.id, s.id), eq(staffUsers.tenantId, s.tenantId))),
+    );
+    return { pins };
+  }
 
   /** The whole workspace as CSV files in one zip. Owner only, with a fresh second factor. */
   @Principals('staff')

@@ -150,6 +150,13 @@ export interface PublicTenant {
   legal?: LegalSummary;
 }
 
+export type CustomerIdType = "national_id" | "passport" | "alien_id" | "company_reg" | "other";
+export interface CustomerKyc {
+  idType: CustomerIdType;
+  idNumberLast4: string | null;
+  verifiedAt: ISODate | null;
+}
+
 export interface Customer {
   id: UUID;
   ispId: UUID;
@@ -178,6 +185,8 @@ export interface Customer {
   location?: import("./infra-api").CustomerLocation | null;
   /** Map point serving the home (staff views only). */
   mapNodeId?: string | null;
+  /** Identity document; the full number is encrypted and only fetched on request. */
+  kyc?: CustomerKyc | null;
   createdAt: ISODate;
 }
 

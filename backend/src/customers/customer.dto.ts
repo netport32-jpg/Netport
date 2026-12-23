@@ -39,6 +39,8 @@ export function toCustomerDto(c: CustomerRow) {
             area: c.geohash?.slice(0, 6) ?? null,
           },
     mapNodeId: c.mapNodeId,
+    /** Identity document: the type and last 4 characters only; the full number is encrypted. */
+    kyc: c.idType ? { idType: c.idType, idNumberLast4: c.idNumberLast4, verifiedAt: c.kycVerifiedAt?.toISOString() ?? null } : null,
     createdAt: c.createdAt.toISOString(),
   };
 }

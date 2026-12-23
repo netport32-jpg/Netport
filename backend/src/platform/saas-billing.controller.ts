@@ -7,6 +7,8 @@ import { zBody, zPhone } from '../common/zod.pipe';
 import { and, asc, count, desc, eq, isNotNull, ne } from 'drizzle-orm';
 import { DatabaseService } from '../database/database.service';
 import {
+  assistantBalances,
+  assistantSettings,
   platformInvoices,
   platformPayments,
   platformPlans,
@@ -92,6 +94,12 @@ export class SaasBillingController {
       fallback: (await tx.select({ f: tenantSettings.smsPlatformFallback }).from(tenantSettings).where(eq(tenantSettings.tenantId, s.tenantId)))[0]?.f ?? true,
     }));
     const sms = { ...balance, ownGateways: Number(smsRoute.own), platformFallback: smsRoute.fallback, minTopUpKes: MIN_SMS_TOPUP_KES };
+    // Assistant credit, so whoever pays NetPort sees it next to SMS credit (1 credit = KES 0.01).
+    const ai = await this.db.withTenant(s.tenantId, async (tx) => {
+      const [b] = await tx.select({ c: assistantBalances.balanceCredits }).from(assistantBalances).where(eq(assistantBalances.tenantId, s.tenantId));
+      const [st] = await tx.select({ m: assistantSettings.keyMode }).from(assistantSettings).where(eq(assistantSettings.tenantId, s.tenantId));
+      return { balanceKes: (b?.c ?? 0) / 100, keyMode: st?.m ?? 'managed', minTopUpKes: MIN_AI_TOPUP_KES };
+    });
     const receiving = await this.receivingSvc.getPublic(t.slug);
     const creditKes = await this.db.asSystem((tx) => this.invoicing.creditKes(tx, s.tenantId));
     const [planStarted] = await this.db.asSystem((tx) =>
@@ -167,6 +175,7 @@ export class SaasBillingController {
         creditAppliedKes: Number((i.billingBasis as { creditAppliedKes?: number } | null)?.creditAppliedKes ?? 0),
       })),
       sms,
+      ai,
       receiving,
       creditKes,
       /** On the free trial and no plan paid yet: show "choose a plan and pay". */

@@ -41,6 +41,7 @@ import { CustomerPackagesPanel } from "@/components/admin/customers/CustomerPack
 import { CustomerDevicesPanel } from "@/components/admin/customers/CustomerDevicesPanel";
 import { CustomerFieldsCard } from "@/components/admin/customers/CustomFields";
 import { MarketingConsentCard } from "@/components/admin/customers/MarketingConsentCard";
+import { CustomerKycCard } from "@/components/admin/customers/CustomerKycCard";
 import { CustomerLocationCard } from "@/components/admin/customers/CustomerLocationCard";
 import { CustomerUsageSection } from "@/components/admin/customers/CustomerUsageSection";
 import { CustomerFieldWorkPanel } from "@/components/admin/customers/CustomerFieldWorkPanel";
@@ -513,6 +514,7 @@ export default function AdminCustomerDetailPage() {
         canEdit={canEdit || canManageNetwork}
         canSeeMap={can("network.view")}
       />
+      <CustomerKycCard customerId={customer.id} kyc={customer.kyc} canEdit={canEdit} />
       <MarketingConsentCard customerId={customer.id} canEdit={canEdit} />
       <CustomerFieldsCard customerId={customer.id} values={customer.customFields ?? {}} externalRef={customer.externalRef} sourceSystem={customer.sourceSystem} canEdit={canEdit} />
 

@@ -1,6 +1,6 @@
 import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, MessageSquare, Receipt } from "lucide-react";
+import { AlertTriangle, Handshake, MessageSquare, Receipt } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatusBadge } from "@/components/ui/status-badge";
@@ -9,6 +9,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { PayNetPort } from "@/components/admin/billing/PayNetPort";
 import { PlanChooser } from "@/components/admin/billing/PlanChooser";
+import { PayAheadCard } from "@/components/admin/billing/PayAheadCard";
 import { useCheckoutReturn } from "@/components/admin/billing/useCheckoutReturn";
 import { PlanLimitsCard } from "@/components/admin/PlanLimits";
 import { adminApi } from "@/lib/admin-api";
@@ -25,7 +26,7 @@ const STATUS_LABEL: Record<string, string> = {
   purge_scheduled: "Suspended",
 };
 
-/** Billing → Plan & payments: what the ISP pays NetPort, paid right here. */
+/** Your NetPort account → Plan & billing: what the ISP pays NetPort, paid right here. */
 export default function AdminBillingPage() {
   const qc = useQueryClient();
   const session = useAuth((s) => s.session);
@@ -64,7 +65,7 @@ export default function AdminBillingPage() {
   return (
     <div className="space-y-6">
       <header className="space-y-1">
-        <h1 className="text-2xl font-semibold tracking-tight">Plan & payments</h1>
+        <h1 className="text-2xl font-semibold tracking-tight">Plan & billing</h1>
         <p className="text-sm text-muted-foreground">
           What you pay NetPort, paid here by M-Pesa, card or bank. Your customers' payments are separate and go straight to your own account.
         </p>
@@ -83,9 +84,22 @@ export default function AdminBillingPage() {
         </div>
       )}
 
+      {(tenant.customTerms || (tenant.customPriceActive && tenant.customPriceUntil)) && (
+        <section className="flex items-start gap-3 rounded-xl border border-primary/30 bg-primary/5 p-4 text-sm">
+          <Handshake className="mt-0.5 h-5 w-5 shrink-0 text-primary" aria-hidden />
+          <div>
+            <p className="font-semibold">Your agreement with NetPort{tenant.customPlanName ? `: ${tenant.customPlanName}` : ""}</p>
+            {tenant.customTerms && <p className="mt-1 whitespace-pre-wrap">{tenant.customTerms}</p>}
+            {tenant.customPriceActive && tenant.customPriceUntil && (
+              <p className="mt-1 text-muted-foreground">The agreed price runs until {formatDate(tenant.customPriceUntil)}; after that your plan's standard price applies.</p>
+            )}
+          </div>
+        </section>
+      )}
+
       <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Tile label="Plan">
-          <p className="text-lg font-semibold">{data.plan?.name ?? tenant.planTier}</p>
+          <p className="text-lg font-semibold">{tenant.customPlanName ?? data.plan?.name ?? tenant.planTier}</p>
           {tenant.pendingPlanTier && <p className="text-xs text-muted-foreground">Changes to {tenant.pendingPlanTier} at the end of the period</p>}
         </Tile>
         <Tile label="Status">
@@ -160,20 +174,23 @@ export default function AdminBillingPage() {
         {tenant.billingVolume && `. Customers above ${tenant.billingVolume.from.toLocaleString("en-KE")} cost ${formatKes(tenant.billingVolume.rateKes)} each`}. Billed on the 1st for the month before, excluding VAT.
       </p>
 
+      {!locked && !openInvoice && <PayAheadCard data={data} defaultPhone={defaultPhone} onPaid={refresh} />}
+
       <PlanLimitsCard />
 
       <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card p-5 shadow-xs">
         <div className="flex items-start gap-3">
           <MessageSquare className="mt-0.5 h-5 w-5 text-primary" aria-hidden />
           <div>
-            <h2 className="font-semibold">SMS credits</h2>
+            <h2 className="font-semibold">SMS & AI credits</h2>
             <p className="text-sm text-muted-foreground">
-              {sms.balanceSegments.toLocaleString("en-KE")} SMS left{sms.lowBalance ? ", running low" : ""}. Top up by amount and pay the same way.
+              {sms.balanceSegments.toLocaleString("en-KE")} SMS left{sms.lowBalance ? ", running low" : ""}
+              {data.ai.keyMode === "managed" ? `, ${formatKes(data.ai.balanceKes)} of AI assistant credit` : ""}. Top up by amount and pay the same way.
             </p>
           </div>
         </div>
         <Button asChild variant="outline">
-          <Link to="/admin/billing/sms">Top up SMS</Link>
+          <Link to="/admin/billing/sms">Top up credits</Link>
         </Button>
       </section>
 

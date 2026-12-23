@@ -18,11 +18,8 @@ import { errorMessage } from "@/lib/api";
 import { formatCurrency } from "@/lib/format";
 import { assistantApi, creditsToKes, type AssistantSettings, type AssistantSettingsPatch } from "@/lib/s9-api";
 import { cn } from "@/lib/utils";
-import { aiCreditForKes } from "@/lib/topup-bonus";
 import { adminApi } from "@/lib/admin-api";
 import { useAuth } from "@/stores/auth";
-import { PayNetPort } from "@/components/admin/billing/PayNetPort";
-import { useCheckoutReturn } from "@/components/admin/billing/useCheckoutReturn";
 
 const pct = (v: number | null) => (v === null ? "–" : `${Math.round(v * 100)}%`);
 
@@ -109,63 +106,14 @@ function CreditsCard({ s }: { s: AssistantSettings | undefined }) {
       ) : (
         <Skeleton className="mt-4 h-12 w-full" />
       )}
-      {low && <p className="mt-3 text-sm text-warning">Running low. Top up below so chats keep getting answered.</p>}
-      {s?.keyMode === "managed" && <AiTopUp />}
+      {low && <p className="mt-3 text-sm text-warning">Running low. Top up so chats keep getting answered.</p>}
+      {s?.keyMode === "managed" && (
+        <p className="mt-3 text-sm">
+          <Link to="/admin/billing/sms#ai" className="font-medium text-primary hover:underline">Top up assistant credit</Link>
+          <span className="text-muted-foreground"> in Your NetPort account → SMS & AI credits.</span>
+        </p>
+      )}
     </section>
-  );
-}
-
-const AI_QUICK = [500, 1000, 2000, 5000];
-
-/** Pay NetPort for assistant credit; it is added automatically once M-Pesa or the card payment confirms. */
-function AiTopUp() {
-  const qc = useQueryClient();
-  const { can } = useAdminPermissions();
-  const session = useAuth((st) => st.session);
-  const billing = useQuery({ queryKey: ["admin", "saas-billing"], queryFn: adminApi.getSaasBilling, enabled: can("billing.manage") });
-  useCheckoutReturn();
-  const [amount, setAmount] = useState("1000");
-  if (!can("billing.manage")) return <p className="mt-3 text-xs text-muted-foreground">Ask someone who manages billing to top up.</p>;
-  if (!billing.data) return null;
-  const kes = Math.floor(Number(amount) || 0);
-  const valid = kes >= 100;
-  const credit = aiCreditForKes(kes);
-  return (
-    <div className="mt-4 border-t border-border pt-4">
-      <h3 className="text-sm font-semibold">Top up</h3>
-      <div className="mt-2 flex flex-wrap items-end gap-3">
-        <div className="w-36">
-          <Label htmlFor="ai-amount">Amount (KES)</Label>
-          <Input id="ai-amount" className="mt-1" type="number" inputMode="numeric" min={100} value={amount} onChange={(e) => setAmount(e.target.value)} />
-        </div>
-        <div className="flex flex-wrap gap-2" role="group" aria-label="Quick amounts">
-          {AI_QUICK.map((q) => (
-            <Button key={q} type="button" size="sm" variant={kes === q ? "default" : "outline"} onClick={() => setAmount(String(q))}>
-              {q.toLocaleString("en-KE")}
-            </Button>
-          ))}
-        </div>
-      </div>
-      <p className="mt-2 text-sm text-muted-foreground" aria-live="polite">
-        {valid
-          ? <>You get <b className="text-foreground">{formatCurrency(credit.worthKes)}</b> of assistant credit{credit.bonusKes > 0 ? ` (includes ${credit.bonusPct}% extra)` : kes < 2_000 ? ". KES 2,000 or more gets 2% extra, 5,000 gets 5%, 10,000 gets 8%" : ""}.</>
-          : "The smallest top-up is KES 100."}
-      </p>
-      <div className="mt-3">
-        <PayNetPort
-          key={kes}
-          amountKes={kes}
-          receiving={billing.data.receiving}
-          accountHint="AICREDITS"
-          defaultPhone={session?.user.phone?.replace(/^254/, "0") ?? ""}
-          disabled={!valid}
-          checkout={() => adminApi.checkoutAiCredits(kes)}
-          stk={(phone) => adminApi.stkAiCredits({ amountKes: kes, phone })}
-          claim={(provider, reference) => adminApi.claimAiCredits({ amountKes: kes, provider, reference })}
-          onPaid={() => void qc.invalidateQueries({ queryKey: ["assistant-settings"] })}
-        />
-      </div>
-    </div>
   );
 }
 

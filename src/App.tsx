@@ -104,6 +104,8 @@ const AdminCompliancePage = lazy(() => import("@/pages/admin/AdminCompliancePage
 const AdminRouterUpdatesPage = lazy(() => import("@/pages/admin/AdminRouterUpdatesPage"));
 const AdminInboxPage = lazy(() => import("@/pages/admin/AdminInboxPage"));
 const AdminAssistantPage = lazy(() => import("@/pages/admin/AdminAssistantPage"));
+const AdminIpAddressesPage = lazy(() => import("@/pages/admin/AdminIpAddressesPage"));
+const AdminNetportFeedbackPage = lazy(() => import("@/pages/admin/AdminNetportFeedbackPage"));
 const AdminDocsPage = lazy(() => import("@/pages/admin/AdminDocsPage"));
 const AdminBillingPage = lazy(() => import("@/pages/admin/AdminBillingPage"));
 const AdminSmsCreditsPage = lazy(() => import("@/pages/admin/AdminSmsCreditsPage"));
@@ -321,6 +323,8 @@ const App = () => (
                 <Route path="data" element={<PermissionRoute any permission={["settings.manage", "customers.edit", "plans.manage", "vouchers.manage", "campaigns.manage"]}><AdminDataPage /></PermissionRoute>} />
                 <Route path="whats-new" element={<WhatsNewPage />} />
                 <Route path="docs" element={<AdminDocsPage />} />
+                <Route path="ip-addresses" element={<PermissionRoute permission="network.view"><AdminIpAddressesPage /></PermissionRoute>} />
+                <Route path="feedback-to-netport" element={<AdminNetportFeedbackPage />} />
                 <Route path="docs/:slug" element={<AdminDocsPage />} />
               </Route>
 

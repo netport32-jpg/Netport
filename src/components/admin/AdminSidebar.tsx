@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
-import { ChevronRight, LogOut } from "lucide-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ChevronRight, LogOut, Star } from "lucide-react";
 import {
-  Sidebar, SidebarContent, SidebarGroup, SidebarGroupContent, SidebarMenu, SidebarMenuButton, SidebarMenuItem,
+  Sidebar, SidebarContent, SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarMenu, SidebarMenuButton, SidebarMenuItem,
   SidebarMenuSub, SidebarMenuSubItem, SidebarHeader, SidebarFooter, useSidebar,
 } from "@/components/ui/sidebar";
 import { Button } from "@/components/ui/button";
@@ -14,7 +14,10 @@ import { cn } from "@/lib/utils";
 import { useAdminPermissions } from "@/components/admin/useAdminPermissions";
 import { inboxApi } from "@/lib/s9-api";
 import { useBranding } from "@/hooks/use-branding";
-import { ADMIN_NAV, activeLink, type NavLink, type NavSection } from "./admin-nav";
+import { ADMIN_NAV, ALL_NAV_LINKS, NETPORT_NAV, activeLink, type NavLink, type NavSection } from "./admin-nav";
+import { navPinsApi } from "@/lib/netport-feedback-api";
+
+const MAX_PINS = 6;
 
 const OPEN_KEY = "netport-admin-nav-open";
 
@@ -37,14 +40,33 @@ export function AdminSidebar() {
 
   const allowed = (l: { perm?: NavLink["perm"] }) =>
     !l.perm || (permissionsReady && (Array.isArray(l.perm) ? canAny(l.perm) : can(l.perm)));
-  const sections = ADMIN_NAV.map((s) => ({ ...s, items: s.items?.filter(allowed) })).filter(
-    (s) => (s.items ? s.items.length > 0 : allowed(s)),
-  );
+  const visible = (nav: NavSection[]) =>
+    nav.map((s) => ({ ...s, items: s.items?.filter(allowed) })).filter((s) => (s.items ? s.items.length > 0 : allowed(s)));
+  const sections = visible(ADMIN_NAV);
+  const netport = visible(NETPORT_NAV);
+  const everySection = [...sections, ...netport];
   const current = activeLink(pathname, [
-    ...sections.flatMap((s) => s.items ?? []),
-    ...sections.filter((s) => s.to).map((s) => ({ to: s.to!, label: s.label })),
+    ...everySection.flatMap((s) => s.items ?? []),
+    ...everySection.filter((s) => s.to).map((s) => ({ to: s.to!, label: s.label })),
   ]);
-  const currentSection = sections.find((s) => s.to === current?.to || s.items?.some((i) => i.to === current?.to))?.id;
+  const currentSection = everySection.find((s) => s.to === current?.to || s.items?.some((i) => i.to === current?.to))?.id;
+
+  // Pinned shortcuts: this person's own, saved to their account so they follow them to any device.
+  const qc = useQueryClient();
+  const pinsQ = useQuery({ queryKey: ["nav-pins"], queryFn: navPinsApi.get, enabled: !!session && !session.support, staleTime: Infinity });
+  const pins = pinsQ.data?.pins ?? [];
+  const savePins = useMutation({
+    mutationFn: navPinsApi.set,
+    onMutate: (next) => qc.setQueryData(["nav-pins"], { pins: next }),
+    onSuccess: (d) => qc.setQueryData(["nav-pins"], d),
+    onError: () => void qc.invalidateQueries({ queryKey: ["nav-pins"] }),
+  });
+  const pinned = pins.map((to) => ALL_NAV_LINKS.find((l) => l.to === to)).filter((l): l is NavLink => !!l && allowed(l));
+  const canPin = !!session && !session.support;
+  const togglePin = (to: string) => {
+    if (pins.includes(to)) savePins.mutate(pins.filter((p) => p !== to));
+    else if (pins.length < MAX_PINS) savePins.mutate([...pins, to]);
+  };
 
   // Open sections are remembered; the one holding the current page always opens.
   const [open, setOpen] = useState<string[]>(() => {
@@ -126,19 +148,20 @@ export function AdminSidebar() {
             {items.map((l) => {
               const active = current?.to === l.to;
               return (
-                <SidebarMenuSubItem key={l.to}>
+                <SidebarMenuSubItem key={l.to} className="group/pin relative">
                   <Link
                     to={l.to}
                     onClick={close}
                     aria-current={active ? "page" : undefined}
                     className={cn(
-                      "flex items-center rounded-md px-2.5 py-1.5 text-[13.5px] transition-colors",
+                      "flex items-center rounded-md px-2.5 py-1.5 pr-7 text-[13.5px] transition-colors",
                       active ? "bg-sidebar-accent font-semibold text-foreground" : "text-sidebar-foreground hover:bg-sidebar-accent",
                     )}
                   >
                     <span className="truncate">{l.label}</span>
                     {l.to === "/admin/inbox" && <WaitingBadge collapsed={false} />}
                   </Link>
+                  {canPin && <PinButton pinned={pins.includes(l.to)} full={pins.length >= MAX_PINS} label={l.label} onClick={() => togglePin(l.to)} />}
                 </SidebarMenuSubItem>
               );
             })}
@@ -166,6 +189,31 @@ export function AdminSidebar() {
       </SidebarHeader>
 
       <SidebarContent className="bg-sidebar">
+        {pinned.length > 0 && (
+          <SidebarGroup className="pb-0">
+            {!collapsed && <SidebarGroupLabel className="text-[10px] font-bold uppercase tracking-wider text-sidebar-foreground/70">Pinned</SidebarGroupLabel>}
+            <SidebarGroupContent>
+              <nav aria-label="Pinned shortcuts">
+                <SidebarMenu>
+                  {pinned.map((l) => {
+                    const active = current?.to === l.to;
+                    return (
+                      <SidebarMenuItem key={l.to} className="group/pin relative">
+                        <SidebarMenuButton asChild tooltip={l.label}>
+                          <Link to={l.to} onClick={close} aria-current={active ? "page" : undefined} className={cn(rowClass(active), "pr-7")}>
+                            <Star className={cn("h-[18px] w-[18px] shrink-0 fill-current", active ? "text-primary" : "text-warning")} strokeWidth={2} />
+                            {!collapsed && <span className="truncate">{l.label}</span>}
+                          </Link>
+                        </SidebarMenuButton>
+                        {!collapsed && canPin && <PinButton pinned full={false} label={l.label} onClick={() => togglePin(l.to)} />}
+                      </SidebarMenuItem>
+                    );
+                  })}
+                </SidebarMenu>
+              </nav>
+            </SidebarGroupContent>
+          </SidebarGroup>
+        )}
         <SidebarGroup>
           <SidebarGroupContent>
             <nav aria-label="Admin">
@@ -173,6 +221,18 @@ export function AdminSidebar() {
             </nav>
           </SidebarGroupContent>
         </SidebarGroup>
+        {netport.length > 0 && (
+          <SidebarGroup className="mt-auto border-t border-sidebar-border">
+            {!collapsed && (
+              <SidebarGroupLabel className="text-[10px] font-bold uppercase tracking-wider text-sidebar-foreground/70">Your NetPort account</SidebarGroupLabel>
+            )}
+            <SidebarGroupContent>
+              <nav aria-label="Your NetPort account">
+                <SidebarMenu>{netport.map(renderSection)}</SidebarMenu>
+              </nav>
+            </SidebarGroupContent>
+          </SidebarGroup>
+        )}
       </SidebarContent>
       <SidebarFooter className="border-t border-sidebar-border bg-sidebar p-3">
         {collapsed ? (
@@ -184,12 +244,12 @@ export function AdminSidebar() {
             <div className="grid h-8 w-8 place-items-center rounded-full bg-primary text-primary-foreground text-xs font-bold">
               {session?.user.fullName?.charAt(0) ?? "?"}
             </div>
-            <div className="min-w-0 flex-1">
+            <Link to="/admin/security" onClick={close} className="min-w-0 flex-1 rounded-md hover:underline" title="Your sign-in and two-step verification">
               <p className="truncate text-xs font-semibold text-sidebar-foreground">{session?.user.fullName}</p>
               <p className="truncate text-[10px] text-sidebar-foreground/75">
-                {session?.staffRoles.map((r) => r.name).join(", ") || session?.tenant?.name}
+                {session?.staffRoles.map((r) => r.name).join(", ") || session?.tenant?.name} · Your sign-in
               </p>
-            </div>
+            </Link>
             <Button variant="ghost" size="icon" onClick={handleLogout} className="h-7 w-7 text-sidebar-foreground hover:bg-sidebar-accent">
               <LogOut className="h-3.5 w-3.5" />
             </Button>
@@ -197,5 +257,26 @@ export function AdminSidebar() {
         )}
       </SidebarFooter>
     </Sidebar>
+  );
+}
+
+/** The star beside a menu link: pin it to the top of the sidebar, or unpin it. */
+function PinButton({ pinned, full, label, onClick }: { pinned: boolean; full: boolean; label: string; onClick: () => void }) {
+  const disabled = !pinned && full;
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      aria-pressed={pinned}
+      aria-label={pinned ? `Unpin ${label}` : `Pin ${label} to the top`}
+      title={disabled ? `Up to ${MAX_PINS} shortcuts` : pinned ? "Unpin" : "Pin to the top"}
+      className={cn(
+        "absolute right-1 top-1/2 grid h-6 w-6 -translate-y-1/2 place-items-center rounded text-sidebar-foreground/60 transition-opacity hover:text-warning focus-visible:opacity-100 disabled:cursor-not-allowed",
+        pinned ? "opacity-100 text-warning" : "opacity-0 group-hover/pin:opacity-100",
+      )}
+    >
+      <Star className={cn("h-3.5 w-3.5", pinned && "fill-current")} />
+    </button>
   );
 }
