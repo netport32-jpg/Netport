@@ -85,7 +85,7 @@ export class DataExportService {
     entries.unshift({
       name: 'README.txt',
       data: [
-        `NetPort data export for ${String(tenant?.name ?? 'your workspace')}, made ${new Date().toISOString()}.`,
+        `NetPort data export for ${typeof tenant?.name === 'string' ? tenant.name : 'your workspace'}, made ${new Date().toISOString()}.`,
         '',
         'Each file is one table, as CSV (UTF-8, comma separated, first row = column names).',
         'Dates are in UTC (ISO 8601). Amounts are in KES unless a column says otherwise.',
@@ -96,7 +96,7 @@ export class DataExportService {
       ].join('\r\n'),
     });
     this.logger.log({ tenantId, tables: entries.length - 2, rows: total }, 'Data export built');
-    return { filename: `netport-export-${String(tenant?.slug ?? tenantId)}-${stamp}.zip`, zip: buildZip(entries), tables: entries.length - 2, rows: total };
+    return { filename: `netport-export-${typeof tenant?.slug === 'string' ? tenant.slug : tenantId}-${stamp}.zip`, zip: buildZip(entries), tables: entries.length - 2, rows: total };
   }
 
   private toCsv(rows: Row[]): string {

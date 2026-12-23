@@ -48,6 +48,54 @@ export const dialog360 = {
       wrap(err, '360dialog');
     }
   },
+
+  async createTemplate(apiKey: string, t: Record<string, unknown>): Promise<{ id: string | null; status: string }> {
+    try {
+      const { data } = await axios.post<{ id?: string; status?: string }>(`${D360_BASE}/v1/configs/templates`, t, { headers: { 'D360-API-KEY': apiKey }, timeout: TIMEOUT_MS });
+      return { id: data.id ?? null, status: data.status ?? 'PENDING' };
+    } catch (err) {
+      wrap(err, '360dialog');
+    }
+  },
+
+  async listTemplates(apiKey: string): Promise<{ name: string; language: string; status: string; id?: string; rejected_reason?: string }[]> {
+    try {
+      const { data } = await axios.get<{ waba_templates?: { name: string; language: string; status: string; id?: string; rejected_reason?: string }[] }>(`${D360_BASE}/v1/configs/templates`, {
+        headers: { 'D360-API-KEY': apiKey },
+        params: { limit: 250 },
+        timeout: TIMEOUT_MS,
+      });
+      return data.waba_templates ?? [];
+    } catch (err) {
+      wrap(err, '360dialog');
+    }
+  },
+
+  async sendTemplate(apiKey: string, to: string, template: Record<string, unknown>): Promise<string | null> {
+    try {
+      const { data } = await axios.post<{ messages?: { id: string }[] }>(
+        `${D360_BASE}/messages`,
+        { messaging_product: 'whatsapp', recipient_type: 'individual', to, type: 'template', template },
+        { headers: { 'D360-API-KEY': apiKey }, timeout: TIMEOUT_MS },
+      );
+      return data.messages?.[0]?.id ?? null;
+    } catch (err) {
+      wrap(err, '360dialog');
+    }
+  },
+
+  async sendInteractive(apiKey: string, to: string, interactive: Record<string, unknown>): Promise<string | null> {
+    try {
+      const { data } = await axios.post<{ messages?: { id: string }[] }>(
+        `${D360_BASE}/messages`,
+        { messaging_product: 'whatsapp', recipient_type: 'individual', to, type: 'interactive', interactive },
+        { headers: { 'D360-API-KEY': apiKey }, timeout: TIMEOUT_MS },
+      );
+      return data.messages?.[0]?.id ?? null;
+    } catch (err) {
+      wrap(err, '360dialog');
+    }
+  },
 };
 
 const twilioAuth = (sid: string, token: string) => ({ username: sid, password: token });
@@ -61,6 +109,22 @@ export const twilioWa = {
         timeout: TIMEOUT_MS,
       });
       return { friendlyName: data.friendly_name ?? null };
+    } catch (err) {
+      wrap(err, 'Twilio');
+    }
+  },
+
+  /** A template approved in Twilio (Content API): ContentSid plus {"1": "..."} variables. */
+  async sendContent(accountSid: string, authToken: string, from: string, to: string, contentSid: string, values: string[]): Promise<string | null> {
+    const vars = Object.fromEntries(values.map((v, i) => [String(i + 1), v]));
+    const form = new URLSearchParams({ From: `whatsapp:${from}`, To: `whatsapp:+${to.replace(/^\+/, '')}`, ContentSid: contentSid, ContentVariables: JSON.stringify(vars) });
+    try {
+      const { data } = await axios.post<{ sid?: string }>(`https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(accountSid)}/Messages.json`, form.toString(), {
+        auth: twilioAuth(accountSid, authToken),
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        timeout: TIMEOUT_MS,
+      });
+      return data.sid ?? null;
     } catch (err) {
       wrap(err, 'Twilio');
     }

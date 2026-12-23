@@ -5,6 +5,7 @@ import { JobsModule } from '../jobs/jobs.module';
 import { PaymentsModule } from '../payments/payments.module';
 import { TicketsModule } from '../tickets/tickets.module';
 import { WhatsappService } from '../whatsapp/whatsapp.service';
+import { WaTemplatesController } from '../whatsapp/wa-templates.controller';
 import {
   AssistantSettingsController,
   InboxController,
@@ -27,7 +28,7 @@ import { WhatsappWebhookController } from './whatsapp-webhook.controller';
 @Global()
 @Module({
   imports: [CustomersModule, PaymentsModule, TicketsModule, JobsModule],
-  controllers: [KnowledgeController, AssistantSettingsController, WhatsappController, InboxController, MyAssistantController, PlatformAssistantController, WhatsappWebhookController],
+  controllers: [KnowledgeController, AssistantSettingsController, WhatsappController, InboxController, MyAssistantController, PlatformAssistantController, WhatsappWebhookController, WaTemplatesController],
   providers: [
     AssistantService,
     AssistantCreditsService,

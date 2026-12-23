@@ -15,6 +15,36 @@ export interface ReleaseNote {
 
 export const RELEASES: ReleaseNote[] = [
   {
+    id: '2026-12-netport-account-pause-ipam-whatsapp',
+    date: '2026-12-23T12:00:00+03:00',
+    title: 'Clearer menu, pause plans, IP addresses, WhatsApp menu and notices, your data',
+    audience: 'isp',
+    items: [
+      { text: 'The menu now keeps your own business apart from your NetPort account. Settings is only your own setup; your NetPort bill, SMS & AI credits, ideas for NetPort and help sit together at the bottom under Your NetPort account. Overview is now called Today.' },
+      { text: 'Pin the pages you use most: hover a menu link and click the star. Up to 6, and they follow you to any device.' },
+      { text: 'Customers can pause their plan for a holiday and keep the days they paid for, restart their router, and test their speed. Each is off until you turn it on; staff can always pause from the customer page.', link: '/admin/settings' },
+      { text: 'Network → IP addresses: your address blocks, who has which static IP, the next free one, and warnings for duplicates.', link: '/admin/ip-addresses' },
+      { text: 'Record a customer\'s ID document. The number is stored encrypted, only the last 4 show, and seeing the whole number is logged.' },
+      { text: 'WhatsApp welcome menu: customers who say "hi" get buttons. Fixed replies and "talk to a person" use no AI credit.', link: '/admin/assistant' },
+      { text: 'Receipts and reminders on WhatsApp first, SMS only as the fallback: get each notice approved by Meta once from Message templates.', link: '/admin/templates' },
+      { text: 'Download all your data as spreadsheets, and bring back customers, packages, promo codes or campaigns deleted by mistake (customers within 30 days).', link: '/admin/data' },
+      { text: 'Pay NetPort 3, 6 or 12 months ahead and save (12 months for the price of 10). Send us ideas or report a problem from Ideas for NetPort; we reply there and by email.', link: '/admin/billing' },
+    ],
+  },
+  {
+    id: '2026-12-platform-roles-insights',
+    date: '2026-12-23T12:00:00+03:00',
+    title: 'Team roles, ISP diagnostics, money view, deals with an end date, ISP feedback',
+    audience: 'platform',
+    items: [
+      { text: 'Invite colleagues as Finance, Support or Read-only instead of full owners; only owners change the team, prices and providers.', link: '/platform/team' },
+      { text: 'Each ISP has a Diagnose button (failed SMS, payments, callbacks, router commands, assistant errors, routers offline) and an owner-only full export.', link: '/platform/tenants' },
+      { text: 'The overview shows credits sold but not yet used, cash by month and sign-ups to paying.' },
+      { text: 'An agreed price can end on a date, and can carry a private plan name and terms the ISP sees.', link: '/platform/tenants' },
+      { text: 'Ideas and problems from ISPs land in ISP feedback; replying emails the person who wrote it.', link: '/platform/feedback' },
+    ],
+  },
+  {
     id: '2026-12-credits-whatsapp-providers',
     date: '2026-12-23T09:00:00+03:00',
     title: 'Cheaper SMS, buy assistant credit yourself, WhatsApp through 360dialog or Twilio',

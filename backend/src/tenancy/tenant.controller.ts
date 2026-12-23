@@ -78,6 +78,7 @@ const configSchema = z
         enableSmsRenewals: z.boolean().optional(),
         enableInApp: z.boolean().optional(),
         channelOrder: z.array(z.enum(['in_app', 'sms'])).min(1).max(2).optional(),
+        whatsappFirst: z.boolean().optional(),
       })
       .strict()
       .optional(),

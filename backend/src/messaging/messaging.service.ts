@@ -1,3 +1,4 @@
+import { WaTemplatesService } from '../whatsapp/wa-templates.service';
 import { randomUUID } from 'node:crypto';
 import { Injectable, Logger } from '@nestjs/common';
 import { and, eq } from 'drizzle-orm';
@@ -35,6 +36,8 @@ export interface CustomerNotice {
   smsBody?: string;
   /** Billing class for prepaid debit (default lifecycle). */
   messageClass?: DeliveryMessageClass;
+  /** Try this notice as an approved WhatsApp template first when the ISP turned that on. */
+  whatsapp?: { eventKey: string; vars: TemplateVars };
 }
 
 export interface TemplatedNotice {
@@ -97,6 +100,7 @@ export class MessagingService {
     private readonly db: DatabaseService,
     private readonly templates: TemplatesService,
     private readonly credits: MessagingCreditsService,
+    private readonly waTemplates: WaTemplatesService,
   ) {}
 
   /**
@@ -226,6 +230,20 @@ export class MessagingService {
       if (existing) return false;
     }
 
+    // WhatsApp first (the ISP's own number, approved template); SMS stays the fallback.
+    if (n.whatsapp && n.smsTo) {
+      const p = respect ? prefs : await this.loadPrefs(n.tenantId);
+      if (p.whatsappFirst) {
+        const sent = await this.waTemplates
+          .sendNotice(n.tenantId, n.whatsapp.eventKey, n.smsTo, n.whatsapp.vars)
+          .catch((err: Error) => {
+            this.logger.warn({ tenantId: n.tenantId, eventKey: n.whatsapp?.eventKey, err: err.message }, 'WhatsApp notice failed; falling back to SMS');
+            return null;
+          });
+        if (sent) return wantInApp ? inserted || !n.dedupeKey : true;
+      }
+    }
+
     if (wantSms && n.smsTo) {
       await this.queueSms(n.smsTo, n.smsBody ?? `${n.title}: ${n.body}`, {
         jobId: n.dedupeKey ? `sms:${n.dedupeKey}` : undefined,
@@ -260,6 +278,7 @@ export class MessagingService {
       smsTo: n.smsTo,
       respectPrefs: n.respectPrefs,
       messageClass: n.messageClass ?? 'lifecycle',
+      whatsapp: { eventKey: n.eventKey, vars: n.vars },
     });
   }
 

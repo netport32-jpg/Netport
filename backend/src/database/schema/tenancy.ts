@@ -120,6 +120,8 @@ export interface NotificationPrefs {
   enableInApp: boolean;
   /** Preferred delivery order when both channels are enabled. */
   channelOrder: NotifyChannel[];
+  /** Send notices on WhatsApp (approved templates) first; SMS only when WhatsApp can't be used. */
+  whatsappFirst?: boolean;
 }
 
 /** New tenants start with SMS renewals off until prepaid credits are funded. */

@@ -8,6 +8,7 @@ import { VercelDomainsService } from './tenancy/vercel-domains.service';
 import { TenantResolver } from './tenancy/tenant-resolver.service';
 import { MessagingCreditsService } from './messaging/messaging-credits.service';
 import { MessagingService } from './messaging/messaging.service';
+import { WaTemplatesService } from './whatsapp/wa-templates.service';
 import { TemplatesService } from './messaging/templates.service';
 import { SmsGatewayClient } from './messaging/gateways/gateway.client';
 import { SmsRouter } from './messaging/gateways/sms-router.service';
@@ -33,6 +34,7 @@ import { BullQueueService, InMemoryQueueService, QueueService } from './queues/q
     PlatformSmsService,
     ConsentService,
     MessagingService,
+    WaTemplatesService,
     { provide: SmsSender, useFactory: smsSenderFromEnv },
     { provide: EmailSender, useFactory: emailSenderFromEnv },
     { provide: QueueService, useClass: isTest ? InMemoryQueueService : BullQueueService },
@@ -51,6 +53,7 @@ import { BullQueueService, InMemoryQueueService, QueueService } from './queues/q
     PlatformSmsService,
     ConsentService,
     MessagingService,
+    WaTemplatesService,
     SmsSender,
     EmailSender,
     QueueService,

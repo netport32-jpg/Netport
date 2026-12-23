@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from "react";
+import { WhatsappNoticesSection } from "@/components/admin/WhatsappNoticesSection";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FileText, Eye, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -164,6 +165,8 @@ export default function AdminTemplatesPage() {
           </Button>
         )}
       </header>
+
+      <WhatsappNoticesSection canEdit={canEdit} />
 
       {isLoading ? (
         <div className="space-y-3">{Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-24 rounded-xl" />)}</div>

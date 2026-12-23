@@ -13,6 +13,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { WhatsappConnectCard } from "@/components/admin/WhatsappConnectCard";
 import { KnowledgeCard } from "@/components/admin/assistant/KnowledgeCard";
+import { WelcomeMenuCard } from "@/components/admin/assistant/WelcomeMenuCard";
 import { useAdminPermissions } from "@/components/admin/useAdminPermissions";
 import { errorMessage } from "@/lib/api";
 import { formatCurrency } from "@/lib/format";
@@ -61,6 +62,7 @@ export default function AdminAssistantPage() {
           ) : (
             <SettingsForm initial={settings.data} canManage={canManage} />
           )}
+          {settings.data && <WelcomeMenuCard s={settings.data} canManage={canManage} />}
           <KnowledgeCard canManage={canManage} />
         </div>
         <div className="space-y-6">

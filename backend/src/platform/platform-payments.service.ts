@@ -773,7 +773,7 @@ export class PlatformPaymentsService {
   /** Months paid ahead become credit (more than was paid), taken off each monthly bill. */
   private async recordPrepay(p: PaymentRow) {
     const months = Number((p.raw as { months?: number } | null)?.months ?? 0);
-    const planTier = ((p.raw as { planTier?: TenantPlanTier } | null)?.planTier ?? 'starter') as TenantPlanTier;
+    const planTier: TenantPlanTier = (p.raw as { planTier?: TenantPlanTier } | null)?.planTier ?? 'starter';
     const [plan] = await this.db.asSystem((tx) => tx.select({ name: platformPlans.name }).from(platformPlans).where(eq(platformPlans.id, planTier)).limit(1));
     const inv = await this.invoicing.recordAdvance({
       tenantId: p.tenantId,

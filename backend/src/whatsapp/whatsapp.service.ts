@@ -9,6 +9,7 @@ import { DatabaseService } from '../database/database.service';
 import { whatsappConnections } from '../database/schema';
 import { GraphClient, GraphError } from './graph.client';
 import { dialog360, twilioWa } from './providers';
+import { choicesAsText, interactivePayload, type InteractiveChoice } from './interactive';
 import type { WhatsappProvider } from '../database/schema';
 
 export interface ConnectInput {
@@ -197,16 +198,32 @@ export class WhatsappService {
 
   /** Sends a text reply from the ISP's number; returns the WhatsApp message id. */
   async sendText(tenantId: string, to: string, body: string): Promise<string | null> {
+    return this.send(tenantId, to, body, null);
+  }
+
+  /**
+   * Reply buttons or a list (Meta and 360dialog). Twilio needs pre-approved Content templates for
+   * buttons, so there the same choices go as a numbered text list.
+   */
+  async sendChoices(tenantId: string, to: string, body: string, choices: InteractiveChoice[]): Promise<string | null> {
+    return this.send(tenantId, to, choicesAsText(body, choices), interactivePayload(body, choices));
+  }
+
+  private async send(tenantId: string, to: string, body: string, interactive: Record<string, unknown> | null): Promise<string | null> {
     const [c] = await this.db.withTenant(tenantId, (tx) => tx.select().from(whatsappConnections).where(eq(whatsappConnections.tenantId, tenantId)));
     if (!c) throw unprocessable('WHATSAPP_NOT_CONNECTED', 'WhatsApp is not connected');
     try {
       const secret = decryptSecret(c.tokenEnc, tenantId);
       const id =
         c.provider === 'dialog360'
-          ? await dialog360.sendText(secret, to, body)
+          ? interactive
+            ? await dialog360.sendInteractive(secret, to, interactive)
+            : await dialog360.sendText(secret, to, body)
           : c.provider === 'twilio'
             ? await twilioWa.sendText(c.config.accountSid, secret, c.config.fromNumber, to, body)
-            : await this.graph().sendText(c.phoneNumberId, secret, to, body);
+            : interactive
+              ? await this.graph().sendInteractive(c.phoneNumberId, secret, to, interactive)
+              : await this.graph().sendText(c.phoneNumberId, secret, to, body);
       if (c.status !== 'connected') {
         await this.db.withTenant(tenantId, (tx) => tx.update(whatsappConnections).set({ status: 'connected', lastError: null }).where(eq(whatsappConnections.tenantId, tenantId)));
       }

@@ -9,7 +9,7 @@ import type { PlatformOwnerPrincipal } from '../common/principal';
 type Row = Record<string, unknown>;
 const rowsOf = (r: unknown): Row[] => ((r as { rows?: Row[] }).rows ?? (r as Row[]));
 const num = (v: unknown) => Number(v ?? 0);
-const iso = (v: unknown) => (v instanceof Date ? v.toISOString() : v ? String(v) : null);
+const iso = (v: unknown) => (v instanceof Date ? v.toISOString() : typeof v === 'string' && v ? v : null);
 
 /**
  * The owner's view across ISPs: what's going wrong inside one ISP, money owed in service

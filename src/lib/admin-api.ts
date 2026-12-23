@@ -214,6 +214,8 @@ export interface NotificationPrefs {
   enableSmsRenewals: boolean;
   enableInApp: boolean;
   channelOrder: ("in_app" | "sms")[];
+  /** Notices go on WhatsApp first (approved templates), SMS only as the fallback. */
+  whatsappFirst?: boolean;
 }
 
 /** GET/PATCH /tenant/config */

@@ -84,6 +84,43 @@ export class GraphClient {
     );
     return d.messages?.[0]?.id ?? null;
   }
+
+  /** Message templates live on the WhatsApp Business Account (WABA). */
+  async createTemplate(wabaId: string, token: string, t: Record<string, unknown>): Promise<{ id: string; status: string }> {
+    return this.call(() => this.http.post<{ id: string; status: string }>(`/${encodeURIComponent(wabaId)}/message_templates`, t, { headers: { Authorization: `Bearer ${token}` } }));
+  }
+
+  async listTemplates(wabaId: string, token: string, name: string): Promise<{ name: string; language: string; status: string; id: string; rejected_reason?: string }[]> {
+    const d = await this.call(() =>
+      this.http.get<{ data?: { name: string; language: string; status: string; id: string; rejected_reason?: string }[] }>(`/${encodeURIComponent(wabaId)}/message_templates`, {
+        params: { name, fields: 'name,language,status,id,rejected_reason', limit: 50 },
+        headers: { Authorization: `Bearer ${token}` },
+      }),
+    );
+    return d.data ?? [];
+  }
+
+  async sendTemplate(phoneNumberId: string, token: string, to: string, template: Record<string, unknown>): Promise<string | null> {
+    const d = await this.call(() =>
+      this.http.post<{ messages?: { id: string }[] }>(
+        `/${encodeURIComponent(phoneNumberId)}/messages`,
+        { messaging_product: 'whatsapp', recipient_type: 'individual', to, type: 'template', template },
+        { headers: { Authorization: `Bearer ${token}` } },
+      ),
+    );
+    return d.messages?.[0]?.id ?? null;
+  }
+
+  async sendInteractive(phoneNumberId: string, token: string, to: string, interactive: Record<string, unknown>): Promise<string | null> {
+    const d = await this.call(() =>
+      this.http.post<{ messages?: { id: string }[] }>(
+        `/${encodeURIComponent(phoneNumberId)}/messages`,
+        { messaging_product: 'whatsapp', recipient_type: 'individual', to, type: 'interactive', interactive },
+        { headers: { Authorization: `Bearer ${token}` } },
+      ),
+    );
+    return d.messages?.[0]?.id ?? null;
+  }
 }
 
 /** X-Hub-Signature-256: HMAC-SHA256 of the exact request bytes with the app secret. */

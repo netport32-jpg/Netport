@@ -1,6 +1,8 @@
 import { EntitlementsService } from '../entitlements/entitlements.service';
 import type Anthropic from '@anthropic-ai/sdk';
 import { Injectable, Logger } from '@nestjs/common';
+import { choicesAsText, type InteractiveChoice } from '../whatsapp/interactive';
+import { isGreeting, menuChoices, menuIsLive, pickedItem } from './welcome-menu';
 import { and, asc, desc, eq, gt, inArray, isNull, lt, ne, or, sql, type SQL } from 'drizzle-orm';
 import { badRequest, conflict, notFound, unprocessable } from '../common/errors';
 import { runForTenant } from '../common/context';
@@ -22,6 +24,7 @@ import {
   type AssistantAuthor,
   type AssistantChannel,
   type ConversationStatus,
+  type WelcomeMenu,
 } from '../database/schema';
 import { QUEUES, QueueService } from '../queues/queue.service';
 import { fmtDateTime } from '../usage/documents';
@@ -89,6 +92,9 @@ export function unansweredToolResults(history: Anthropic.Beta.BetaMessageParam[]
     .map((b) => ({ type: 'tool_result', tool_use_id: b.id, is_error: true, content: JSON.stringify({ error: 'INTERRUPTED', message: 'This was interrupted; its outcome is unknown. Check before repeating it.' }) }));
 }
 
+/** Used when the ISP turned the welcome menu on without writing its own greeting. */
+const DEFAULT_GREETING = 'Hello! How can we help you today? Pick an option below.';
+
 const CANNED = {
   handoff: "I've passed this to a colleague, who will reply here shortly.",
   error: "Sorry, something went wrong on our side. A colleague will reply here shortly.",
@@ -123,6 +129,7 @@ export interface SettingsPatch {
   monthlyCapCredits?: number | null;
   conversationCapCredits?: number;
   retentionDays?: number;
+  welcomeMenu?: WelcomeMenu;
 }
 
 /** Models an ISP may pick. A model joins this list only after the agent eval (§19.2). */
@@ -192,6 +199,7 @@ export class AssistantService {
       monthlyCapCredits: s.monthlyCapCredits,
       conversationCapCredits: s.conversationCapCredits,
       retentionDays: s.retentionDays,
+      welcomeMenu: s.welcomeMenu,
       model: modelFor(s),
       models: eligibleModels(),
       providers: AI_PROVIDER_IDS.map((id) => {
@@ -320,11 +328,34 @@ export class AssistantService {
       await tx.insert(assistantMessages).values({ tenantId: input.tenantId, conversationId: conv.id, seq: bumped.lastSeq, author: 'customer', body: text, externalId: input.externalId ?? null });
       const s = await this.settingsRow(tx, input.tenantId);
       const answers = s.enabled && (input.channel === 'whatsapp' ? s.answerWhatsapp : s.answerApp);
+      // The ISP's welcome menu answers greetings and fixed choices on WhatsApp without the AI.
+      const menu = input.channel === 'whatsapp' && bumped.status === 'agent' && menuIsLive(s.welcomeMenu) ? s.welcomeMenu : null;
+      if (menu) {
+        if (isGreeting(text)) return { conv: bumped, answers, menu: { kind: 'show' as const, menu } };
+        const [prev] = await tx
+          .select({ body: assistantMessages.body })
+          .from(assistantMessages)
+          .where(and(eq(assistantMessages.conversationId, bumped.id), eq(assistantMessages.author, 'agent')))
+          .orderBy(desc(assistantMessages.seq))
+          .limit(1);
+        const item = pickedItem(menu, text, prev?.body === choicesAsText(menu.greeting || DEFAULT_GREETING, menuChoices(menu)));
+        if (item?.action === 'answer' && item.answer) return { conv: bumped, answers, menu: { kind: 'answer' as const, text: item.answer } };
+        if (item?.action === 'agent') return { conv: bumped, answers, menu: { kind: 'agent' as const } };
+      }
       if (bumped.status === 'agent' && !answers) await this.toWaitingIn(tx, bumped, 'assistant_off');
-      return { conv: bumped, answers };
+      return { conv: bumped, answers, menu: null };
     });
     if (!res) return null;
-    if (res.conv.status === 'agent' && res.answers) await this.enqueueReply(input.tenantId, res.conv.id, res.conv.lastSeq);
+    if (res.menu?.kind === 'show') {
+      await this.deliver(input.tenantId, res.conv.id, 'agent', res.menu.menu.greeting || DEFAULT_GREETING, { choices: menuChoices(res.menu.menu) });
+    } else if (res.menu?.kind === 'answer') {
+      await this.deliver(input.tenantId, res.conv.id, 'agent', res.menu.text);
+    } else if (res.menu?.kind === 'agent') {
+      await this.deliver(input.tenantId, res.conv.id, 'agent', CANNED.handoff);
+      await this.toWaiting(input.tenantId, res.conv.id, 'customer_request');
+    } else if (res.conv.status === 'agent' && res.answers) {
+      await this.enqueueReply(input.tenantId, res.conv.id, res.conv.lastSeq);
+    }
     return { conversationId: res.conv.id, seq: res.conv.lastSeq };
   }
 
@@ -566,7 +597,7 @@ export class AssistantService {
     conversationId: string,
     author: AssistantAuthor,
     body: string,
-    o: { staffId?: string; actions?: MessageRow['actions'] } = {},
+    o: { staffId?: string; actions?: MessageRow['actions']; choices?: InteractiveChoice[] } = {},
   ): Promise<MessageRow | null> {
     const sent = await this.db.withTenant(tenantId, async (tx) => {
       const [c] = await tx
@@ -577,7 +608,7 @@ export class AssistantService {
       if (!c) return null;
       const [m] = await tx
         .insert(assistantMessages)
-        .values({ tenantId, conversationId, seq: c.lastSeq, author, body, staffId: o.staffId ?? null, actions: o.actions?.length ? o.actions : null })
+        .values({ tenantId, conversationId, seq: c.lastSeq, author, body: o.choices?.length ? choicesAsText(body, o.choices) : body, staffId: o.staffId ?? null, actions: o.actions?.length ? o.actions : null })
         .returning();
       return { msg: m, conv: c };
     });
@@ -585,7 +616,9 @@ export class AssistantService {
     const { msg, conv } = sent;
     if (conv.channel === 'whatsapp' && conv.waPhone && (author === 'agent' || author === 'staff')) {
       try {
-        const wamid = await this.whatsapp.sendText(tenantId, conv.waPhone, body);
+        const wamid = o.choices?.length
+          ? await this.whatsapp.sendChoices(tenantId, conv.waPhone, body, o.choices)
+          : await this.whatsapp.sendText(tenantId, conv.waPhone, body);
         await this.db.withTenant(tenantId, (tx) => tx.update(assistantMessages).set({ externalId: wamid, deliveryStatus: 'sent' }).where(eq(assistantMessages.id, msg.id)));
       } catch (err) {
         this.logger.warn({ tenantId, conversationId, err: (err as Error).message }, 'WhatsApp send failed');

@@ -186,6 +186,8 @@ export interface AssistantSettings {
   monthlyCapCredits: number | null;
   conversationCapCredits: number;
   retentionDays: number;
+  /** WhatsApp welcome menu: answers greetings and fixed choices without the AI. */
+  welcomeMenu: WelcomeMenu;
   model: string;
   models: { id: string; label: string }[];
   providers: { id: AiProviderId; label: string; keyHint: string; keysUrl: string; suggestedModel: string }[];
@@ -224,8 +226,20 @@ export const knowledgeApi = {
 };
 
 export type AssistantSettingsPatch = Partial<
-  Pick<AssistantSettings, "enabled" | "answerWhatsapp" | "answerApp" | "tier" | "keyMode" | "byoProvider" | "byoModel" | "persona" | "instructions" | "monthlyCapCredits" | "conversationCapCredits" | "retentionDays">
+  Pick<AssistantSettings, "enabled" | "answerWhatsapp" | "answerApp" | "tier" | "keyMode" | "byoProvider" | "byoModel" | "persona" | "instructions" | "monthlyCapCredits" | "conversationCapCredits" | "retentionDays" | "welcomeMenu">
 > & { byoKey?: string | null };
+
+export interface WelcomeMenuItem {
+  title: string;
+  /** answer: send a fixed reply (no AI); ask: the assistant answers; agent: a person takes over. */
+  action: "answer" | "ask" | "agent";
+  answer?: string;
+}
+export interface WelcomeMenu {
+  enabled: boolean;
+  greeting: string;
+  items: WelcomeMenuItem[];
+}
 
 export interface AssistantUsage {
   days: number;

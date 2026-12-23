@@ -31,6 +31,25 @@ const settingsSchema = z
     monthlyCapCredits: z.number().int().min(100).max(100_000_000).nullable(),
     conversationCapCredits: z.number().int().min(50).max(1_000_000),
     retentionDays: z.number().int().min(7).max(730),
+    /** Answers greetings and fixed choices on WhatsApp without the AI. */
+    welcomeMenu: z
+      .object({
+        enabled: z.boolean(),
+        greeting: z.string().trim().max(1000),
+        items: z
+          .array(
+            z
+              .object({
+                title: z.string().trim().min(1).max(24),
+                action: z.enum(['answer', 'ask', 'agent']),
+                answer: z.string().trim().max(1500).optional(),
+              })
+              .strict()
+              .refine((i) => i.action !== 'answer' || !!i.answer, { message: 'Write the reply for this option', path: ['answer'] }),
+          )
+          .max(10),
+      })
+      .strict(),
   })
   .partial()
   .strict();
