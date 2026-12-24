@@ -24,7 +24,8 @@ export function SiteHeader() {
       </a>
       <div className="mk-wrap flex h-[68px] items-center justify-between gap-6">
         <Link to="/" aria-label="NetPort home">
-          <BrandLogo />
+          {/* This header is white in dark mode too, so the name keeps the dark ink. */}
+          <BrandLogo wordmarkClassName="text-inherit" />
         </Link>
         <nav aria-label="Main" className="hidden lg:block">
           <ul className="flex items-center gap-7 text-base font-medium">

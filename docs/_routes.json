@@ -561,7 +561,7 @@
     "method": "GET",
     "path": "/compensation/customers/:customerId",
     "controller": "CompensationController",
-    "access": "staff: customers.view"
+    "access": "staff: customers.search"
   },
   {
     "method": "GET",
@@ -597,7 +597,7 @@
     "method": "GET",
     "path": "/custom-fields",
     "controller": "CustomFieldsController",
-    "access": "staff: customers.view"
+    "access": "staff: customers.search"
   },
   {
     "method": "POST",
@@ -633,7 +633,7 @@
     "method": "GET",
     "path": "/customers/:customerId/catalog",
     "controller": "PlansController",
-    "access": "staff: plans.view + customers.view"
+    "access": "staff: plans.view + customers.search"
   },
   {
     "method": "DELETE",
@@ -681,7 +681,7 @@
     "method": "GET",
     "path": "/customers/:id",
     "controller": "CustomersController",
-    "access": "staff: customers.view"
+    "access": "staff: customers.search"
   },
   {
     "method": "PATCH",
@@ -699,7 +699,7 @@
     "method": "GET",
     "path": "/customers/:id/devices",
     "controller": "DevicesController",
-    "access": "staff: customers.view"
+    "access": "staff: customers.search"
   },
   {
     "method": "DELETE",
@@ -714,16 +714,64 @@
     "access": "staff: customers.extend"
   },
   {
+    "method": "PUT",
+    "path": "/customers/:id/kyc",
+    "controller": "CustomerKycController",
+    "access": "staff: customers.edit"
+  },
+  {
+    "method": "GET",
+    "path": "/customers/:id/kyc/number",
+    "controller": "CustomerKycController",
+    "access": "staff: customers.edit"
+  },
+  {
+    "method": "POST",
+    "path": "/customers/:id/kyc/verify",
+    "controller": "CustomerKycController",
+    "access": "staff: customers.edit"
+  },
+  {
+    "method": "DELETE",
+    "path": "/customers/:id/location",
+    "controller": "CustomerLocationController",
+    "access": "staff: customers.edit or network.manage"
+  },
+  {
+    "method": "PUT",
+    "path": "/customers/:id/location",
+    "controller": "CustomerLocationController",
+    "access": "staff: customers.edit or network.manage"
+  },
+  {
+    "method": "POST",
+    "path": "/customers/:id/location-request",
+    "controller": "CustomerLocationController",
+    "access": "staff: customers.edit or tickets.respond or jobs.manage or jobs.work or network.manage"
+  },
+  {
+    "method": "PUT",
+    "path": "/customers/:id/map-node",
+    "controller": "CustomerLocationController",
+    "access": "staff: customers.edit or network.manage"
+  },
+  {
     "method": "GET",
     "path": "/customers/:id/marketing-consent",
     "controller": "CustomersController",
-    "access": "staff: customers.view"
+    "access": "staff: customers.search"
   },
   {
     "method": "PUT",
     "path": "/customers/:id/marketing-consent",
     "controller": "CustomersController",
     "access": "staff: customers.edit"
+  },
+  {
+    "method": "POST",
+    "path": "/customers/:id/pause",
+    "controller": "PauseController",
+    "access": "staff: customers.suspend"
   },
   {
     "method": "DELETE",
@@ -735,19 +783,19 @@
     "method": "GET",
     "path": "/customers/:id/plan-change/quote",
     "controller": "CustomersController",
-    "access": "staff: customers.view"
+    "access": "staff: customers.search"
   },
   {
     "method": "GET",
     "path": "/customers/:id/plan-changes",
     "controller": "CustomersController",
-    "access": "staff: customers.view"
+    "access": "staff: customers.search"
   },
   {
     "method": "GET",
     "path": "/customers/:id/plan-overrides",
     "controller": "CustomersController",
-    "access": "staff: customers.view + plans.view"
+    "access": "staff: customers.search + plans.view"
   },
   {
     "method": "PUT",
@@ -762,10 +810,16 @@
     "access": "staff: customers.edit"
   },
   {
+    "method": "POST",
+    "path": "/customers/:id/resume",
+    "controller": "PauseController",
+    "access": "staff: customers.suspend"
+  },
+  {
     "method": "GET",
     "path": "/customers/:id/sessions",
     "controller": "CustomerControlController",
-    "access": "staff: customers.view + network.view"
+    "access": "staff: customers.search + network.view"
   },
   {
     "method": "POST",
@@ -777,7 +831,7 @@
     "method": "GET",
     "path": "/customers/:id/statement",
     "controller": "CustomerUsageController",
-    "access": "staff: customers.view"
+    "access": "staff: customers.search"
   },
   {
     "method": "PATCH",
@@ -795,19 +849,19 @@
     "method": "GET",
     "path": "/customers/:id/timeline",
     "controller": "CustomerControlController",
-    "access": "staff: customers.view"
+    "access": "staff: customers.search"
   },
   {
     "method": "GET",
     "path": "/customers/:id/usage",
     "controller": "CustomerUsageController",
-    "access": "staff: customers.view"
+    "access": "staff: customers.search"
   },
   {
     "method": "GET",
     "path": "/customers/:id/usage/sessions",
     "controller": "CustomerUsageController",
-    "access": "staff: customers.view"
+    "access": "staff: customers.search"
   },
   {
     "method": "GET",
@@ -831,7 +885,79 @@
     "method": "GET",
     "path": "/dashboard/today",
     "controller": "TodayController",
-    "access": "staff"
+    "access": "staff: overview.view or customers.search or payments.view or network.view"
+  },
+  {
+    "method": "GET",
+    "path": "/developers/catalog",
+    "controller": "DeveloperController",
+    "access": "staff: developers.manage"
+  },
+  {
+    "method": "POST",
+    "path": "/developers/deliveries/:id/redeliver",
+    "controller": "DeveloperController",
+    "access": "staff: developers.manage"
+  },
+  {
+    "method": "GET",
+    "path": "/developers/keys",
+    "controller": "DeveloperController",
+    "access": "staff: developers.manage"
+  },
+  {
+    "method": "POST",
+    "path": "/developers/keys",
+    "controller": "DeveloperController",
+    "access": "staff: developers.manage"
+  },
+  {
+    "method": "DELETE",
+    "path": "/developers/keys/:id",
+    "controller": "DeveloperController",
+    "access": "staff: developers.manage"
+  },
+  {
+    "method": "GET",
+    "path": "/developers/webhooks",
+    "controller": "DeveloperController",
+    "access": "staff: developers.manage"
+  },
+  {
+    "method": "POST",
+    "path": "/developers/webhooks",
+    "controller": "DeveloperController",
+    "access": "staff: developers.manage"
+  },
+  {
+    "method": "DELETE",
+    "path": "/developers/webhooks/:id",
+    "controller": "DeveloperController",
+    "access": "staff: developers.manage"
+  },
+  {
+    "method": "PATCH",
+    "path": "/developers/webhooks/:id",
+    "controller": "DeveloperController",
+    "access": "staff: developers.manage"
+  },
+  {
+    "method": "GET",
+    "path": "/developers/webhooks/:id/deliveries",
+    "controller": "DeveloperController",
+    "access": "staff: developers.manage"
+  },
+  {
+    "method": "POST",
+    "path": "/developers/webhooks/:id/rotate-secret",
+    "controller": "DeveloperController",
+    "access": "staff: developers.manage"
+  },
+  {
+    "method": "POST",
+    "path": "/developers/webhooks/:id/test",
+    "controller": "DeveloperController",
+    "access": "staff: developers.manage"
   },
   {
     "method": "GET",
@@ -868,6 +994,90 @@
     "path": "/feedback/responses",
     "controller": "FeedbackController",
     "access": "staff: feedback.view"
+  },
+  {
+    "method": "GET",
+    "path": "/finance/documents",
+    "controller": "FinanceController",
+    "access": "staff: finance.view"
+  },
+  {
+    "method": "POST",
+    "path": "/finance/documents",
+    "controller": "FinanceController",
+    "access": "staff: invoices.manage"
+  },
+  {
+    "method": "DELETE",
+    "path": "/finance/documents/:id",
+    "controller": "FinanceController",
+    "access": "staff: invoices.manage"
+  },
+  {
+    "method": "GET",
+    "path": "/finance/documents/:id",
+    "controller": "FinanceController",
+    "access": "staff: finance.view"
+  },
+  {
+    "method": "PATCH",
+    "path": "/finance/documents/:id",
+    "controller": "FinanceController",
+    "access": "staff: invoices.manage"
+  },
+  {
+    "method": "POST",
+    "path": "/finance/documents/:id/convert",
+    "controller": "FinanceController",
+    "access": "staff: invoices.manage"
+  },
+  {
+    "method": "POST",
+    "path": "/finance/documents/:id/status",
+    "controller": "FinanceController",
+    "access": "staff: invoices.manage"
+  },
+  {
+    "method": "GET",
+    "path": "/finance/expenses",
+    "controller": "FinanceController",
+    "access": "staff: finance.view"
+  },
+  {
+    "method": "POST",
+    "path": "/finance/expenses",
+    "controller": "FinanceController",
+    "access": "staff: expenses.manage"
+  },
+  {
+    "method": "DELETE",
+    "path": "/finance/expenses/:id",
+    "controller": "FinanceController",
+    "access": "staff: expenses.manage"
+  },
+  {
+    "method": "PATCH",
+    "path": "/finance/expenses/:id",
+    "controller": "FinanceController",
+    "access": "staff: expenses.manage"
+  },
+  {
+    "method": "GET",
+    "path": "/finance/tax",
+    "controller": "FinanceController",
+    "access": "staff: finance.view"
+  },
+  {
+    "method": "PUT",
+    "path": "/finance/tax",
+    "controller": "FinanceController",
+    "access": "staff: settings.manage"
+  },
+  {
+    "method": "GET",
+    "path": "/finance/vat-summary",
+    "controller": "FinanceController",
+    "access": "staff: finance.view"
   },
   {
     "method": "GET",
@@ -1051,6 +1261,42 @@
   },
   {
     "method": "GET",
+    "path": "/ip-pools",
+    "controller": "IpamController",
+    "access": "staff: network.view"
+  },
+  {
+    "method": "POST",
+    "path": "/ip-pools",
+    "controller": "IpamController",
+    "access": "staff: network.manage"
+  },
+  {
+    "method": "DELETE",
+    "path": "/ip-pools/:id",
+    "controller": "IpamController",
+    "access": "staff: network.manage"
+  },
+  {
+    "method": "GET",
+    "path": "/ip-pools/:id",
+    "controller": "IpamController",
+    "access": "staff: network.view"
+  },
+  {
+    "method": "PUT",
+    "path": "/ip-pools/:id",
+    "controller": "IpamController",
+    "access": "staff: network.manage"
+  },
+  {
+    "method": "POST",
+    "path": "/ip-pools/assign",
+    "controller": "IpamController",
+    "access": "staff: network.manage"
+  },
+  {
+    "method": "GET",
     "path": "/jobs",
     "controller": "JobsController",
     "access": "staff: jobs.view or jobs.work"
@@ -1120,6 +1366,18 @@
     "path": "/jobs/:id/status",
     "controller": "JobsController",
     "access": "staff: jobs.work or jobs.manage"
+  },
+  {
+    "method": "GET",
+    "path": "/live/nav-counts",
+    "controller": "LiveController",
+    "access": "staff"
+  },
+  {
+    "method": "GET",
+    "path": "/live/stream",
+    "controller": "LiveController",
+    "access": "staff"
   },
   {
     "method": "GET",
@@ -1218,6 +1476,12 @@
     "access": "subscriber"
   },
   {
+    "method": "POST",
+    "path": "/me/location",
+    "controller": "MeController",
+    "access": "subscriber"
+  },
+  {
     "method": "GET",
     "path": "/me/notifications",
     "controller": "NotificationsController",
@@ -1228,6 +1492,24 @@
     "path": "/me/notifications/:id/read",
     "controller": "NotificationsController",
     "access": "subscriber"
+  },
+  {
+    "method": "DELETE",
+    "path": "/me/notifications/push",
+    "controller": "NotificationsController",
+    "access": "subscriber"
+  },
+  {
+    "method": "POST",
+    "path": "/me/notifications/push",
+    "controller": "NotificationsController",
+    "access": "subscriber"
+  },
+  {
+    "method": "GET",
+    "path": "/me/notifications/push-key",
+    "controller": "NotificationsController",
+    "access": "public"
   },
   {
     "method": "POST",
@@ -1303,6 +1585,12 @@
   },
   {
     "method": "POST",
+    "path": "/me/router/reboot",
+    "controller": "NetworkController",
+    "access": "subscriber"
+  },
+  {
+    "method": "POST",
     "path": "/me/router/wifi-password",
     "controller": "NetworkController",
     "access": "subscriber"
@@ -1327,6 +1615,18 @@
   },
   {
     "method": "GET",
+    "path": "/me/staff/recent",
+    "controller": "FeedbackController",
+    "access": "subscriber"
+  },
+  {
+    "method": "GET",
+    "path": "/me/staff/search",
+    "controller": "FeedbackController",
+    "access": "subscriber"
+  },
+  {
+    "method": "GET",
     "path": "/me/statement",
     "controller": "MyUsageController",
     "access": "subscriber"
@@ -1340,6 +1640,30 @@
   {
     "method": "PATCH",
     "path": "/me/subscription",
+    "controller": "MeController",
+    "access": "subscriber"
+  },
+  {
+    "method": "POST",
+    "path": "/me/subscription/pause",
+    "controller": "PauseController",
+    "access": "subscriber"
+  },
+  {
+    "method": "POST",
+    "path": "/me/subscription/resume",
+    "controller": "PauseController",
+    "access": "subscriber"
+  },
+  {
+    "method": "GET",
+    "path": "/me/terms",
+    "controller": "MeController",
+    "access": "subscriber"
+  },
+  {
+    "method": "POST",
+    "path": "/me/terms/accept",
     "controller": "MeController",
     "access": "subscriber"
   },
@@ -1371,43 +1695,43 @@
     "method": "GET",
     "path": "/message-templates",
     "controller": "TemplatesController",
-    "access": "staff: broadcasts.send"
+    "access": "staff: broadcasts.send or templates.manage"
   },
   {
     "method": "POST",
     "path": "/message-templates",
     "controller": "TemplatesController",
-    "access": "staff: campaigns.manage"
+    "access": "staff: templates.manage"
   },
   {
     "method": "DELETE",
     "path": "/message-templates/:id",
     "controller": "TemplatesController",
-    "access": "staff: campaigns.manage"
+    "access": "staff: templates.manage"
   },
   {
     "method": "PATCH",
     "path": "/message-templates/:id",
     "controller": "TemplatesController",
-    "access": "staff: campaigns.manage"
+    "access": "staff: templates.manage"
   },
   {
     "method": "GET",
     "path": "/message-templates/meta",
     "controller": "TemplatesController",
-    "access": "staff: broadcasts.send"
+    "access": "staff: broadcasts.send or templates.manage"
   },
   {
     "method": "POST",
     "path": "/message-templates/preview",
     "controller": "TemplatesController",
-    "access": "staff: campaigns.manage"
+    "access": "staff: templates.manage or campaigns.manage or broadcasts.send"
   },
   {
     "method": "GET",
     "path": "/messaging/credits",
     "controller": "MessagingCreditsController",
-    "access": "staff: settings.manage"
+    "access": "staff: billing.manage"
   },
   {
     "method": "POST",
@@ -1419,19 +1743,31 @@
     "method": "GET",
     "path": "/messaging/credits/ledger",
     "controller": "MessagingCreditsController",
-    "access": "staff: settings.manage"
+    "access": "staff: billing.manage"
   },
   {
     "method": "POST",
     "path": "/messaging/credits/recharge-request",
     "controller": "MessagingCreditsController",
-    "access": "staff: settings.manage"
+    "access": "staff: billing.manage"
   },
   {
     "method": "GET",
     "path": "/messaging/delivery-logs",
     "controller": "MessagingCreditsController",
     "access": "staff: settings.manage"
+  },
+  {
+    "method": "GET",
+    "path": "/netport-feedback",
+    "controller": "NetportFeedbackController",
+    "access": "staff"
+  },
+  {
+    "method": "POST",
+    "path": "/netport-feedback",
+    "controller": "NetportFeedbackController",
+    "access": "staff"
   },
   {
     "method": "GET",
@@ -1473,25 +1809,25 @@
     "method": "GET",
     "path": "/network/equipment",
     "controller": "InfrastructureController",
-    "access": "staff: network.view"
+    "access": "staff: equipment.view"
   },
   {
     "method": "POST",
     "path": "/network/equipment",
     "controller": "InfrastructureController",
-    "access": "staff: network.manage"
+    "access": "staff: equipment.manage"
   },
   {
     "method": "DELETE",
     "path": "/network/equipment/:id",
     "controller": "InfrastructureController",
-    "access": "staff: network.manage"
+    "access": "staff: equipment.manage"
   },
   {
     "method": "PATCH",
     "path": "/network/equipment/:id",
     "controller": "InfrastructureController",
-    "access": "staff: network.manage"
+    "access": "staff: equipment.manage"
   },
   {
     "method": "GET",
@@ -1570,6 +1906,12 @@
     "path": "/network/nas/:id/test",
     "controller": "NetworkController",
     "access": "staff: network.manage"
+  },
+  {
+    "method": "GET",
+    "path": "/network/outage-areas",
+    "controller": "CustomerLocationController",
+    "access": "staff: network.view"
   },
   {
     "method": "GET",
@@ -1770,6 +2112,12 @@
     "access": "staff: payments.refund"
   },
   {
+    "method": "POST",
+    "path": "/payments/checkout",
+    "controller": "GatewaysController",
+    "access": "subscriber"
+  },
+  {
     "method": "GET",
     "path": "/payments/collections",
     "controller": "PaymentRoutesController",
@@ -1951,6 +2299,18 @@
   },
   {
     "method": "GET",
+    "path": "/platform/feedback",
+    "controller": "PlatformFeedbackController",
+    "access": "platform_owner"
+  },
+  {
+    "method": "PATCH",
+    "path": "/platform/feedback/:id",
+    "controller": "PlatformFeedbackController",
+    "access": "platform_owner"
+  },
+  {
+    "method": "GET",
     "path": "/platform/health",
     "controller": "PlatformController",
     "access": "platform_owner"
@@ -1999,7 +2359,19 @@
   },
   {
     "method": "GET",
+    "path": "/platform/money",
+    "controller": "PlatformController",
+    "access": "platform_owner"
+  },
+  {
+    "method": "GET",
     "path": "/platform/owners",
+    "controller": "PlatformController",
+    "access": "platform_owner"
+  },
+  {
+    "method": "PATCH",
+    "path": "/platform/owners/:id",
     "controller": "PlatformController",
     "access": "platform_owner"
   },
@@ -2049,6 +2421,42 @@
     "method": "PUT",
     "path": "/platform/receiving",
     "controller": "PlatformController",
+    "access": "platform_owner"
+  },
+  {
+    "method": "GET",
+    "path": "/platform/resale/profit",
+    "controller": "PlatformResaleController",
+    "access": "platform_owner"
+  },
+  {
+    "method": "GET",
+    "path": "/platform/resale/sms-providers",
+    "controller": "PlatformResaleController",
+    "access": "platform_owner"
+  },
+  {
+    "method": "POST",
+    "path": "/platform/resale/sms-providers",
+    "controller": "PlatformResaleController",
+    "access": "platform_owner"
+  },
+  {
+    "method": "DELETE",
+    "path": "/platform/resale/sms-providers/:id",
+    "controller": "PlatformResaleController",
+    "access": "platform_owner"
+  },
+  {
+    "method": "PUT",
+    "path": "/platform/resale/sms-providers/:id",
+    "controller": "PlatformResaleController",
+    "access": "platform_owner"
+  },
+  {
+    "method": "POST",
+    "path": "/platform/resale/sms-providers/:id/test",
+    "controller": "PlatformResaleController",
     "access": "platform_owner"
   },
   {
@@ -2148,8 +2556,20 @@
     "access": "platform_owner"
   },
   {
+    "method": "GET",
+    "path": "/platform/tenants/:id/diagnostics",
+    "controller": "PlatformController",
+    "access": "platform_owner"
+  },
+  {
     "method": "PUT",
     "path": "/platform/tenants/:id/entitlements",
+    "controller": "PlatformController",
+    "access": "platform_owner"
+  },
+  {
+    "method": "GET",
+    "path": "/platform/tenants/:id/export.zip",
     "controller": "PlatformController",
     "access": "platform_owner"
   },
@@ -2203,6 +2623,12 @@
   },
   {
     "method": "POST",
+    "path": "/platform/tenants/:id/restore",
+    "controller": "PlatformController",
+    "access": "platform_owner"
+  },
+  {
+    "method": "POST",
     "path": "/platform/tenants/:id/suspend",
     "controller": "PlatformController",
     "access": "platform_owner"
@@ -2229,37 +2655,37 @@
     "method": "GET",
     "path": "/portal-themes",
     "controller": "PortalThemesController",
-    "access": "staff: settings.manage"
+    "access": "staff: portal.manage"
   },
   {
     "method": "POST",
     "path": "/portal-themes",
     "controller": "PortalThemesController",
-    "access": "staff: settings.manage"
+    "access": "staff: portal.manage"
   },
   {
     "method": "DELETE",
     "path": "/portal-themes/:id",
     "controller": "PortalThemesController",
-    "access": "staff: settings.manage"
+    "access": "staff: portal.manage"
   },
   {
     "method": "PATCH",
     "path": "/portal-themes/:id",
     "controller": "PortalThemesController",
-    "access": "staff: settings.manage"
+    "access": "staff: portal.manage"
   },
   {
     "method": "POST",
     "path": "/portal-themes/:id/default",
     "controller": "PortalThemesController",
-    "access": "staff: settings.manage"
+    "access": "staff: portal.manage"
   },
   {
     "method": "PUT",
     "path": "/portal-themes/assignments",
     "controller": "PortalThemesController",
-    "access": "staff: settings.manage"
+    "access": "staff: portal.manage"
   },
   {
     "method": "POST",
@@ -2310,6 +2736,12 @@
     "access": "public"
   },
   {
+    "method": "POST",
+    "path": "/public/checkout/:id/verify",
+    "controller": "GatewaysController",
+    "access": "public"
+  },
+  {
     "method": "GET",
     "path": "/public/embed/:file",
     "controller": "TenantController",
@@ -2323,6 +2755,12 @@
   },
   {
     "method": "GET",
+    "path": "/public/legal",
+    "controller": "TenantController",
+    "access": "public"
+  },
+  {
+    "method": "GET",
     "path": "/public/manifest/:file",
     "controller": "TenantController",
     "access": "public"
@@ -2331,6 +2769,12 @@
     "method": "GET",
     "path": "/public/plans",
     "controller": "PlansController",
+    "access": "public"
+  },
+  {
+    "method": "GET",
+    "path": "/public/pricing",
+    "controller": "PublicPricingController",
     "access": "public"
   },
   {
@@ -2432,6 +2876,12 @@
   {
     "method": "POST",
     "path": "/radius/accounting",
+    "controller": "RadiusController",
+    "access": "public"
+  },
+  {
+    "method": "POST",
+    "path": "/radius/accounting/batch",
     "controller": "RadiusController",
     "access": "public"
   },
@@ -2619,115 +3069,139 @@
     "method": "GET",
     "path": "/saas-billing",
     "controller": "SaasBillingController",
-    "access": "staff: settings.manage"
+    "access": "staff: billing.manage"
+  },
+  {
+    "method": "POST",
+    "path": "/saas-billing/ai-credits/checkout",
+    "controller": "SaasBillingController",
+    "access": "staff: billing.manage"
+  },
+  {
+    "method": "POST",
+    "path": "/saas-billing/ai-credits/claim",
+    "controller": "SaasBillingController",
+    "access": "staff: billing.manage"
+  },
+  {
+    "method": "GET",
+    "path": "/saas-billing/ai-credits/quote",
+    "controller": "SaasBillingController",
+    "access": "staff: billing.manage"
+  },
+  {
+    "method": "POST",
+    "path": "/saas-billing/ai-credits/stk",
+    "controller": "SaasBillingController",
+    "access": "staff: billing.manage"
   },
   {
     "method": "POST",
     "path": "/saas-billing/checkout/:reference/confirm",
     "controller": "SaasBillingController",
-    "access": "staff: settings.manage"
+    "access": "staff: billing.manage"
   },
   {
     "method": "POST",
     "path": "/saas-billing/invoices/:id/checkout",
     "controller": "SaasBillingController",
-    "access": "staff: settings.manage"
+    "access": "staff: billing.manage"
   },
   {
     "method": "POST",
     "path": "/saas-billing/invoices/:id/claim",
     "controller": "SaasBillingController",
-    "access": "staff: settings.manage"
+    "access": "staff: billing.manage"
   },
   {
     "method": "POST",
     "path": "/saas-billing/invoices/:id/stk",
     "controller": "SaasBillingController",
-    "access": "staff: settings.manage"
+    "access": "staff: billing.manage"
+  },
+  {
+    "method": "GET",
+    "path": "/saas-billing/notice",
+    "controller": "SaasBillingController",
+    "access": "staff: billing.manage"
   },
   {
     "method": "GET",
     "path": "/saas-billing/payments",
     "controller": "SaasBillingController",
-    "access": "staff: settings.manage"
+    "access": "staff: billing.manage"
   },
   {
     "method": "GET",
     "path": "/saas-billing/payments/:id",
     "controller": "SaasBillingController",
-    "access": "staff: settings.manage"
+    "access": "staff: billing.manage"
   },
   {
     "method": "POST",
     "path": "/saas-billing/payments/:id/claim",
     "controller": "SaasBillingController",
-    "access": "staff: settings.manage"
+    "access": "staff: billing.manage"
   },
   {
     "method": "POST",
     "path": "/saas-billing/plan",
     "controller": "SaasBillingController",
-    "access": "staff: settings.manage"
+    "access": "staff: billing.manage"
   },
   {
     "method": "POST",
-    "path": "/saas-billing/plan/:tier/checkout",
+    "path": "/saas-billing/prepay/checkout",
     "controller": "SaasBillingController",
-    "access": "staff: settings.manage"
+    "access": "staff: billing.manage"
   },
   {
     "method": "POST",
-    "path": "/saas-billing/plan/:tier/claim",
+    "path": "/saas-billing/prepay/claim",
     "controller": "SaasBillingController",
-    "access": "staff: settings.manage"
-  },
-  {
-    "method": "GET",
-    "path": "/saas-billing/plan/:tier/quote",
-    "controller": "SaasBillingController",
-    "access": "staff: settings.manage"
+    "access": "staff: billing.manage"
   },
   {
     "method": "POST",
-    "path": "/saas-billing/plan/:tier/stk",
+    "path": "/saas-billing/prepay/stk",
     "controller": "SaasBillingController",
-    "access": "staff: settings.manage"
+    "access": "staff: billing.manage"
   },
   {
     "method": "GET",
     "path": "/saas-billing/receiving",
     "controller": "SaasBillingController",
-    "access": "staff: settings.manage"
+    "access": "staff: billing.manage"
   },
   {
     "method": "POST",
     "path": "/saas-billing/sms-credits/checkout",
     "controller": "SaasBillingController",
-    "access": "staff: settings.manage"
+    "access": "staff: billing.manage"
   },
   {
     "method": "POST",
     "path": "/saas-billing/sms-credits/claim",
     "controller": "SaasBillingController",
-    "access": "staff: settings.manage"
+    "access": "staff: billing.manage"
   },
   {
     "method": "POST",
     "path": "/saas-billing/sms-credits/estimate",
     "controller": "SaasBillingController",
-    "access": "staff: settings.manage"
+    "access": "staff: billing.manage"
   },
   {
     "method": "POST",
     "path": "/saas-billing/sms-credits/stk",
     "controller": "SaasBillingController",
-    "access": "staff: settings.manage"
+    "access": "staff: billing.manage"
   },
   {
     "method": "GET",
     "path": "/search",
     "controller": "TodayController",
-    "access": "staff: customers.view"
+    "access": "staff: customers.search"
   },
   {
     "method": "POST",
@@ -2739,7 +3213,7 @@
     "method": "POST",
     "path": "/service-accounts/:id/reveal",
     "controller": "CustomerControlController",
-    "access": "staff: customers.view + credentials.reveal"
+    "access": "staff: customers.search + credentials.reveal"
   },
   {
     "method": "GET",
@@ -2804,6 +3278,12 @@
   {
     "method": "PATCH",
     "path": "/staff/:id",
+    "controller": "StaffController",
+    "access": "staff: staff.manage"
+  },
+  {
+    "method": "POST",
+    "path": "/staff/:id/grant-access",
     "controller": "StaffController",
     "access": "staff: staff.manage"
   },
@@ -3006,9 +3486,75 @@
     "access": "staff: settings.manage"
   },
   {
+    "method": "GET",
+    "path": "/tenant/legal",
+    "controller": "TenantController",
+    "access": "staff: settings.manage"
+  },
+  {
+    "method": "PUT",
+    "path": "/tenant/legal",
+    "controller": "TenantController",
+    "access": "staff: settings.manage"
+  },
+  {
     "method": "POST",
     "path": "/tenant/logo",
     "controller": "TenantController",
+    "access": "staff: settings.manage"
+  },
+  {
+    "method": "GET",
+    "path": "/tenant/pay-methods",
+    "controller": "GatewaysController",
+    "access": "staff: settings.manage"
+  },
+  {
+    "method": "POST",
+    "path": "/tenant/pay-methods",
+    "controller": "GatewaysController",
+    "access": "staff: settings.manage"
+  },
+  {
+    "method": "DELETE",
+    "path": "/tenant/pay-methods/:id",
+    "controller": "GatewaysController",
+    "access": "staff: settings.manage"
+  },
+  {
+    "method": "PUT",
+    "path": "/tenant/pay-methods/:id",
+    "controller": "GatewaysController",
+    "access": "staff: settings.manage"
+  },
+  {
+    "method": "GET",
+    "path": "/tenant/payment-gateways",
+    "controller": "GatewaysController",
+    "access": "staff: settings.manage"
+  },
+  {
+    "method": "DELETE",
+    "path": "/tenant/payment-gateways/:provider",
+    "controller": "GatewaysController",
+    "access": "staff: settings.manage"
+  },
+  {
+    "method": "PATCH",
+    "path": "/tenant/payment-gateways/:provider",
+    "controller": "GatewaysController",
+    "access": "staff: settings.manage"
+  },
+  {
+    "method": "PUT",
+    "path": "/tenant/payment-gateways/:provider",
+    "controller": "GatewaysController",
+    "access": "staff: settings.manage"
+  },
+  {
+    "method": "POST",
+    "path": "/tenant/payment-gateways/:provider/test",
+    "controller": "GatewaysController",
     "access": "staff: settings.manage"
   },
   {
@@ -3103,6 +3649,72 @@
   },
   {
     "method": "GET",
+    "path": "/v1/customers",
+    "controller": "V1Controller",
+    "access": "public"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/customers",
+    "controller": "V1Controller",
+    "access": "public"
+  },
+  {
+    "method": "GET",
+    "path": "/v1/customers/:id",
+    "controller": "V1Controller",
+    "access": "public"
+  },
+  {
+    "method": "PATCH",
+    "path": "/v1/customers/:id",
+    "controller": "V1Controller",
+    "access": "public"
+  },
+  {
+    "method": "GET",
+    "path": "/v1/invoices",
+    "controller": "V1Controller",
+    "access": "public"
+  },
+  {
+    "method": "GET",
+    "path": "/v1/me",
+    "controller": "V1Controller",
+    "access": "public"
+  },
+  {
+    "method": "GET",
+    "path": "/v1/payments",
+    "controller": "V1Controller",
+    "access": "public"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/payments",
+    "controller": "V1Controller",
+    "access": "public"
+  },
+  {
+    "method": "GET",
+    "path": "/v1/plans",
+    "controller": "V1Controller",
+    "access": "public"
+  },
+  {
+    "method": "GET",
+    "path": "/v1/tickets",
+    "controller": "V1Controller",
+    "access": "public"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/tickets",
+    "controller": "V1Controller",
+    "access": "public"
+  },
+  {
+    "method": "GET",
     "path": "/vouchers",
     "controller": "VouchersController",
     "access": "staff: vouchers.view"
@@ -3142,6 +3754,18 @@
     "path": "/vouchers/redemptions",
     "controller": "VouchersController",
     "access": "staff: vouchers.view"
+  },
+  {
+    "method": "GET",
+    "path": "/webhooks/gateways/:token",
+    "controller": "GatewaysController",
+    "access": "public"
+  },
+  {
+    "method": "POST",
+    "path": "/webhooks/gateways/:token",
+    "controller": "GatewaysController",
+    "access": "public"
   },
   {
     "method": "POST",
@@ -3222,6 +3846,18 @@
     "access": "public"
   },
   {
+    "method": "POST",
+    "path": "/webhooks/whatsapp/d360/:token",
+    "controller": "WhatsappWebhookController",
+    "access": "public"
+  },
+  {
+    "method": "POST",
+    "path": "/webhooks/whatsapp/twilio/:token",
+    "controller": "WhatsappWebhookController",
+    "access": "public"
+  },
+  {
     "method": "GET",
     "path": "/whats-new",
     "controller": "WhatsNewController",
@@ -3256,5 +3892,83 @@
     "path": "/whatsapp/connect",
     "controller": "WhatsappController",
     "access": "staff: assistant.manage"
+  },
+  {
+    "method": "POST",
+    "path": "/whatsapp/connect-provider",
+    "controller": "WhatsappController",
+    "access": "staff: assistant.manage"
+  },
+  {
+    "method": "GET",
+    "path": "/whatsapp/templates",
+    "controller": "WaTemplatesController",
+    "access": "staff: templates.manage or broadcasts.send"
+  },
+  {
+    "method": "PUT",
+    "path": "/whatsapp/templates",
+    "controller": "WaTemplatesController",
+    "access": "staff: templates.manage"
+  },
+  {
+    "method": "DELETE",
+    "path": "/whatsapp/templates/:id",
+    "controller": "WaTemplatesController",
+    "access": "staff: templates.manage"
+  },
+  {
+    "method": "POST",
+    "path": "/whatsapp/templates/:id/submit",
+    "controller": "WaTemplatesController",
+    "access": "staff: templates.manage"
+  },
+  {
+    "method": "POST",
+    "path": "/whatsapp/templates/:id/twilio-sid",
+    "controller": "WaTemplatesController",
+    "access": "staff: templates.manage"
+  },
+  {
+    "method": "POST",
+    "path": "/whatsapp/templates/refresh",
+    "controller": "WaTemplatesController",
+    "access": "staff: templates.manage"
+  },
+  {
+    "method": "PUT",
+    "path": "/whatsapp/templates/whatsapp-first",
+    "controller": "WaTemplatesController",
+    "access": "staff: templates.manage"
+  },
+  {
+    "method": "GET",
+    "path": "/workspace/deleted",
+    "controller": "WorkspaceController",
+    "access": "staff: customers.edit or plans.manage or vouchers.manage or campaigns.manage"
+  },
+  {
+    "method": "POST",
+    "path": "/workspace/deleted/:kind/:id/restore",
+    "controller": "WorkspaceController",
+    "access": "staff: customers.edit or plans.manage or vouchers.manage or campaigns.manage"
+  },
+  {
+    "method": "GET",
+    "path": "/workspace/export.zip",
+    "controller": "WorkspaceController",
+    "access": "staff"
+  },
+  {
+    "method": "GET",
+    "path": "/workspace/nav-pins",
+    "controller": "WorkspaceController",
+    "access": "staff"
+  },
+  {
+    "method": "PUT",
+    "path": "/workspace/nav-pins",
+    "controller": "WorkspaceController",
+    "access": "staff"
   }
 ]

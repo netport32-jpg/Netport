@@ -19,12 +19,13 @@ How NetPort (platform owner) bills ISPs for the product, collects payment on the
 | **On pay success** | Invoice → paid; tenant → `active`; `billing_period_end` extended ~1 month; purge cleared. SMS claims credit `tenant_message_balances`. |
 | **Due and late** | 7 days to pay. Emails: the bill, 2 days before the due date, on the day, when late, when paused, and 7 days and 1 day before deletion (`platform_invoices.reminder_stage` keeps reminders to one each). The console shows the bill on every page to staff who can pay (`GET /saas-billing/notice`). Paused 3 days after the due date (`suspend_after_days`). |
 | **Grace** | Default **30 days** after suspension (`suspension_grace_days`: 7 \| 14 \| 30 on receiving settings). |
-| **Purge** | After grace: `purge_scheduled` → hard delete tenant row (cascades). Irreversible. Owner can extend grace / cancel purge. |
+| **Purge** | After grace: `purge_scheduled` → erased (see *Deleting an ISP*). Irreversible. Owner can extend grace / cancel purge. |
 
 ## Status enum & gates
 
 ```
-trial → active → past_due → suspended → purge_scheduled → cancelled (deleted)
+trial → active → past_due → suspended → purge_scheduled → erased
+deleted by the owner: cancelled (restorable for 30 days) → erased
 ```
 
 | Status | Admin (staff) | Subscriber portal | Notes |
@@ -33,7 +34,7 @@ trial → active → past_due → suspended → purge_scheduled → cancelled (d
 | `past_due` | Full (banner) | Full | Invoice overdue; dunning emails |
 | `suspended` | **Only** `/saas-billing/*` + `/auth/*` | **Hard blocked** (`TENANT_SUSPENDED`) | Data retained |
 | `purge_scheduled` | Same as suspended | Hard blocked | Grace ended; purge job imminent |
-| `cancelled` | None | None | Soft/hard purged |
+| `cancelled` | None | None | Deleted by the owner, or the stand-in row of an erased ISP (`erased_at`) |
 
 **Always open:** `@Public()` webhooks (`/webhooks/lnm/**`, `/webhooks/paystack-platform`), health, platform-owner console.
 
@@ -45,7 +46,7 @@ trial → active → past_due → suspended → purge_scheduled → cancelled (d
 2. Mark open invoices past `due_at` → `overdue`; tenants `active` → `past_due`  
 3. Suspend after `suspend_after_days` overdue (default 3); set `scheduled_purge_at = now + grace`  
 4. Warn 7 days and 1 day before `scheduled_purge_at`; mark `purge_scheduled` when it is reached  
-5. Hard-purge due tenants (revoke sessions, `DELETE` tenant — cascades)  
+5. Erase ISPs whose `scheduled_purge_at` has come: unpaid ones and ones the owner deleted  
 6. Turn finished trials `active`; bill every ISP whose month has ended, then send due reminders  
 
 Dunning rules (email/SMS) remain on **Platform → Billing**.
@@ -127,6 +128,12 @@ Prefer DB receiving config. Optional fallback for STK consumer key/secret:
 - [MPESA.md](./MPESA.md) — subscriber collection (separate from this flow)  
 
 ## Deleting an ISP
+
+- **Owner console → Tenants → Delete** signs everyone out at once and sets `scheduled_purge_at` 30 days ahead. Until then **Deleted filter → Restore** (`POST /platform/tenants/:id/restore`) brings it back as it was. A late payment is recorded but does not cancel the date.
+- Erasing removes the tenant row, and every ISP table cascades from it. NetPort's own issued invoices and the successful payments for them stay for tax (at least 5 years): they move to a stand-in tenant (`erased_at` set) that holds only the company name. Payer phone numbers and raw provider data are dropped. Draft invoices and failed payments go.
+- An erase that fails is logged and tried again on the next run; nothing is half deleted.
+- ISPs deleted before migration 0046 get 30 days from the day it runs.
+- With an S3 bucket set, files under `tenants/{id}/` and `private/{id}/` in the bucket are **not** removed yet. Without one (today) files are in the database and go with the rest.
 
 `purgeDueTenants` deletes in one statement on the maintenance connection (15-minute limit). Every foreign key to customers, payments, invoices and similar has its own index (migration 0031): an ISP with 700 customers and 11,200 sessions takes about 7 seconds.
 

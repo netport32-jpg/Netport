@@ -85,7 +85,7 @@ export class PlatformInsightsService {
                 select greatest(0,
                   coalesce(sum(coalesce((billing_basis->>'creditKes')::int, amount_kes)) filter (where status = 'paid' and billing_basis->>'kind' = 'advance'), 0)
                   - coalesce(sum((billing_basis->>'creditAppliedKes')::int) filter (where status <> 'void' and billing_basis ? 'creditAppliedKes'), 0)) as credit
-                from platform_invoices group by tenant_id) c), 0) as advance_kes`),
+                from platform_invoices where tenant_id in (select id from tenants where deleted_at is null) group by tenant_id) c), 0) as advance_kes`),
       );
       const months = rowsOf(
         await tx.execute(sql`

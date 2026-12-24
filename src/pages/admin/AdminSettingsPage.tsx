@@ -95,8 +95,9 @@ import { toast } from "@/hooks/use-toast";
 import { useAuth } from "@/stores/auth";
 import { OnlineGatewaysSection, OtherWaysToPaySection } from "@/components/settings/PaymentMethodsSections";
 
-/** Logos uploaded here are served by our API; their address is not something to show or edit. */
+/** A logo linked from another site before links were dropped: it still shows, until a file replaces it. */
 const isUploadedLogo = (url: string | null | undefined) => !!url && url.includes("/public/uploads/");
+const LOGO_MAX_BYTES = 2 * 1024 * 1024;
 
 export default function AdminSettingsPage() {
   const qc = useQueryClient();
@@ -314,7 +315,7 @@ export default function AdminSettingsPage() {
                   <div className="flex items-center gap-3 rounded-lg border border-border bg-surface-sunken p-2">
                     <img src={previewLogo} alt="Your logo" className="h-10 w-10 rounded object-contain" />
                     <span className="min-w-0 flex-1 text-sm text-muted-foreground">
-                      {isUploadedLogo(previewLogo) ? "Uploaded logo" : "Logo from your link"}
+                      {isUploadedLogo(previewLogo) ? "Uploaded logo" : "Linked from another site. Upload the file instead"}
                     </span>
                     <Button
                       type="button"
@@ -336,19 +337,16 @@ export default function AdminSettingsPage() {
                     disabled={uploadLogo.isPending}
                     onChange={(e) => {
                       const f = e.target.files?.[0];
-                      if (f) uploadLogo.mutate(f);
+                      if (f && f.size > LOGO_MAX_BYTES) {
+                        toast({ title: "Logo too large", description: `This file is ${(f.size / 1024 / 1024).toFixed(1)} MB. Use one up to 2 MB.`, variant: "destructive" });
+                      } else if (f) uploadLogo.mutate(f);
                       e.target.value = "";
                     }}
                   />
                 </label>
-                {/* Uploaded logos show as a picture; the address field is only for a logo hosted elsewhere. */}
-                {!isUploadedLogo(previewLogo) && (
-                  <Input
-                    {...form.register("logoUrl")}
-                    placeholder="Or paste a link to your logo (https://…)"
-                    className="text-xs"
-                  />
-                )}
+                <p className="text-xs text-muted-foreground">
+                  PNG, JPEG or WebP, up to 2 MB, and 128 to 4,000 pixels. We resize it for you.
+                </p>
               </div>
             </Field>
             <div className="md:col-span-2">

@@ -67,7 +67,9 @@ NetPort therefore **rejects** custom code uploads. Use sanitized text fields + l
 
 ## Logo upload
 
-`POST /tenant/logo` (multipart field `file`, PNG/JPEG/WebP/SVG ≤ 2 MB).
+`POST /tenant/logo` (multipart field `file`): PNG, JPEG or WebP, up to 2 MB, 128 to 4,000 pixels. No SVG, and no links to pictures on other sites (`LOGO_UPLOAD_ONLY`); a logo linked before that rule keeps working until it is replaced.
+
+The picture is drawn again from its pixels (`backend/src/uploads/images.ts`), so hidden data and metadata are dropped. It is stored as a PNG of at most 512 pixels with two square app icons (192 and 512) that the manifest uses. Replacing or removing a logo deletes the old files. Logos uploaded before this keep the old behaviour (the logo itself is the icon): upload again to get square icons.
 
 - Dev: stored under `UPLOAD_DIR` (default `./uploads`) and served at `/public/uploads/tenants/{id}/…`.
 - Prod: optional S3 (`S3_BUCKET` + credentials); public URL via `S3_PUBLIC_BASE_URL` or the API proxy.

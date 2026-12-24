@@ -2978,6 +2978,7 @@ Tables: 132. RLS-protected: 126.
 | `custom_plan_name` | text | yes |  |
 | `custom_terms` | text | yes |  |
 | `billed_through` | timestamp with time zone | yes |  |
+| `erased_at` | timestamp with time zone | yes |  |
 
 - Index: `UNIQUE INDEX tenants_slug_uq (slug)`
 - Index: `INDEX tenants_status_idx (status)`

@@ -70,7 +70,7 @@ export const ISP_DOC_GUIDES: DocGuide[] = [
       {
         heading: "Day 1: make it yours",
         steps: [
-          "Settings → Business settings → Brand identity: add your logo, colour and the name customers know you by.",
+          "Settings → Business settings → Brand identity: add your logo (PNG, JPEG or WebP, up to 2 MB; we resize it for you), colour and the name customers know you by.",
           "In Support contacts, add the phone and WhatsApp number your customers should use. They appear in the customer app.",
           "Finance → Packages: create your packages (for example Home 10 Mbps, KES 2,000 for 30 days). Add hotspot packages too if you sell Wi-Fi time.",
         ],

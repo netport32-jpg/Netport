@@ -7,6 +7,8 @@ interface BrandLogoProps {
   /** When set (tenant portal), show ISP name / logo instead of NetPort. */
   tenantName?: string | null;
   logoUrl?: string | null;
+  /** For places whose background doesn't follow the theme. */
+  wordmarkClassName?: string;
 }
 
 /** The NetPort mark: a "P" port with a yellow link light. Sized by font-size via `className`. */
@@ -32,6 +34,7 @@ export function BrandLogo({
   showWordmark = true,
   tenantName,
   logoUrl,
+  wordmarkClassName,
 }: BrandLogoProps) {
   if (logoUrl) {
     return (
@@ -84,6 +87,7 @@ export function BrandLogo({
           className={cn(
             "text-[1.0625rem] font-semibold tracking-[-0.02em]",
             variant === "light" ? "text-background" : "text-foreground",
+            wordmarkClassName,
           )}
         >
           NetPort

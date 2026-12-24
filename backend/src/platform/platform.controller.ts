@@ -337,6 +337,12 @@ export class PlatformController {
     return this.platform.deleteTenant(id);
   }
 
+  @Audit('tenant.restore', 'tenant')
+  @Post('tenants/:id/restore')
+  restoreTenant(@Param('id', ParseUUIDPipe) id: string) {
+    return this.platform.restoreTenant(id);
+  }
+
   @Get('tenants/:id/users')
   async tenantUsers(@Param('id', ParseUUIDPipe) id: string) {
     return listOf(await this.platform.listTenantUsers(id));

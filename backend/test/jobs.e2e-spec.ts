@@ -1,3 +1,4 @@
+import sharp from 'sharp';
 import { HubClient } from '../src/network/hub.client';
 import { QUEUES } from '../src/queues/queue.service';
 import type { SmsJob } from '../src/messaging/messaging.service';
@@ -5,7 +6,7 @@ import { auth, createCustomer, createTestContext, inviteStaff, setupTenant, subs
 
 jest.setTimeout(120_000);
 
-const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6300010000000500010d0a2db40000000049454e44ae426082', 'hex');
+const picture = () => sharp({ create: { width: 40, height: 30, channels: 3, background: '#336699' } }).png().toBuffer();
 
 /** MASTER_PLAN §8.3: technician jobs, "on the way", GPS check-in, customer sign-off, outage tasks. */
 describe('Technician jobs (e2e)', () => {
@@ -72,12 +73,13 @@ describe('Technician jobs (e2e)', () => {
     await ctx.http().put(`/jobs/${job.id}/materials`).set(auth(tech.token)).send({ materials: [{ item: 'Cat6 cable', qty: 25, unit: 'm' }, { item: 'LHG 5', qty: 1 }] }).expect(200);
 
     // Photos: real images only, private to staff who can see the job.
-    const up = await ctx.http().post(`/jobs/${job.id}/photos`).set(auth(tech.token)).field('caption', 'Mount').attach('file', PNG, { filename: 'm.png', contentType: 'image/png' }).expect(201);
+    const up = await ctx.http().post(`/jobs/${job.id}/photos`).set(auth(tech.token)).field('caption', 'Mount').attach('file', await picture(), { filename: 'm.png', contentType: 'image/png' }).expect(201);
     expect(up.body.photos).toEqual([expect.objectContaining({ index: 0, caption: 'Mount' })]);
     await ctx.http().post(`/jobs/${job.id}/photos`).set(auth(tech.token)).attach('file', Buffer.from('<svg onload=alert(1)>'), { filename: 'x.png', contentType: 'image/png' }).expect(400);
     const img = await ctx.http().get(`/jobs/${job.id}/photos/0`).set(auth(tech.token)).expect(200);
-    expect(img.headers['content-type']).toBe('image/png');
-    expect(Buffer.compare(img.body as Buffer, PNG)).toBe(0);
+    // Stored as a freshly drawn JPEG, never the bytes that were sent.
+    expect(img.headers['content-type']).toBe('image/jpeg');
+    expect((img.body as Buffer).subarray(0, 3).toString('hex')).toBe('ffd8ff');
     await ctx.http().get(`/jobs/${job.id}/photos/0`).set(auth(b.ownerToken)).expect(404);
 
     // Sign-off: no code → refused; wrong code counts; the right one closes it.

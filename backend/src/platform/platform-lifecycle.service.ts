@@ -1,17 +1,18 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { and, eq, gt, inArray, isNotNull, isNull, lt, lte, sql } from 'drizzle-orm';
+import { randomUUID } from 'node:crypto';
+import { and, asc, count, eq, gt, inArray, isNotNull, isNull, lt, lte, ne, or } from 'drizzle-orm';
 import { AuditService, type AuditEntry } from '../audit/audit.service';
 import { env } from '../config/env';
 import { DatabaseService, type Tx } from '../database/database.service';
 import {
   platformInvoices,
+  platformPayments,
   platformPlans,
   tenants,
   type TenantPlanTier,
   type TenantStatus,
 } from '../database/schema';
 import { MessagingService } from '../messaging/messaging.service';
-import { SessionService } from '../auth/session.service';
 import { PlatformReceivingService } from './platform-receiving.service';
 import { billingPeriods } from './saas-billing.rules';
 import { SaasInvoicingService } from './saas-invoicing.service';
@@ -28,7 +29,7 @@ export function addMonthsUtc(from: Date, months = 1): Date {
 
 /**
  * SaaS subscription lifecycle for ISP tenants (not end-subscriber billing).
- * Status path: active → past_due → suspended → purge_scheduled → cancelled (purged).
+ * Status path: active → past_due → suspended → purge_scheduled → erased.
  */
 @Injectable()
 export class PlatformLifecycleService {
@@ -38,7 +39,6 @@ export class PlatformLifecycleService {
     private readonly db: DatabaseService,
     private readonly receiving: PlatformReceivingService,
     private readonly messaging: MessagingService,
-    private readonly sessions: SessionService,
     private readonly audit: AuditService,
     private readonly invoicing: SaasInvoicingService,
   ) {}
@@ -52,7 +52,8 @@ export class PlatformLifecycleService {
     const months = opts.periodMonths ?? 1;
     const now = new Date();
     const [t] = await tx.select().from(tenants).where(eq(tenants.id, tenantId)).for('no key update');
-    if (!t) return null;
+    // A late payment from a deleted ISP is still recorded, but must not cancel its erase date.
+    if (!t || t.deletedAt) return null;
 
     const base =
       t.billingPeriodEnd && t.billingPeriodEnd.getTime() > now.getTime() ? t.billingPeriodEnd : now;
@@ -95,7 +96,7 @@ export class PlatformLifecycleService {
   async startPlan(tx: Tx, tenantId: string, planTier: TenantPlanTier): Promise<AuditEntry | null> {
     const now = new Date();
     const [t] = await tx.select().from(tenants).where(eq(tenants.id, tenantId)).for('no key update');
-    if (!t) return null;
+    if (!t || t.deletedAt) return null;
     const from = t.trialEndsAt && t.trialEndsAt > now ? t.trialEndsAt : now;
     const billingPeriodEnd = addMonthsUtc(from, 1);
     await tx
@@ -346,65 +347,81 @@ export class PlatformLifecycleService {
   }
 
   /**
-   * Hard-delete tenant rows (cascades). Runs as system (RLS bypass).
-   * Irreversible — only after scheduledPurgeAt and status purge_scheduled/suspended.
+   * Erases ISPs whose date has come: unpaid ones, and ones the owner deleted 30 days ago.
+   * Irreversible. One that fails keeps its date, so the next run tries again.
    */
   async purgeDueTenants(now = new Date()) {
     const due = await this.db.asSystem((tx) =>
-      tx
-        .select({ id: tenants.id, name: tenants.name, slug: tenants.slug })
-        .from(tenants)
-        .where(
-          and(
-            inArray(tenants.status, ['purge_scheduled', 'suspended']),
-            isNotNull(tenants.scheduledPurgeAt),
-            lte(tenants.scheduledPurgeAt, now),
-            isNull(tenants.deletedAt),
-          ),
-        )
-        .limit(20),
+      tx.select({ id: tenants.id, name: tenants.name, slug: tenants.slug }).from(tenants).where(this.eraseDue(now)).orderBy(asc(tenants.scheduledPurgeAt)).limit(20),
     );
 
     const purged: string[] = [];
     for (const t of due) {
-      // Revoke sessions before cascade delete.
-      const staff = await this.db.asSystem((tx) =>
-        tx.execute(sql`select id from staff_users where tenant_id = ${t.id}`),
-      );
-      for (const row of staff.rows as { id: string }[]) {
-        await this.sessions.revokeAllFor('staff', row.id, 'tenant_purged').catch(() => undefined);
-      }
-      const customers = await this.db.asSystem((tx) =>
-        tx.execute(sql`select id from customers where tenant_id = ${t.id} and deleted_at is null`),
-      );
-      for (const row of customers.rows as { id: string }[]) {
-        await this.sessions.revokeAllFor('subscriber', row.id, 'tenant_purged').catch(() => undefined);
-      }
-
       try {
-        // Hard-delete: FK cascades remove tenant-scoped rows (RLS bypass via asSystem).
-        await this.db.asMaintenance((tx) => tx.delete(tenants).where(eq(tenants.id, t.id)));
+        const erased = await this.erase(t.id, now);
+        if (!erased) continue; // Paid or restored a moment ago.
+        purged.push(t.id);
+        await this.audit.record({
+          action: 'saas.purged',
+          targetType: 'tenant',
+          targetId: t.id,
+          scope: 'platform',
+          metadata: { name: t.name, slug: t.slug, ...erased },
+        });
+        this.logger.warn({ tenantId: t.id, slug: t.slug, ...erased }, 'ISP erased');
       } catch (err) {
-        this.logger.error({ err, tenantId: t.id }, 'Hard purge failed — soft-deleting instead');
-        await this.db.asSystem((tx) =>
-          tx
-            .update(tenants)
-            .set({ status: 'cancelled', deletedAt: now, suspendedReason: 'Purged after SaaS grace expired (soft)' })
-            .where(eq(tenants.id, t.id)),
-        );
+        this.logger.error({ err, tenantId: t.id }, 'ISP could not be erased; trying again on the next run');
       }
-
-      purged.push(t.id);
-      await this.audit.record({
-        action: 'saas.purged',
-        targetType: 'tenant',
-        targetId: t.id,
-        scope: 'platform',
-        metadata: { name: t.name, slug: t.slug },
-      });
-      this.logger.warn({ tenantId: t.id, slug: t.slug }, 'Tenant purged after SaaS grace');
     }
     return { purged: purged.length, ids: purged };
+  }
+
+  private eraseDue(now: Date) {
+    return and(
+      isNull(tenants.erasedAt),
+      isNotNull(tenants.scheduledPurgeAt),
+      lte(tenants.scheduledPurgeAt, now),
+      or(isNotNull(tenants.deletedAt), inArray(tenants.status, ['purge_scheduled', 'suspended'])),
+    );
+  }
+
+  /**
+   * Deletes the ISP row, which takes all of its data with it (foreign keys cascade). NetPort's own
+   * invoices and the payments received for them must be kept for tax: they move to a stand-in row
+   * that holds only the company name.
+   */
+  private erase(tenantId: string, now: Date): Promise<{ invoicesKept: number; paymentsKept: number } | null> {
+    return this.db.asMaintenance(async (tx) => {
+      const [t] = await tx.select().from(tenants).where(and(eq(tenants.id, tenantId), this.eraseDue(now))).for('update');
+      if (!t) return null;
+
+      const ours = and(eq(platformInvoices.tenantId, t.id), ne(platformInvoices.status, 'draft'));
+      const received = and(eq(platformPayments.tenantId, t.id), eq(platformPayments.status, 'success'));
+      const [[inv], [pay]] = [await tx.select({ n: count() }).from(platformInvoices).where(ours), await tx.select({ n: count() }).from(platformPayments).where(received)];
+      if (inv.n + pay.n > 0) {
+        const id = randomUUID();
+        await tx.insert(tenants).values({
+          id,
+          slug: `erased-${id}`,
+          name: t.name,
+          status: 'cancelled',
+          planTier: t.planTier,
+          country: t.country,
+          ownerName: '',
+          ownerEmail: '',
+          ownerPhone: '',
+          deletedAt: t.deletedAt ?? now,
+          erasedAt: now,
+          createdAt: t.createdAt,
+          updatedAt: t.deletedAt ?? now,
+        });
+        await tx.update(platformInvoices).set({ tenantId: id }).where(ours);
+        // The receipt number and amount prove the payment; who paid from which phone is not needed.
+        await tx.update(platformPayments).set({ tenantId: id, phone: null, raw: null, submittedByStaffId: null }).where(received);
+      }
+      await tx.delete(tenants).where(eq(tenants.id, t.id));
+      return { invoicesKept: inv.n, paymentsKept: pay.n };
+    });
   }
 
   async extendGrace(tenantId: string, extraDays: number) {

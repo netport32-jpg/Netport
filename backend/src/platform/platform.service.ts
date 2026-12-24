@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { and, asc, desc, eq, ilike, inArray, isNull, lt, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, ilike, inArray, isNotNull, isNull, lt, or, sql, type SQL } from 'drizzle-orm';
 import { DatabaseService } from '../database/database.service';
 import {
   auditLogs,
@@ -34,6 +34,8 @@ type InvoiceRow = typeof platformInvoices.$inferSelect;
 type PlanRow = typeof platformPlans.$inferSelect;
 
 const DAY = 86_400_000;
+/** The terms and privacy policy promise this long to export or come back before the data is erased. */
+const DELETED_KEPT_DAYS = 30;
 
 export interface CreateTenantInput {
   name: string;
@@ -244,7 +246,7 @@ export class PlatformService {
 
   async listTenants(q: { status?: TenantStatus; search?: string; includeDeleted?: boolean }) {
     const conds: SQL[] = [];
-    if (!q.includeDeleted) conds.push(isNull(tenants.deletedAt));
+    conds.push(q.includeDeleted ? isNull(tenants.erasedAt) : isNull(tenants.deletedAt));
     if (q.status) conds.push(eq(tenants.status, q.status));
     if (q.search) {
       const s = `%${q.search.trim()}%`;
@@ -384,15 +386,39 @@ export class PlatformService {
     return this.getTenant(id);
   }
 
-  /** Soft delete (recycle bin). Revokes every staff session of the tenant. */
+  /** Closes the ISP at once. It can be restored for 30 days; then the lifecycle job erases it. */
   async deleteTenant(id: string) {
+    const eraseAt = new Date(Date.now() + DELETED_KEPT_DAYS * DAY);
     const staff = await this.db.tx(async (tx) => {
-      const [t] = await tx.update(tenants).set({ deletedAt: new Date(), status: 'cancelled' }).where(eq(tenants.id, id)).returning({ id: tenants.id });
+      const [t] = await tx
+        .update(tenants)
+        .set({ deletedAt: new Date(), status: 'cancelled', scheduledPurgeAt: eraseAt })
+        .where(and(eq(tenants.id, id), isNull(tenants.deletedAt)))
+        .returning({ id: tenants.id });
       if (!t) throw notFound('Tenant', 'TENANT_NOT_FOUND');
       return tx.select({ id: staffUsers.id }).from(staffUsers).where(eq(staffUsers.tenantId, id));
     });
     for (const s of staff) await this.sessions.revokeAllFor('staff', s.id, 'tenant_deleted');
-    return { success: true };
+    return { success: true, eraseAt: eraseAt.toISOString() };
+  }
+
+  /** Undo a delete within the 30 days. Unpaid bills pause it again by the usual rules. */
+  async restoreTenant(id: string) {
+    const [t] = await this.db.tx((tx) =>
+      tx
+        .update(tenants)
+        .set({
+          deletedAt: null,
+          scheduledPurgeAt: null,
+          suspendedAt: null,
+          suspendedReason: null,
+          status: sql`case when ${tenants.trialEndsAt} > now() then 'trial' else 'active' end`,
+        })
+        .where(and(eq(tenants.id, id), isNotNull(tenants.deletedAt), isNull(tenants.erasedAt)))
+        .returning({ id: tenants.id }),
+    );
+    if (!t) throw notFound('Deleted ISP', 'TENANT_NOT_FOUND');
+    return this.getTenant(id);
   }
 
   async listTenantUsers(tenantId: string) {
@@ -564,7 +590,7 @@ export class PlatformService {
         .select({ i: platformInvoices, t: tenants })
         .from(platformInvoices)
         .innerJoin(tenants, eq(tenants.id, platformInvoices.tenantId))
-        .where(eq(platformInvoices.status, 'overdue')),
+        .where(and(eq(platformInvoices.status, 'overdue'), isNull(tenants.deletedAt))),
     );
     let actions = 0;
     for (const { i, t } of overdue) {
@@ -655,7 +681,7 @@ export class PlatformService {
         tx.execute(sql`
           select
             coalesce(sum(amount_kes) filter (where status = 'paid' and paid_at >= date_trunc('month', now() at time zone 'Africa/Nairobi') at time zone 'Africa/Nairobi'), 0)::int as collected,
-            coalesce(sum(amount_kes) filter (where status in ('open','overdue')), 0)::int as outstanding
+            coalesce(sum(amount_kes) filter (where status in ('open','overdue') and exists (select 1 from tenants t where t.id = tenant_id and t.deleted_at is null)), 0)::int as outstanding
           from platform_invoices
         `),
       )

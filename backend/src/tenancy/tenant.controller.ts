@@ -299,14 +299,14 @@ export class TenantController {
     return this.settings.publicProfile(p.tenantId);
   }
 
-  /** Logo file upload (PNG/JPEG/WebP ≤ 2 MB). Stores key + public URL. */
+  /** Logo file upload (PNG/JPEG/WebP, up to 2 MB and 4000 x 4000). Redrawn at 512 pixels with square app icons. */
   @RequirePermissions('settings.manage')
   @Audit('branding.logo_upload', 'tenant_branding')
   @Post('tenant/logo')
   @UseInterceptors(
     FileInterceptor('file', {
       storage: memoryStorage(),
-      limits: { fileSize: 2 * 1024 * 1024 },
+      limits: { fileSize: 2 * 1024 * 1024, files: 1 },
     }),
   )
   async uploadLogo(@CurrentStaff() s: StaffPrincipal, @UploadedFile() file?: Express.Multer.File) {

@@ -1,5 +1,5 @@
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
-import { eq } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, extname } from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -7,6 +7,7 @@ import { env } from '../config/env';
 import { badRequest } from '../common/errors';
 import { DatabaseService } from '../database/database.service';
 import { storedFiles } from '../database/schema';
+import { rebuildLogo, rebuildPhoto, sniffImage } from './images';
 
 const ALLOWED_MIME: Record<string, string> = {
   'image/png': '.png',
@@ -15,14 +16,6 @@ const ALLOWED_MIME: Record<string, string> = {
 };
 
 const MAX_BYTES = 2 * 1024 * 1024; // 2 MB
-
-/** Image type from magic bytes (never trust the client's content type). */
-export function sniffImage(b: Buffer): 'image/jpeg' | 'image/png' | 'image/webp' | null {
-  if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg';
-  if (b.length >= 8 && b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'image/png';
-  if (b.length >= 12 && b.toString('ascii', 0, 4) === 'RIFF' && b.toString('ascii', 8, 12) === 'WEBP') return 'image/webp';
-  return null;
-}
 
 export interface StoredUpload {
   key: string;
@@ -33,7 +26,7 @@ export interface StoredUpload {
 
 /**
  * Logo / asset storage: local `uploads/` in dev, optional S3-compatible PUT when configured.
- * Keys are opaque (`tenants/{tenantId}/logo-{token}.{ext}`); public URL is derived.
+ * Keys are opaque (`tenants/{tenantId}/mark-{token}.png`, older ones `logo-{token}.{ext}`); public URL is derived.
  */
 @Injectable()
 export class UploadsService implements OnModuleInit {
@@ -80,18 +73,47 @@ export class UploadsService implements OnModuleInit {
     const type = sniffImage(file.buffer);
     if (!type) throw badRequest('UPLOAD_TYPE', 'Use a PNG, JPEG or WebP image');
 
-    const token = randomBytes(12).toString('hex');
-    const key = `tenants/${tenantId}/logo-${token}${ALLOWED_MIME[type]}`;
-
-    if (this.s3Enabled()) await this.putS3(key, file.buffer, type);
-    else await this.putDb(tenantId, key, file.buffer, type);
-
-    return { key, publicUrl: this.publicUrlFor(key), contentType: type, size: file.size };
+    const made = await rebuildLogo(file.buffer);
+    const key = `tenants/${tenantId}/mark-${randomBytes(12).toString('hex')}.png`;
+    const icons = this.iconKeys(key)!;
+    // The logo itself last: once it can be seen, its icons are there too.
+    await this.put(tenantId, icons.icon192, made.icon192, 'image/png');
+    await this.put(tenantId, icons.icon512, made.icon512, 'image/png');
+    await this.put(tenantId, key, made.logo, 'image/png');
+    return { key, publicUrl: this.publicUrlFor(key), contentType: 'image/png', size: made.logo.length };
   }
 
-  /** A public upload (logos only: `tenants/{id}/logo-{random}.{ext}`). S3 files are served from the bucket. */
+  /** The square app icons made with a logo; null for logos uploaded before icons were made. */
+  iconKeys(logoKey: string): { icon192: string; icon512: string } | null {
+    const m = /^(tenants\/[0-9a-f-]{36}\/)mark-([0-9a-f]{24})\.png$/.exec(logoKey);
+    return m ? { icon192: `${m[1]}icon192-${m[2]}.png`, icon512: `${m[1]}icon512-${m[2]}.png` } : null;
+  }
+
+  /** Key of a logo we store, from its public address; null for a logo hosted elsewhere. */
+  logoKeyFromUrl(tenantId: string, url: string | null | undefined): string | null {
+    const key = /(tenants\/[0-9a-f-]{36}\/(?:logo|mark)-[0-9a-f]{24}\.(?:png|jpg|webp))$/.exec(url ?? '')?.[1];
+    return key?.startsWith(`tenants/${tenantId}/`) ? key : null;
+  }
+
+  /** Removes a replaced logo and its icons. A leftover file harms nothing, so this never fails the caller. */
+  async removeLogo(key: string): Promise<void> {
+    const icons = this.iconKeys(key);
+    const keys = icons ? [key, icons.icon192, icons.icon512] : [key];
+    try {
+      if (this.s3Enabled()) await Promise.all(keys.map((k) => this.s3('DELETE', k)));
+      else await this.db.asSystem((tx) => tx.delete(storedFiles).where(inArray(storedFiles.key, keys)));
+    } catch (err) {
+      this.log.warn({ err, key }, 'Old logo was not removed');
+    }
+  }
+
+  private put(tenantId: string, key: string, body: Buffer, contentType: string): Promise<unknown> {
+    return this.s3Enabled() ? this.putS3(key, body, contentType) : this.putDb(tenantId, key, body, contentType);
+  }
+
+  /** A public upload (a logo or its icons). S3 files are served from the bucket. */
   async openPublic(key: string): Promise<{ body: Buffer; contentType: string } | null> {
-    if (!/^tenants\/[0-9a-f-]{36}\/logo-[0-9a-f]{24}\.(png|jpg|webp)$/.test(key)) return null;
+    if (!/^tenants\/[0-9a-f-]{36}\/(?:logo|mark|icon192|icon512)-[0-9a-f]{24}\.(png|jpg|webp)$/.test(key)) return null;
     return this.getStored(key);
   }
 
@@ -100,7 +122,7 @@ export class UploadsService implements OnModuleInit {
   }
 
   /** One SigV4-signed request to the bucket (path-style when S3_ENDPOINT is set). */
-  private async s3(method: 'PUT' | 'GET', key: string, body?: Buffer, contentType = 'application/octet-stream') {
+  private async s3(method: 'PUT' | 'GET' | 'DELETE', key: string, body?: Buffer, contentType = 'application/octet-stream') {
     const url = env.S3_ENDPOINT
       ? `${env.S3_ENDPOINT.replace(/\/$/, '')}/${env.S3_BUCKET}/${key}`
       : `https://${env.S3_BUCKET}.s3.${env.S3_REGION ?? 'us-east-1'}.amazonaws.com/${key}`;
@@ -146,8 +168,8 @@ export class UploadsService implements OnModuleInit {
   }
 
   /**
-   * Private image (job photos): checked by its first bytes, not the client's content type, and
-   * stored under a path the public uploads route never serves. Read back with {@link readPrivate}.
+   * Private image (job photos): checked by its first bytes, rebuilt from its pixels (see images.ts)
+   * and stored under a path the public uploads route never serves. Read back with {@link readPrivate}.
    */
   async storePrivateImage(tenantId: string, folder: string, file: { buffer: Buffer; size: number }, maxBytes = 5 * 1024 * 1024): Promise<{ key: string; contentType: string; size: number }> {
     if (!file?.buffer?.length) throw badRequest('UPLOAD_EMPTY', 'No file uploaded');
@@ -155,10 +177,10 @@ export class UploadsService implements OnModuleInit {
     const type = sniffImage(file.buffer);
     if (!type) throw badRequest('UPLOAD_TYPE', 'Use a JPEG, PNG or WebP photo');
     if (!/^[a-z0-9/-]+$/.test(folder)) throw badRequest('UPLOAD_FOLDER', 'Invalid folder');
-    const key = `private/${tenantId}/${folder}/${randomBytes(12).toString('hex')}${ALLOWED_MIME[type]}`;
-    if (this.s3Enabled()) await this.putS3(key, file.buffer, type);
-    else await this.putDb(tenantId, key, file.buffer, type);
-    return { key, contentType: type, size: file.size };
+    const body = await rebuildPhoto(file.buffer, type);
+    const key = `private/${tenantId}/${folder}/${randomBytes(12).toString('hex')}.jpg`;
+    await this.put(tenantId, key, body, 'image/jpeg');
+    return { key, contentType: 'image/jpeg', size: body.length };
   }
 
   /** Bytes of a private upload; the caller has already checked the reader may see it. */

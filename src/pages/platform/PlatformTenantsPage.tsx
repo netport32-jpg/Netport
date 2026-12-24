@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  Plus, Search, Ban, PlayCircle, Trash2, Download, Building2, UserPlus,
+  Plus, Search, Ban, PlayCircle, Trash2, RotateCcw, Download, Building2, UserPlus,
 } from "lucide-react";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
@@ -40,14 +40,16 @@ import { SITE } from "@/config/site";
 
 const fail = (title: string) => (e: unknown) => toast({ title, description: errorMessage(e), variant: "destructive" });
 
+type StatusFilter = TenantStatus | "all" | "deleted";
+
 export default function PlatformTenantsPage() {
   const qc = useQueryClient();
-  const [status, setStatus] = useState<TenantStatus | "all">("all");
+  const [status, setStatus] = useState<StatusFilter>("all");
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [confirm, setConfirm] = useState<{ kind: "suspend" | "delete" | "reactivate"; tenant: Tenant; reason?: string } | null>(null);
+  const [confirm, setConfirm] = useState<{ kind: "suspend" | "delete" | "reactivate" | "restore"; tenant: Tenant; reason?: string } | null>(null);
 
   useEffect(() => {
     const t = setTimeout(() => setDebouncedSearch(search.trim()), 300);
@@ -56,7 +58,11 @@ export default function PlatformTenantsPage() {
 
   const { data, isLoading, isError, error } = useQuery({
     queryKey: ["plat", "tenants", status, debouncedSearch],
-    queryFn: () => platformApi.listTenants({ status: status === "all" ? undefined : status, search: debouncedSearch || undefined }),
+    queryFn: async () => {
+      const search = debouncedSearch || undefined;
+      if (status !== "deleted") return platformApi.listTenants({ status: status === "all" ? undefined : status, search });
+      return (await platformApi.listTenants({ includeDeleted: true, search })).filter((t) => t.deletedAt);
+    },
   });
   const { data: plans = [] } = useQuery({ queryKey: ["plat", "plans"], queryFn: platformApi.listPlans, staleTime: 5 * 60_000 });
   const { data: metrics } = useQuery({ queryKey: ["plat", "metrics"], queryFn: platformApi.metrics, staleTime: 60_000 });
@@ -102,12 +108,21 @@ export default function PlatformTenantsPage() {
   const del = useMutation({
     mutationFn: (id: string) => platformApi.deleteTenant(id),
     onSuccess: () => {
-      toast({ title: "Tenant moved to recycle bin", description: "Staff sessions signed out. Recorded in the audit log." });
+      toast({ title: "ISP deleted", description: "Everyone is signed out. You can restore it for 30 days under the Deleted filter." });
       setSelectedId(null);
       invalidate();
       setConfirm(null);
     },
     onError: fail("Could not delete tenant"),
+  });
+  const restore = useMutation({
+    mutationFn: (id: string) => platformApi.restoreTenant(id),
+    onSuccess: (t) => {
+      toast({ title: "ISP restored", description: `${t.name} can sign in again. Recorded in the audit log.` });
+      invalidate();
+      setConfirm(null);
+    },
+    onError: fail("Could not restore the ISP"),
   });
   const changePlan = useMutation({
     mutationFn: ({ id, tier }: { id: string; tier: TenantPlanTier }) => platformApi.changePlan(id, tier),
@@ -126,7 +141,7 @@ export default function PlatformTenantsPage() {
     onError: fail("Could not export tenants"),
   });
 
-  const busy = suspend.isPending || reactivate.isPending || del.isPending;
+  const busy = suspend.isPending || reactivate.isPending || del.isPending || restore.isPending;
   const isEmptyBootstrap = !isLoading && !isError && (data?.length ?? 0) === 0 && !debouncedSearch && status === "all";
   const filteredEmpty = !isLoading && !isError && (data?.length ?? 0) === 0 && !isEmptyBootstrap;
 
@@ -177,7 +192,7 @@ export default function PlatformTenantsPage() {
                 className="pl-9"
               />
             </div>
-            <Select value={status} onValueChange={(v) => setStatus(v as TenantStatus | "all")}>
+            <Select value={status} onValueChange={(v) => setStatus(v as StatusFilter)}>
               <SelectTrigger className="w-44"><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">All statuses</SelectItem>
@@ -185,7 +200,7 @@ export default function PlatformTenantsPage() {
                 <SelectItem value="active">Active</SelectItem>
                 <SelectItem value="past_due">Past due</SelectItem>
                 <SelectItem value="suspended">Suspended</SelectItem>
-                <SelectItem value="cancelled">Cancelled</SelectItem>
+                <SelectItem value="deleted">Deleted</SelectItem>
               </SelectContent>
             </Select>
             {(debouncedSearch || status !== "all") && (
@@ -236,8 +251,8 @@ export default function PlatformTenantsPage() {
                 ) : data?.map((t) => (
                   <TableRow
                     key={t.id}
-                    className="h-11 cursor-pointer hover:bg-accent/50"
-                    onClick={() => setSelectedId(t.id)}
+                    className={t.deletedAt ? "h-11" : "h-11 cursor-pointer hover:bg-accent/50"}
+                    onClick={() => !t.deletedAt && setSelectedId(t.id)}
                   >
                     <TableCell>
                       <div className="font-medium">{t.name}</div>
@@ -250,7 +265,7 @@ export default function PlatformTenantsPage() {
                     <TableCell onClick={(e) => e.stopPropagation()}>
                       <Select
                         value={t.planTier}
-                        disabled={changePlan.isPending}
+                        disabled={changePlan.isPending || !!t.deletedAt}
                         onValueChange={(v) => changePlan.mutate({ id: t.id, tier: v as TenantPlanTier })}
                       >
                         <SelectTrigger className="h-8 w-36"><SelectValue>{plans.find((p) => p.id === t.planTier)?.name ?? t.planTier}</SelectValue></SelectTrigger>
@@ -265,11 +280,14 @@ export default function PlatformTenantsPage() {
                     <TableCell className="text-right"><Money amount={t.mrrKes} className="text-sm font-semibold" /></TableCell>
                     <TableCell>
                       <StatusBadge status={t.status} title={t.suspendedReason} />
+                      {t.deletedAt && t.scheduledPurgeAt ? (
+                        <div className="mt-0.5 whitespace-nowrap text-xs text-danger">Erased on {formatDate(t.scheduledPurgeAt)}</div>
+                      ) : null}
                       {t.daysOverdue ? (
                         <div className="mt-0.5 text-[10px] text-danger">{t.daysOverdue}d overdue</div>
                       ) : null}
                     </TableCell>
-                    <TableCell className="whitespace-nowrap text-xs text-muted-foreground">{formatDate(t.nextInvoiceAt)}</TableCell>
+                    <TableCell className="whitespace-nowrap text-xs text-muted-foreground">{t.deletedAt ? "" : formatDate(t.nextInvoiceAt)}</TableCell>
                     <TableCell className="text-right" onClick={(e) => e.stopPropagation()}>
                       <div className="flex justify-end gap-0.5">
                         {t.status === "suspended" || t.status === "past_due" ? (
@@ -281,9 +299,15 @@ export default function PlatformTenantsPage() {
                             <Ban className="h-3.5 w-3.5" />
                           </Button>
                         ) : null}
-                        <Button size="sm" variant="ghost" className="text-destructive" title="Delete" onClick={() => setConfirm({ kind: "delete", tenant: t })}>
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </Button>
+                        {t.deletedAt ? (
+                          <Button size="sm" variant="outline" onClick={() => setConfirm({ kind: "restore", tenant: t })}>
+                            <RotateCcw className="mr-1 h-3.5 w-3.5" /> Restore
+                          </Button>
+                        ) : (
+                          <Button size="sm" variant="ghost" className="text-destructive" title="Delete" onClick={() => setConfirm({ kind: "delete", tenant: t })}>
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </Button>
+                        )}
                       </div>
                     </TableCell>
                   </TableRow>
@@ -319,6 +343,7 @@ export default function PlatformTenantsPage() {
               {confirm?.kind === "suspend" && `Suspend ${confirm.tenant.name}?`}
               {confirm?.kind === "reactivate" && `Reactivate ${confirm.tenant.name}?`}
               {confirm?.kind === "delete" && `Delete ${confirm.tenant.name}?`}
+              {confirm?.kind === "restore" && `Restore ${confirm.tenant.name}?`}
             </AlertDialogTitle>
             <AlertDialogDescription>
               {confirm?.kind === "suspend" &&
@@ -326,7 +351,9 @@ export default function PlatformTenantsPage() {
               {confirm?.kind === "reactivate" &&
                 "Services resume immediately. Confirm outstanding invoices are settled. This will be recorded in the audit log."}
               {confirm?.kind === "delete" &&
-                "The tenant is cancelled, moved to the recycle bin, and every staff session is signed out. This will be recorded in the audit log."}
+                "Staff and customers are signed out now. You can restore it for 30 days. After that its customers, payments and settings are erased for good. NetPort's own invoices for this ISP are kept for tax."}
+              {confirm?.kind === "restore" &&
+                "Staff and customers can sign in again straight away, and nothing is erased. If it has unpaid bills, it will be paused again by the usual rules."}
             </AlertDialogDescription>
           </AlertDialogHeader>
           {confirm?.kind === "suspend" && (
@@ -354,9 +381,10 @@ export default function PlatformTenantsPage() {
                 }
                 if (confirm.kind === "reactivate") reactivate.mutate(confirm.tenant.id);
                 if (confirm.kind === "delete") del.mutate(confirm.tenant.id);
+                if (confirm.kind === "restore") restore.mutate(confirm.tenant.id);
               }}
             >
-              {confirm?.kind === "suspend" ? "Suspend" : confirm?.kind === "reactivate" ? "Reactivate" : "Delete"}
+              {confirm?.kind === "suspend" ? "Suspend" : confirm?.kind === "reactivate" ? "Reactivate" : confirm?.kind === "restore" ? "Restore" : "Delete"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

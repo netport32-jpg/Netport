@@ -5,7 +5,8 @@ import type { EntitlementOverrides, FeatureKey } from '../../entitlements/entitl
 
 /**
  * ISP workspace lifecycle (SaaS billing):
- * trial → active → past_due → suspended → purge_scheduled → cancelled (hard-purged, deletedAt set).
+ * trial → active → past_due → suspended → purge_scheduled → erased.
+ * Deleted by the owner: cancelled with deletedAt, restorable until scheduledPurgeAt, then erased.
  * Pay during past_due/suspended/purge_scheduled restores active and clears purge.
  */
 export type TenantStatus = 'trial' | 'active' | 'past_due' | 'suspended' | 'purge_scheduled' | 'cancelled';
@@ -54,6 +55,8 @@ export const tenants = pgTable(
     /** The deal in plain words, shown on the ISP's billing page so both sides see the same terms. */
     customTerms: text('custom_terms'),
     deletedAt: ts('deleted_at'),
+    /** Everything about this ISP is gone; the row only names it on NetPort's own invoices, kept for tax. */
+    erasedAt: ts('erased_at'),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },

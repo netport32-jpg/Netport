@@ -73,7 +73,7 @@ function NetPortSide({ signup }: { signup: boolean }) {
         <path d="M20 380 C 120 300, 60 180, 200 160 S 360 60, 390 10" stroke="#FFD500" strokeWidth="10" strokeLinecap="round" />
       </svg>
       <Link to="/" aria-label="NetPort home" className="relative self-start rounded-lg bg-white px-3 py-2">
-        <BrandLogo />
+        <BrandLogo wordmarkClassName="text-[#14171A]" />
       </Link>
       {signup ? (
         <div className="relative max-w-md">

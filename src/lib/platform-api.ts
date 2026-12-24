@@ -57,6 +57,8 @@ export const platformApi = {
   suspendTenant: (id: string, reason: string) => api.post<Tenant>(`/platform/tenants/${enc(id)}/suspend`, { reason }),
   reactivateTenant: (id: string) => api.post<Tenant>(`/platform/tenants/${enc(id)}/reactivate`),
   deleteTenant: (id: string) => api.del(`/platform/tenants/${enc(id)}`),
+  /** Undo a delete within 30 days, before the data is erased. */
+  restoreTenant: (id: string) => api.post<Tenant>(`/platform/tenants/${enc(id)}/restore`),
   listTenantUsers: (id: string) => rows<TenantUser>(`/platform/tenants/${enc(id)}/users`),
 
   // ---------- billing (NetPort → ISP, KES) ----------

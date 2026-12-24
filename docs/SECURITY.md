@@ -43,7 +43,7 @@ Optional **Cloudflare Turnstile** on staff/platform password login (`CAPTCHA_PRO
 
 - **Maker-checker**: compensation above the ISP's limit needs `compensation.approve` and is refused for whoever planned or asked for it (`MAKER_CHECKER`). Planners (`compensation.manage`) can't approve; approvers can see but not plan. The list of customers and the total are frozen when it's sent for approval, so what's approved is what's applied. Changing the rules needs `settings.manage`.
 - **Idempotent apply**: one grant per customer per run and per outage (unique indexes); each grant is applied in its own transaction under a row lock with a status guard, so a retried or duplicated job can't give twice.
-- **Job photos** are private: magic-byte checked (JPEG/PNG/WebP only, 5 MB), stored under `private/<tenant>/…` (signed S3 reads when S3 is on), served only through `/jobs/:id/photos/:n` to staff who can see the job, with `nosniff`. Never on the public uploads route.
+- **Job photos** are private: magic-byte checked (JPEG/PNG/WebP only, 5 MB) and redrawn as a JPEG of at most 2,000 pixels, which drops location and any hidden data, stored under `private/<tenant>/…` (signed S3 reads when S3 is on), served only through `/jobs/:id/photos/:n` to staff who can see the job, with `nosniff`. Never on the public uploads route.
 - **Sign-off codes**: 6 digits, stored as a SHA-256 of job id + code, compared in constant time, 30-minute life, 5 tries then locked, one per minute, sent as a sign-in-class SMS. Technicians with only `jobs.work` see only their own jobs.
 - **Router updates**: starting or resuming a rollout needs `network.updates` and a second factor in the last five minutes. NetPort never changes the major version (v6 → v7) and installs only the version that was planned (if MikroTik's channel moves on, that router fails rather than install something unreviewed). The setup script's API user group gains `reboot` (needed to install); it still has no `policy` (user management) or `sensitive` (secrets). Release info comes from MikroTik's public feed (`ROUTEROS_RELEASES_URL`) and is stored platform-wide; it carries no tenant data.
 
@@ -93,7 +93,7 @@ Webhook paths: `/webhooks/lnm/...` (no forbidden Daraja path tokens). The addres
 
 - 64 KB before sign-in, 256 KB normally. Only a signed-in person can send more (imports and statements 6 MB, documents 1 MB).
 - Compressed bodies are refused (415). Nothing that calls us needs them, and unpacking has been a way to crash Express (CVE-2026-111181).
-- Uploaded PDF and Word files are read in a separate worker with a memory and time limit. Logos are checked by their bytes; SVG is refused.
+- Uploaded PDF and Word files are read in a separate worker with a memory and time limit. Logos are checked by their bytes and size in pixels (read from the header before decoding), then redrawn, so nothing but the picture is stored; SVG is refused.
 
 ## OTP privacy
 

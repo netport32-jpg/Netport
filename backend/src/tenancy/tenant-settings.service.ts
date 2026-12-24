@@ -243,7 +243,13 @@ export class TenantSettingsService {
     // "NetPort" is only ever the fallback name; an ISP's customers should see the ISP.
     const brand = b.appName && b.appName !== 'NetPort' ? b.appName : profile.tenant.name;
     const name = app === 'staff' ? `${brand} Staff` : brand;
-    const icons = b.logoUrl
+    const made = this.uploads.iconKeys(b.logoKey);
+    const icons = made
+      ? [
+          { src: this.uploads.publicUrlFor(made.icon192), sizes: '192x192', type: 'image/png', purpose: 'any maskable' },
+          { src: this.uploads.publicUrlFor(made.icon512), sizes: '512x512', type: 'image/png', purpose: 'any maskable' },
+        ]
+      : b.logoUrl
       ? [
           { src: b.logoUrl, sizes: '192x192', purpose: 'any' },
           { src: b.logoUrl, sizes: '512x512', purpose: 'any' },
@@ -273,7 +279,8 @@ export class TenantSettingsService {
 
   async branding(tenantId: string): Promise<BrandingDto> {
     const [b] = await this.db.withTenant(tenantId, (tx) => tx.select().from(tenantBranding).where(eq(tenantBranding.tenantId, tenantId)));
-    const logoKey = b?.logoKey ?? '';
+    // Saving settings used to drop the key of an uploaded logo; its address still holds it.
+    const logoKey = b?.logoKey ?? this.uploads.logoKeyFromUrl(tenantId, b?.logoUrl) ?? '';
     const logoUrl = logoKey ? this.uploads.publicUrlFor(logoKey) : (b?.logoUrl ?? '');
     return {
       appName: b?.appName ?? 'NetPort',
@@ -294,12 +301,12 @@ export class TenantSettingsService {
 
   async setLogoFromUpload(tenantId: string, file: { buffer: Buffer; mimetype: string; size: number; originalname?: string }) {
     const stored = await this.uploads.storeLogo(tenantId, file);
-    await this.db.withTenant(tenantId, (tx) =>
-      tx
-        .update(tenantBranding)
-        .set({ logoKey: stored.key, logoUrl: stored.publicUrl })
-        .where(eq(tenantBranding.tenantId, tenantId)),
-    );
+    const old = await this.db.withTenant(tenantId, async (tx) => {
+      const [cur] = await tx.select({ key: tenantBranding.logoKey, url: tenantBranding.logoUrl }).from(tenantBranding).where(eq(tenantBranding.tenantId, tenantId)).for('update');
+      await tx.update(tenantBranding).set({ logoKey: stored.key, logoUrl: stored.publicUrl }).where(eq(tenantBranding.tenantId, tenantId));
+      return cur?.key ?? this.uploads.logoKeyFromUrl(tenantId, cur?.url);
+    });
+    if (old) await this.uploads.removeLogo(old);
     return this.adminConfig(tenantId);
   }
 
@@ -366,6 +373,7 @@ export class TenantSettingsService {
       sms?: { senderId?: string | null; platformFallback?: boolean };
     },
   ) {
+    let dropped: string | null = null;
     await this.db.withTenant(tenantId, async (tx) => {
       if (patch.ispName) await tx.update(tenants).set({ name: patch.ispName }).where(eq(tenants.id, tenantId));
       const b: Partial<typeof tenantBranding.$inferInsert> = {};
@@ -373,9 +381,19 @@ export class TenantSettingsService {
         if (patch[k] !== undefined) b[k] = patch[k] || null!;
       }
       if (patch.logoUrl !== undefined) {
-        b.logoUrl = patch.logoUrl || null;
-        // Pasted external URL (or clear) wins over a previously uploaded key.
-        b.logoKey = null;
+        const [cur] = await tx.select({ key: tenantBranding.logoKey, url: tenantBranding.logoUrl }).from(tenantBranding).where(eq(tenantBranding.tenantId, tenantId)).for('update');
+        const key = cur?.key ?? this.uploads.logoKeyFromUrl(tenantId, cur?.url);
+        const now = key ? this.uploads.publicUrlFor(key) : (cur?.url ?? '');
+        // The settings page sends the logo back on every save: only a change counts.
+        if (!patch.logoUrl) {
+          b.logoUrl = null;
+          b.logoKey = null;
+          dropped = key;
+        } else if (patch.logoUrl !== now && !this.uploads.logoKeyFromUrl(tenantId, patch.logoUrl)) {
+          // (One of their own replaced logos means a page left open: the current logo stays.)
+          // A linked picture skips every size check and shows visitors' addresses to someone else's site.
+          throw badRequest('LOGO_UPLOAD_ONLY', 'Upload your logo as a file instead of linking to it');
+        }
       }
       if (patch.landingHeadline !== undefined) {
         b.landingHeadline = sanitizePlainText(patch.landingHeadline, 120) || null;
@@ -453,6 +471,7 @@ export class TenantSettingsService {
       }
     });
     if (patch.sms) this.smsRouter.invalidate(tenantId);
+    if (dropped) await this.uploads.removeLogo(dropped);
     return this.adminConfig(tenantId);
   }
 
