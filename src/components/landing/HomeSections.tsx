@@ -4,7 +4,7 @@ import { Receipt, Router as RouterIcon, Server, ShieldCheck, WifiOff, type Lucid
 import { SITE } from "@/config/site";
 import { TRIAL } from "@/config/pricing";
 import { EMBED_PLATFORMS } from "@/lib/embed-snippets";
-import { Film } from "./Film";
+import { FeaturesFilm, Film } from "./Film";
 import { PricingSection } from "./PricingSection";
 
 const CHORES = [
@@ -410,6 +410,7 @@ export default function HomeSections() {
       <Customers />
       <WhenItBreaks />
       <MovingOver />
+      <FeaturesFilm />
       <PricingSection />
       <Security />
       <Faq />

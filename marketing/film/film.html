@@ -3,4 +3,6 @@
 @font-face{font-family:Archivo;src:url(/node_modules/@fontsource-variable/archivo/files/archivo-latin-wght-normal.woff2);font-weight:100 900}
 @font-face{font-family:Plex;src:url(/node_modules/@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-500-normal.woff2);font-weight:500}
 body{margin:0;background:#000}canvas{display:block;width:100vw}
-</style><canvas id="c" width="1920" height="1080"></canvas><script src="film.js"></script>
+</style><canvas id="c" width="1920" height="1080"></canvas><script>
+// film.html?features plays the second film
+const f=new URLSearchParams(location.search).has('features');document.write((f?'<script src="features/scenes.js"><\/script>':'')+'<script src="film.js"><\/script>')</script>

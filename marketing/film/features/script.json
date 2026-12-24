@@ -1,0 +1,20 @@
+[
+ {"id": "hook",   "speed": 0.94, "vo": "Every billing system can collect your money. That part is easy.", "ipa": "ˈɛvəɹi ˈbɪlɪŋ ˈsɪstəm kən kəˈlɛkt jʊɹ ˈmʌni. ðˈæt pˈɑɹt ɪz ˈizi."},
+ {"id": "rest",   "speed": 0.92, "vo": "Then it leaves the rest to you. The messages, the staff, the customers who quietly go.", "ipa": "ðˈɛn ɪt lˈivz ðə ɹˈɛst tə jˈu. ðə mˈɛsɪʤɪz, ðə stˈæf, ðə kˈʌstəməɹz hu kwˈIətli ɡˈO."},
+ {"id": "ask",    "speed": 0.86, "vo": "It's nine at night, and a customer says her internet is down.", "ipa": "ɪts nˈIn ət nˈIt, ænd ə kˈʌstəməɹ sˈɛz həɹ ˈɪntəɹnˌɛt ɪz dˈWn."},
+ {"id": "answer", "speed": 0.94, "vo": "On your WhatsApp, the NetPort assistant replies. It checks her account, tells her what's wrong, and helps her pay. In English, Swahili, even Sheng.", "ipa": "ˌɔn jʊɹ wˈʌtsˌæp, ðə nˈɛtpˌɔɹt əsˈɪstənt ɹəplˈIz. ɪt ʧˈɛks həɹ əkˈWnt, tˈɛlz həɹ wˌʌts ɹˈɔŋ, ænd hˈɛlps həɹ pˈA. ɪn ˈɪŋɡlɪʃ, swɑhˈili, ˈivən ʃˈɛŋ."},
+ {"id": "hand",   "speed": 0.84, "vo": "And when she wants a person, it passes her to your team.", "ipa": "ænd wˌɛn ʃi wˈɑnts ə pˈɜɹsᵊn, ɪt pˈæsɪz həɹ tə jʊɹ tˈim."},
+ {"id": "staff",  "speed": 0.9, "vo": "Now, your team. Each person sees only what their job needs.", "ipa": "nˈW, jʊɹ tˈim. ˈiʧ pˈɜɹsᵊn sˈiz ˈOnli wˌʌt ðɛɹ ʤˈɑb nˈidz."},
+ {"id": "cant",   "speed": 0.93, "vo": "Support can help a customer, but can't refund one. A technician can fix a router, but can't open your books.", "ipa": "səpˈɔɹt kən hˈɛlp ə kˈʌstəməɹ, bˌʌt kˈænt ɹifˈʌnd wˌʌn. ə tɛknˈɪʃən kən fˈɪks ə ɹˈWTəɹ, bˌʌt kˈænt ˈOpən jʊɹ bˈʊks."},
+ {"id": "log",    "speed": 0.78, "vo": "And you can always see who did what, and when.", "ipa": "ænd jˈu kən ˈɔlwˌAz sˈi hˌu dˈɪd wˈʌt, ænd wˈɛn."},
+ {"id": "app",    "speed": 0.8, "vo": "Your customers get an app, with your name on it.", "ipa": "jʊɹ kˈʌstəməɹz ɡˈɛt ən ˈæp, wɪð jʊɹ nˈAm ˌɔn ɪt."},
+ {"id": "tap",    "speed": 0.9, "vo": "They tap renew, enter their M-Pesa PIN, and carry on watching.", "ipa": "ðA tˈæp ɹənˈu, ˈɛntəɹ ðɛɹ ˌɛmpˈɛsə pˈɪn, ænd kˈæɹi ˌɔn wˈɑʧɪŋ."},
+ {"id": "rate",   "speed": 0.9, "vo": "After a visit, they rate the technician. And if something is bothering them, they just tell you on WhatsApp.", "ipa": "ˈæftəɹ ə vˈɪzɪt, ðA ɹˈAt ðə tɛknˈɪʃən. ænd ɪf sˈʌmθɪŋ ɪz bˈɑðəɹɪŋ ðɛm, ðA ʤˈʌst tˈɛl ju ˌɔn wˈʌtsˌæp."},
+ {"id": "hear",   "speed": 0.74, "vo": "So you hear it while you can still fix it.", "ipa": "sˌO ju hˈɪɹ ɪt wˌIl ju kən stˈɪl fˈɪks ɪt."},
+ {"id": "paste",  "speed": 0.9, "vo": "And connecting your MikroTik? You paste one line, and watch it come online.", "ipa": "ænd kənˈɛktɪŋ jʊɹ mˈIkɹOtˌɪk? ju pˈAst wˈʌn lˈIn, ænd wˈɑʧ ɪt kˈʌm ˌɔnlˈIn."},
+ {"id": "move",   "speed": 0.95, "vo": "Already using another system? Bring your customers with you. Their packages, their balances, and the days they've already paid for.", "ipa": "ɔlɹˈɛdi jˈuzɪŋ ənˈʌðəɹ sˈɪstəm? bɹˈɪŋ jʊɹ kˈʌstəməɹz wˈɪð ju. ðɛɹ pˈækɪʤɪz, ðɛɹ bˈælənsɪz, ænd ðə dˈAz ðAv ɔlɹˈɛdi pˈAd fˌɔɹ."},
+ {"id": "undo",   "speed": 0.84, "vo": "You check everything before it goes in. And for a full day, you can undo it.", "ipa": "ju ʧˈɛk ˈɛvɹiθˌɪŋ bəfˌɔɹ ɪt ɡˈOz ˈɪn. ænd fəɹ ə fˈʊl dˈA, ju kən ʌndˈu ɪt."},
+ {"id": "close",  "speed": 0.92, "vo": "So yes, any system can collect a payment. NetPort helps you run everything that comes after.", "ipa": "sˌO jˈɛs, ˈɛni sˈɪstəm kən kəlˈɛkt ə pˈAmənt. nˈɛtpˌɔɹt hˈɛlps ju ɹˈʌn ˈɛvɹiθˌɪŋ ðæt kˈʌmz ˈæftəɹ."},
+ {"id": "try",    "speed": 0.84, "vo": "Try it on one router. It's free for fourteen days, and you don't need a card.", "ipa": "tɹˈI ɪt ˌɔn wˈʌn ɹˈWTəɹ. ɪts fɹˈi fəɹ fˌɔɹtˈin dˈAz, ænd ju dˈOnt nˈid ə kˈɑɹd."},
+ {"id": "end",    "speed": 0.85, "vo": "NetPort. Karibu.", "ipa": "nˈɛtpˌɔɹt. kɑɾˈibu."}
+]

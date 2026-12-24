@@ -183,9 +183,9 @@ window.draw=t=>{x.setTransform(1,0,0,1,0,0);x.globalAlpha=1;x.textAlign='left';x
 window.grab=t=>{draw(t);return c.toDataURL('image/jpeg',.94)};
 // posts each frame to the render server, which answers once ffmpeg has taken it (keeps memory flat)
 window.send=async(a,b,fps,k)=>{for(let i=a;i<b;i++){draw(i/fps);const q=await new Promise(r=>c.toBlob(r,'image/jpeg',.95));await fetch('/frame?k='+k,{method:'POST',body:q})}return b-a};
-window.ready=(async()=>{const j=await(await fetch('timing.json').then(r=>r.ok?r:fetch('script.json'))).json();let k=0;j.forEach(q=>{S[q.id]={s:k,d:q.dur,e:k+q.dur};k+=q.dur});END=k;
+window.ready=(async()=>{const F=window.FILM??{dir:'',scenes,images:{console:'/public/site/console-today.webp'}};const j=await(await fetch(F.dir+'timing.json').then(r=>r.ok?r:fetch(F.dir+'script.json'))).json();let k=0;j.forEach(q=>{S[q.id]={s:k,d:q.dur,e:k+q.dur};k+=q.dur});END=k;
   const nc=document.createElement('canvas');nc.width=nc.height=256;const n=nc.getContext('2d'),d=n.createImageData(256,256);for(let i=0;i<65536;i++){const v=rnd(i)*255;d.data.set([v,v,v,255],i*4)}n.putImageData(d,0,0);noise=x.createPattern(nc,'repeat');
-  await Promise.all(Object.entries({console:'/public/site/console-today.webp'}).map(async([k,u])=>{const im=new Image();im.src=u;await im.decode();IMG[k]=im}));
-  await Promise.all(['700 40px Archivo','500 20px Plex'].map(f=>document.fonts.load(f)));SC=scenes();draw(0);
+  await Promise.all(Object.entries(F.images).map(async([k,u])=>{const im=new Image();im.src=u;await im.decode();IMG[k]=im}));
+  await Promise.all(['700 40px Archivo','500 20px Plex'].map(f=>document.fonts.load(f)));SC=F.scenes();draw(0);
   if(!navigator.webdriver&&!location.hash){const t0=performance.now();(function f(){draw(((performance.now()-t0)/1000)%END);requestAnimationFrame(f)})()}
   return END})();
