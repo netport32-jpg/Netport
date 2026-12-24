@@ -3,7 +3,7 @@
 One hub for testing. Section 9 adds the second hub after the pilot. Written 23 December 2026.
 
 **Where to type:** 💻 = PowerShell on your computer, in the NetPort project folder. 🖥 = the server, after you sign in with SSH.
-Replace `SERVER_IP` with the address HostAfrica gives you, and `HUB_NAME` with the name from step 3.
+Replace `SERVER_IP` with the address HostAfrica gives you. `HUB_NAME` is **`hub1.netport.co.ke`** (step 3).
 
 ## 1. Order the server
 
@@ -57,8 +57,7 @@ systemctl restart ssh
 
 Routers save this name, so changing it later means re-running the setup command on each router.
 
-- **You own a domain (best):** add a DNS **A record** such as `hub1.yourdomain.co.ke` → `SERVER_IP`. If you use Cloudflare, set it to "DNS only" (grey cloud).
-- **No domain yet:** use `SERVER_IP.sslip.io`, for example `203.0.113.10.sslip.io`. Nothing to set up. Fine for test routers.
+In Cloudflare → **netport.co.ke** → **DNS** → **Records**, add: type **A**, name `hub1`, IPv4 `SERVER_IP`, proxy **DNS only** (grey cloud). With the orange cloud on, routers can't connect.
 
 💻 Check it shows your server's address:
 
@@ -123,13 +122,15 @@ Add one `443` line for each range Render lists. If HostAfrica's control panel ha
 scp -r hub root@SERVER_IP:/opt/netport-hub
 ```
 
+Do this after `https://api.netport.co.ke/health` opens in your browser. If the domain isn't switched over yet, use `https://netport-api.onrender.com` below; it keeps working.
+
 🖥 Create the settings and both secrets on the server:
 
 ```sh
 cd /opt/netport-hub
 umask 077
 cat > .env <<ENV
-NETPORT_API_URL=https://netport-api.onrender.com
+NETPORT_API_URL=https://api.netport.co.ke
 NETPORT_HUB_TOKEN=$(openssl rand -hex 24)
 HUB_CONTROL_TOKEN=$(openssl rand -hex 24)
 ENV
