@@ -1,10 +1,10 @@
-# Render Blueprint: low-cost PILOT / demo stack on default URLs (no custom domain).
+# Render Blueprint: low-cost PILOT / demo stack.
 # Production uses render.yaml. Differences here:
 # - Free Postgres (expires 30 days after creation) and free Key Value. Not for real payments.
 # - One Starter web service runs the queue workers too (RUN_WORKERS_IN_WEB); no separate worker or backup cron.
 # - netport_app (NOBYPASSRLS) is created by scripts/app-db-role.js from MIGRATION_DATABASE_URL + APP_DB_PASSWORD,
 #   so no second connection string has to be pasted.
-# - SPA (netport.vercel.app) and API (onrender.com) are different sites, so the refresh cookie is SameSite=None.
+# - The SPA also answers on netport.vercel.app, a different site from the API, so the refresh cookie is SameSite=None.
 # Secrets marked `sync: false` are entered in the Render dashboard; never commit them.
 
 services:
@@ -44,18 +44,16 @@ services:
       - key: RUN_WORKERS_IN_WEB
         value: "true"
       - key: PUBLIC_APP_URL
-        value: https://netport.vercel.app
+        value: https://netport.co.ke
       - key: API_PUBLIC_URL
-        value: https://netport-api.onrender.com
-      # *.netport.vercel.app can't exist (no wildcard DNS on vercel.app), so ISP links must be
-      # https://netport.vercel.app/...?tenant=<slug>. "localhost" is the API's switch for that form
-      # (the SPA uses VITE_TENANT_SUBDOMAINS=false). Set the real domain once one is attached.
+        value: https://api.netport.co.ke
+      # Render copies every value here over the dashboard's whenever this file changes, so keep them the same.
       - key: TENANT_BASE_DOMAIN
-        value: localhost
+        value: netport.co.ke
       - key: CORS_ALLOW_TENANT_SUBDOMAINS
-        value: "false"
+        value: "true"
       - key: CORS_ORIGINS
-        value: https://netport.vercel.app
+        value: https://netport.co.ke,https://www.netport.co.ke,https://netport.vercel.app
       - key: COOKIE_SECURE
         value: "true"
       - key: COOKIE_SAMESITE
