@@ -49,9 +49,8 @@ run('FreeRADIUS hub → NetPort API (Docker)', () => {
   };
 
   beforeAll(async () => {
-    ctx = await createTestContext();
+    ctx = await createTestContext('0.0.0.0');
     jest.spyOn(ctx.app.get(HubClient), 'addPeer').mockResolvedValue(undefined);
-    await ctx.app.listen(0, '0.0.0.0');
     const apiPort = (ctx.app.getHttpServer().address() as AddressInfo).port;
 
     const t = await setupTenant(ctx);

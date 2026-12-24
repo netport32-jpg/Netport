@@ -38,7 +38,7 @@ export interface TestContext {
   close: () => Promise<void>;
 }
 
-export async function createTestContext(): Promise<TestContext> {
+export async function createTestContext(host = '127.0.0.1'): Promise<TestContext> {
   const sms = new CaptureSms();
   const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
     .overrideProvider(SmsSender)
@@ -55,7 +55,7 @@ export async function createTestContext(): Promise<TestContext> {
   }
   const admin = new Pool({ connectionString: process.env.MIGRATION_DATABASE_URL, options: '-c app.bypass_rls=on', max: 2 });
   // Listen once: supertest otherwise opens and closes the shared server per request, which cuts off parallel ones.
-  await app.listen(0, '127.0.0.1');
+  await app.listen(0, host);
   const server = app.getHttpServer() as App;
   return {
     app,
