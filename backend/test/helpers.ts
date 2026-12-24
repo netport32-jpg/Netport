@@ -54,6 +54,8 @@ export async function createTestContext(): Promise<TestContext> {
     throw new Error('Tests must run with in-memory queues and the mock Daraja client');
   }
   const admin = new Pool({ connectionString: process.env.MIGRATION_DATABASE_URL, options: '-c app.bypass_rls=on', max: 2 });
+  // Listen once: supertest otherwise opens and closes the shared server per request, which cuts off parallel ones.
+  await app.listen(0, '127.0.0.1');
   const server = app.getHttpServer() as App;
   return {
     app,

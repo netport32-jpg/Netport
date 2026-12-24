@@ -30,7 +30,7 @@ const DEPLOYMENT_LABEL: Record<string, string> = {
 };
 
 const PLAN_LABEL: Record<TenantPlanTier, string> = {
-  starter: "Starter",
+  starter: "NetPort",
   growth: "Growth",
   scale: "Scale",
   enterprise: "Enterprise",
@@ -207,13 +207,7 @@ export function TenantDetailPanel({ tenantId, onSuspend, onReactivate, onIssueIn
         <Field label="Collection">
           <CollectionSummary tenant={tenant} />
         </Field>
-        <Field label="Paid through">
-          {tenant.billingPeriodEnd ? formatDate(tenant.billingPeriodEnd) : "—"}
-          {tenant.pendingPlanTier ? (
-            <p className="mt-0.5 text-xs text-muted-foreground">Downgrade to {tenant.pendingPlanTier} at period end</p>
-          ) : null}
-        </Field>
-        <Field label="Next invoice">{formatDate(tenant.nextInvoiceAt)}</Field>
+        <Field label="Next bill or payment due">{formatDate(tenant.nextInvoiceAt)}</Field>
         <Field label="Last payment">
           {tenant.lastPaymentAt ? formatDate(tenant.lastPaymentAt) : "None yet"}
         </Field>
@@ -423,7 +417,7 @@ function BillingOverrideCard({ tenant }: { tenant: Tenant }) {
     <section className="rounded-xl border border-border/60 bg-card p-4">
       <h3 className="text-sm font-semibold">Agreed price for this ISP</h3>
       <p className="mt-1 text-xs text-muted-foreground">
-        Optional. An agreed rate replaces the plan's rate and volume price. The plan's monthly minimum still applies.
+        Optional. For ISPs with more than 10,000 customers, or any deal you make. It replaces the standard price; the monthly minimum still applies.
       </p>
       <div className="mt-3 grid gap-3 sm:grid-cols-3">
         <div className="grid gap-1.5">
@@ -440,7 +434,7 @@ function BillingOverrideCard({ tenant }: { tenant: Tenant }) {
         </div>
         {model !== "catalogue" && model !== "percent_of_collections" ? (
           <div className="grid gap-1.5">
-            <Label>{model === "flat_monthly" ? "KES a month" : model === "active_plus_hotspot" ? "KES per home customer" : "KES per active customer"}</Label>
+            <Label>{model === "flat_monthly" ? "KES a month" : model === "active_plus_hotspot" ? "KES per PPPoE customer" : "KES per active customer"}</Label>
             <Input type="number" min={0} value={rate} onChange={(e) => setRate(e.target.value)} />
           </div>
         ) : null}
@@ -465,7 +459,7 @@ function BillingOverrideCard({ tenant }: { tenant: Tenant }) {
         </div>
         <div className="grid gap-1.5 sm:col-span-2">
           <Label>The deal in plain words (optional)</Label>
-          <Textarea value={terms} maxLength={1000} rows={3} placeholder="e.g. KES 4,000 a month flat until 31 March 2027, then the Growth plan price. Includes onboarding." onChange={(e) => setTerms(e.target.value)} />
+          <Textarea value={terms} maxLength={1000} rows={3} placeholder="e.g. KES 4,000 a month flat until 31 March 2027, then the standard price. Includes onboarding." onChange={(e) => setTerms(e.target.value)} />
           <p className="text-xs text-muted-foreground">The ISP sees the name and these words on their billing page, so both sides read the same terms.</p>
         </div>
       </div>

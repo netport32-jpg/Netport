@@ -75,7 +75,7 @@ export default function ProfilePage() {
       </header>
 
       <section className="overflow-hidden rounded-xl border border-border bg-card shadow-xs">
-        <div className="bg-primary-deep p-5 text-primary-foreground">
+        <div className="bg-primary p-5 text-primary-foreground">
           <div className="flex items-center gap-4">
             <div className="grid h-14 w-14 shrink-0 place-items-center rounded-full bg-primary-foreground/15 text-xl font-semibold">
               {session.user.fullName.charAt(0)}

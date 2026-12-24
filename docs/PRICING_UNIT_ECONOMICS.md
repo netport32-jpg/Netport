@@ -2,18 +2,18 @@
 
 _Internal note for founders and pilot pricing. Figures are indicative Kenya 2026 costs — re-check before publishing._
 
-## What we charge the ISP (December 2026)
+## What we charge the ISP (from 24 December 2026)
 
-| Plan | Home customers (active that month) | Hotspot sales | Monthly minimum | Limits |
-| --- | --- | --- | --- | --- |
-| Starter | KES 25 each | 2.5% | KES 1,000 | 500 customers, 3 routers, 3 staff, 1 site |
-| Growth | KES 20 each, KES 15 above 1,500 | 2% | KES 5,000 | none |
-| Pro | KES 25 each, KES 20 above 1,500 | 2% | KES 15,000 | none; WhatsApp, assistant, own Android app, no NetPort name |
+| | Price | Notes |
+| --- | --- | --- |
+| Hotspot | 3% of online hotspot sales | cash, vouchers and reseller sales left out |
+| PPPoE | KES 25 per active customer a month | active = a paid package at any time in the month |
+| Minimum | KES 500 in a month with activity | in the terms and billing page, not on the price cards |
+| Custom | agreed, above 10,000 customers | set on the ISP's page |
 
-- 30-day free trial with up to 50 active customers, no card.
-- The hotspot share is a separate NetPort invoice line on the 1st of the month. Money still settles in the ISP's own Paybill; NetPort never touches it. Hotspot operators have no stable "subscriber" to count, so a share of sales is the fairer unit for them, and it is how Kenyan hotspot billers usually charge.
-- Assumptions to revisit after the first ten ISPs: the Growth and Pro minimums, Pro's per-customer rate and Starter's 500 cap. The planned "switch guarantee" (matching a competitor's invoice) is left out until there is a process for checking invoices.
-- Worked example: 300 home customers and KES 60,000 hotspot sales cost KES 9,000 on Starter (7,500 + 1,500), KES 7,200 on Growth (6,000 + 1,200, above the minimum) and KES 15,000 on Pro (the minimum). The landing page calculator uses the same formula (`tierFeeKes` in `src/config/pricing.ts`; server side `computePlatformFeeKes`).
+- 14-day free trial, no card, nothing upfront; billed monthly after use on the ISP's own date. How it works: [SAAS_BILLING.md](./SAAS_BILLING.md).
+- Example: 300 PPPoE customers and KES 60,000 of hotspot sales cost KES 9,300 (7,500 + 1,800).
+- The sections below were worked out on 20 December 2026 with the earlier three-plan prices (Starter / Growth / Pro). The cost figures still hold; the revenue figures don't.
 
 ## Cost stack (order of magnitude)
 

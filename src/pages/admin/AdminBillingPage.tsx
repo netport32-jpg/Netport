@@ -8,7 +8,6 @@ import { Money } from "@/components/ui/money";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { PayNetPort } from "@/components/admin/billing/PayNetPort";
-import { PlanChooser } from "@/components/admin/billing/PlanChooser";
 import { PayAheadCard } from "@/components/admin/billing/PayAheadCard";
 import { useCheckoutReturn } from "@/components/admin/billing/useCheckoutReturn";
 import { PlanLimitsCard } from "@/components/admin/PlanLimits";
@@ -16,7 +15,7 @@ import { adminApi } from "@/lib/admin-api";
 import { errorMessage, isApiError } from "@/lib/api";
 import { formatDate } from "@/lib/format";
 import { useAuth } from "@/stores/auth";
-import { formatKes, priceLine } from "@/config/pricing";
+import { formatBps, formatKes, priceLine } from "@/config/pricing";
 
 const STATUS_LABEL: Record<string, string> = {
   trial: "Free trial",
@@ -67,7 +66,7 @@ export default function AdminBillingPage() {
       <header className="space-y-1">
         <h1 className="text-2xl font-semibold tracking-tight">Plan & billing</h1>
         <p className="text-sm text-muted-foreground">
-          What you pay NetPort, paid here by M-Pesa, card or bank. Your customers' payments are separate and go straight to your own account.
+          What you pay NetPort: one bill a month, for what you used. Pay it here by M-Pesa, card or bank. Your customers' payments are separate and go straight to your own account.
         </p>
       </header>
 
@@ -100,21 +99,22 @@ export default function AdminBillingPage() {
       <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Tile label="Plan">
           <p className="text-lg font-semibold">{tenant.customPlanName ?? data.plan?.name ?? tenant.planTier}</p>
-          {tenant.pendingPlanTier && <p className="text-xs text-muted-foreground">Changes to {tenant.pendingPlanTier} at the end of the period</p>}
+          <p className="text-xs text-muted-foreground">Every feature included</p>
         </Tile>
         <Tile label="Status">
           <StatusBadge status="lead" label={STATUS_LABEL[tenant.status] ?? tenant.status} tone={tone} />
           <p className="mt-1 text-xs text-muted-foreground">
-            {trialLeft ? `Trial ends ${formatDate(trialLeft)}` : tenant.billingPeriodEnd ? `Paid through ${formatDate(tenant.billingPeriodEnd)}` : ""}
+            {trialLeft ? `Free until ${formatDate(trialLeft)}. ` : ""}
+            {!locked && `${trialLeft ? "First" : "Next"} bill ${formatDate(tenant.nextBillAt)}`}
           </p>
         </Tile>
-        <Tile label="This month so far">
+        <Tile label={trialLeft ? "Your use so far (free)" : `Since ${formatDate(tenant.periodStart)}`}>
           <p className="text-lg font-semibold tabular-nums">
             <Money amount={tenant.estimatedNextKes} />
           </p>
           <p className="text-xs text-muted-foreground">
             {tenant.billingModel === "active_plus_hotspot"
-              ? `${tenant.homeSubscribers.toLocaleString("en-KE")} home customers, ${formatKes(tenant.hotspotKes)} hotspot sales`
+              ? `${tenant.homeSubscribers.toLocaleString("en-KE")} PPPoE customers, ${formatKes(tenant.hotspotKes)} hotspot sales`
               : `${tenant.activeSubscribers.toLocaleString("en-KE")} active customers`}
           </p>
         </Tile>
@@ -167,12 +167,32 @@ export default function AdminBillingPage() {
         </section>
       )}
 
-      {!locked && <PlanChooser data={data} defaultPhone={defaultPhone} />}
-
-      <p className="text-sm text-muted-foreground">
-        Your price: {priceLine({ billingModel: tenant.billingModel, pricePerMonth: tenant.billingRateKes, percentBps: tenant.billingPercentBps, minimumKes: tenant.billingMinimumKes })}
-        {tenant.billingVolume && `. Customers above ${tenant.billingVolume.from.toLocaleString("en-KE")} cost ${formatKes(tenant.billingVolume.rateKes)} each`}. Billed on the 1st for the month before, excluding VAT.
-      </p>
+      <section aria-labelledby="price-title" className="rounded-xl border border-border bg-card p-5 shadow-xs">
+        <h2 id="price-title" className="text-base font-semibold">
+          Your price
+        </h2>
+        {tenant.billingModel === "active_plus_hotspot" ? (
+          <dl className="mt-3 grid gap-4 sm:grid-cols-3">
+            <Price value={formatBps(tenant.billingPercentBps)} label="of your hotspot sales" />
+            <Price value={formatKes(tenant.billingRateKes)} label="per active PPPoE customer a month" />
+            <Price value={formatKes(tenant.billingMinimumKes)} label="is the least a month costs" />
+          </dl>
+        ) : (
+          <p className="mt-2 text-lg font-semibold">
+            {priceLine({ billingModel: tenant.billingModel, pricePerMonth: tenant.billingRateKes, percentBps: tenant.billingPercentBps, minimumKes: tenant.billingMinimumKes })}
+          </p>
+        )}
+        <ul className="mt-4 list-disc space-y-1 pl-5 text-sm text-muted-foreground">
+          {tenant.billingVolume && (
+            <li>
+              Customers above {tenant.billingVolume.from.toLocaleString("en-KE")} cost {formatKes(tenant.billingVolume.rateKes)} each.
+            </li>
+          )}
+          <li>Nothing upfront. The bill comes at the end of your month and you have 7 days to pay. We email you and show it here.</li>
+          <li>A customer is active if they had a paid package at any time in the month. Cash, vouchers and reseller sales don't count as hotspot sales.</li>
+          <li>A month with no active customers and no sales isn't billed. Prices exclude VAT.</li>
+        </ul>
+      </section>
 
       {!locked && !openInvoice && <PayAheadCard data={data} defaultPhone={defaultPhone} onPaid={refresh} />}
 
@@ -229,6 +249,18 @@ export default function AdminBillingPage() {
           </Table>
         )}
       </section>
+    </div>
+  );
+}
+
+function Price({ value, label }: { value: string; label: string }) {
+  return (
+    <div>
+      <dt className="sr-only">{label}</dt>
+      <dd className="text-2xl font-semibold tabular-nums">{value}</dd>
+      <dd className="text-sm text-muted-foreground" aria-hidden>
+        {label}
+      </dd>
     </div>
   );
 }

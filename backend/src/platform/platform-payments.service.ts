@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { Injectable, Logger } from '@nestjs/common';
-import { and, desc, eq, gt, inArray, ne, sql } from 'drizzle-orm';
-import { AuditService } from '../audit/audit.service';
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, lte, ne, or, sql } from 'drizzle-orm';
+import { AuditService, type AuditEntry } from '../audit/audit.service';
 import { badRequest, conflict, notFound, tooMany } from '../common/errors';
 import { DatabaseService, type Tx } from '../database/database.service';
 import {
@@ -25,7 +25,6 @@ import { PlatformReceivingService } from './platform-receiving.service';
 import { PlatformLifecycleService } from './platform-lifecycle.service';
 import { prepayQuote, SaasInvoicingService, type PrepayMonths } from './saas-invoicing.service';
 import { AssistantCreditsService } from '../assistant/credits.service';
-import { computePlatformFeeKes, currentNairobiMonthStart, resolveTenantBilling } from './saas-billing.rules';
 
 type PaymentRow = typeof platformPayments.$inferSelect;
 
@@ -33,7 +32,6 @@ type PaymentRow = typeof platformPayments.$inferSelect;
 export type PayFor =
   | { kind: 'saas_invoice'; invoiceId: string }
   | { kind: 'sms_credits'; segments?: number; amountKes?: number }
-  | { kind: 'plan_start'; planTier: TenantPlanTier }
   | { kind: 'ai_credits'; amountKes: number }
   | { kind: 'prepay'; months: PrepayMonths };
 
@@ -66,9 +64,18 @@ export const bonusRate = (table: readonly [number, number][], kes: number) => ta
 export const BONUS_TABLES = { sms: SMS_BONUS, ai: AI_BONUS };
 /** M-Pesa usually calls back within a minute; after this, ask it directly. */
 const STK_QUERY_AFTER_MS = 25_000;
+/** M-Pesa result code for "still being processed": not an answer yet. */
+const STK_STILL_PROCESSING = '4999';
+/** The background recheck gives callbacks a minute's head start and gives up after three days. */
+const RECHECK_AFTER_MS = 60_000;
+const RECHECK_WINDOW_MS = 3 * 24 * 3_600_000;
+const RECHECK_LIMIT = 200;
+const RECHECK_PARALLEL = 5;
+/** A prompt with no M-Pesa id after this long never went out. */
+const UNSENT_AFTER_MS = 5 * 60_000;
 const REF_PREFIX: Record<PlatformPaymentKind, string> = { saas_invoice: 'inv', sms_credits: 'sms', plan_start: 'pln', ai_credits: 'ai', prepay: 'pre' };
-/** Paystack references NetPort creates for its own invoices, SMS credits and plan starts. */
-export const CHECKOUT_REFERENCE = /^np_(inv|sms|pln|ai)_[0-9a-f]{18}$/;
+/** Paystack references NetPort creates: one prefix per kind in REF_PREFIX. */
+export const CHECKOUT_REFERENCE = /^np_(inv|sms|pln|ai|pre)_[0-9a-f]{18}$/;
 
 const invoiceMethodOf = (provider: PlatformPaymentProvider) =>
   provider === 'bank' ? ('bank' as const) : provider === 'mpesa' ? ('mpesa' as const) : provider === 'paystack' ? ('card' as const) : ('manual' as const);
@@ -148,11 +155,10 @@ export class PlatformPaymentsService {
       const credits = amountKes * 100 + Math.floor(amountKes * 100 * bonusRate(AI_BONUS, amountKes));
       return { kind: 'ai_credits', invoiceId: null, segments: credits, amountKes, label: `Assistant credits (KES ${amountKes})`, accountRef: 'AICREDITS', description: 'Assistant credits' };
     }
-    if (f.kind === 'prepay') {
-      const p = await this.db.asSystem(async (tx) => {
+    const p = await this.db.asSystem(async (tx) => {
         const [t] = await tx.select().from(tenants).where(eq(tenants.id, tenantId)).limit(1);
         if (!t) throw notFound('Tenant', 'TENANT_NOT_FOUND');
-        if (t.status === 'trial') throw conflict('ON_TRIAL', 'Start your plan first; paying ahead is for ISPs already on a plan.');
+        if (t.status === 'trial') throw conflict('ON_TRIAL', 'You are on the free trial: there is nothing to pay yet.');
         const base = await this.invoicing.prepayBaseKes(tx, t);
         if (base < 1) throw conflict('NOTHING_TO_PAY', 'Your plan has no monthly amount yet, so there is nothing to pay ahead.');
         return { ...prepayQuote(base, f.months), planTier: t.planTier, slug: t.slug };
@@ -168,43 +174,6 @@ export class PlatformPaymentsService {
         description: 'NetPort paid ahead',
         extra: { months: p.months },
       };
-    }
-    const advance = await this.planAdvance(tenantId, f.planTier);
-    return {
-      kind: 'plan_start',
-      invoiceId: null,
-      segments: null,
-      amountKes: advance.amountKes,
-      planTier: f.planTier,
-      label: `${advance.planName} plan, first month`,
-      accountRef: advance.slug,
-      description: 'NetPort plan',
-    };
-  }
-
-  /**
-   * Starting a plan from the free trial: the first month is paid now and comes off later bills.
-   * It is the plan's monthly minimum, or a month at today's number of home customers if more.
-   */
-  async planAdvance(tenantId: string, planTier: TenantPlanTier) {
-    return this.db.asSystem(async (tx) => {
-      const [t] = await tx.select().from(tenants).where(eq(tenants.id, tenantId)).limit(1);
-      if (!t) throw notFound('Tenant', 'TENANT_NOT_FOUND');
-      if (t.status !== 'trial') throw conflict('ALREADY_ON_PLAN', 'You already have a plan. Switch plans below: the change shows on your monthly bill.');
-      const [started] = await tx
-        .select({ id: platformPayments.id })
-        .from(platformPayments)
-        .where(and(eq(platformPayments.tenantId, tenantId), eq(platformPayments.kind, 'plan_start'), eq(platformPayments.status, 'success')))
-        .limit(1);
-      if (started) throw conflict('PLAN_ALREADY_STARTED', 'Your plan has already started.');
-      const [plan] = await tx.select().from(platformPlans).where(and(eq(platformPlans.id, planTier), eq(platformPlans.isActive, true))).limit(1);
-      if (!plan) throw badRequest('PLAN_UNAVAILABLE', 'That plan is not available');
-      const billing = resolveTenantBilling({ ...t, planTier }, plan);
-      const used = await this.invoicing.basis(tx, tenantId, currentNairobiMonthStart(), new Date());
-      const amountKes = computePlatformFeeKes({ ...billing, ...used, hotspotKes: 0, collectionsKes: 0, share: 1 });
-      if (amountKes < 1) throw conflict('NOTHING_TO_PAY', 'This plan has no fixed monthly amount. Choose it and it is billed at the end of the month.');
-      return { amountKes, planName: plan.name, slug: t.slug, homeCustomers: used.homeSubscribers, minimumKes: billing.minimumKes };
-    });
   }
 
   /**
@@ -294,7 +263,8 @@ export class PlatformPaymentsService {
 
   private async reconcileCheckout(p: PaymentRow, key?: string): Promise<'paid' | 'pending' | 'failed'> {
     if (p.status === 'success') return 'paid';
-    if (p.status === 'failed' || p.status === 'rejected') return 'failed';
+    // A signed event from Paystack (it brings the key) can still rescue a payment we had given up on.
+    if (p.status === 'rejected' || (p.status === 'failed' && !key)) return 'failed';
     const secretKey = key ?? (await this.receiving.paystackSecretForWebhook());
     if (!secretKey) return 'pending';
     const t = await this.paystack.verify(secretKey, p.checkoutRequestId!);
@@ -302,15 +272,15 @@ export class PlatformPaymentsService {
       if (t.currency !== 'KES' || t.amount < p.amountKes) {
         this.logger.warn({ paymentId: p.id, amount: t.amount, currency: t.currency }, 'Paystack amount mismatch on NetPort payment');
         await this.db.asSystem((tx) =>
-          tx.update(platformPayments).set({ status: 'pending_approval', note: `Paystack reported ${t.currency} ${t.amount}; check before approving` }).where(eq(platformPayments.id, p.id)),
+          tx.update(platformPayments).set({ status: 'pending_approval', note: `Paystack reported ${t.currency} ${t.amount}; check before approving` }).where(and(eq(platformPayments.id, p.id), inArray(platformPayments.status, ['processing', 'failed']))),
         );
         return 'pending';
       }
-      await this.settlePayment(p.id, { receipt: t.id ? `PSK-${t.id}` : undefined, amountKes: p.amountKes, paidAt: t.paidAt ?? new Date(), methodHint: 'checkout' });
+      await this.settlePayment(p.id, { receipt: t.id ? `PSK-${t.id}` : undefined, amountKes: p.amountKes, paidAt: t.paidAt ?? new Date(), methodHint: 'checkout', confirmedByProvider: true });
       return 'paid';
     }
     if (['failed', 'abandoned', 'reversed'].includes(t.status) && Date.now() - p.createdAt.getTime() > 60 * 60_000) {
-      await this.db.asSystem((tx) => tx.update(platformPayments).set({ status: 'failed' }).where(eq(platformPayments.id, p.id)));
+      await this.db.asSystem((tx) => tx.update(platformPayments).set({ status: 'failed' }).where(and(eq(platformPayments.id, p.id), eq(platformPayments.status, 'processing'))));
       return 'failed';
     }
     return t.status === 'failed' ? 'failed' : 'pending';
@@ -441,9 +411,9 @@ export class PlatformPaymentsService {
     try {
       const resolved = await this.receiving.resolveCredentials();
       const r = await this.daraja.stkQuery(resolved.creds, resolved.businessShortCode, p.checkoutRequestId!);
-      if (r.resultCode === null) return;
+      if (r.resultCode === null || r.resultCode === STK_STILL_PROCESSING) return;
       if (r.resultCode === '0') {
-        await this.settlePayment(p.id, { methodHint: 'stk' });
+        await this.settlePayment(p.id, { methodHint: 'stk', confirmedByProvider: true });
         return;
       }
       await this.db.asSystem((tx) =>
@@ -455,6 +425,60 @@ export class PlatformPaymentsService {
     } catch (err) {
       this.logger.warn({ paymentId: p.id, err: (err as Error).message }, 'STK status check failed');
     }
+  }
+
+  /**
+   * Every few minutes: asks M-Pesa and Paystack about payments nobody confirmed, so a lost callback
+   * is found even when the ISP has closed the page. Checks get rarer as a payment gets older.
+   */
+  async recheckUnanswered(): Promise<{ checked: number; expired: number }> {
+    const ago = (ms: number) => new Date(Date.now() - ms);
+    const waiting = and(eq(platformPayments.status, 'processing'), inArray(platformPayments.method, ['stk', 'checkout']));
+    const due = await this.db.asSystem((tx) =>
+      tx
+        .select()
+        .from(platformPayments)
+        .where(
+          and(
+            waiting,
+            isNotNull(platformPayments.checkoutRequestId),
+            lt(platformPayments.createdAt, ago(RECHECK_AFTER_MS)),
+            gt(platformPayments.createdAt, ago(RECHECK_WINDOW_MS)),
+            sql`(${platformPayments.updatedAt} = ${platformPayments.createdAt} or ${platformPayments.updatedAt} < now() - greatest(interval '1 minute', (now() - ${platformPayments.createdAt}) / 4))`,
+          ),
+        )
+        .orderBy(asc(platformPayments.updatedAt))
+        .limit(RECHECK_LIMIT),
+    );
+    const check = async (p: PaymentRow) => {
+      // Noted before asking: one that keeps failing must not be asked about on every run.
+      await this.db.asSystem((tx) => tx.update(platformPayments).set({ updatedAt: new Date() }).where(and(eq(platformPayments.id, p.id), waiting)));
+      if (p.method === 'stk') await this.queryStk(p);
+      else await this.reconcileCheckout(p);
+    };
+    for (let i = 0; i < due.length; i += RECHECK_PARALLEL) {
+      await Promise.all(
+        due.slice(i, i + RECHECK_PARALLEL).map((p) => check(p).catch((err: Error) => this.logger.warn({ paymentId: p.id, err: err.message }, 'Payment recheck failed'))),
+      );
+    }
+    // Given up on, not lost: a late confirmation still settles it, and the ISP can send the receipt code.
+    const expired = await this.db.asSystem((tx) =>
+      tx
+        .update(platformPayments)
+        .set({ status: 'failed', raw: sql`coalesce(${platformPayments.raw}, '{}'::jsonb) || '{"unanswered": true}'::jsonb` })
+        .where(
+          and(
+            waiting,
+            or(
+              lte(platformPayments.createdAt, ago(RECHECK_WINDOW_MS)),
+              and(eq(platformPayments.method, 'stk'), isNull(platformPayments.checkoutRequestId), lt(platformPayments.createdAt, ago(UNSENT_AFTER_MS))),
+            ),
+          ),
+        )
+        .returning({ id: platformPayments.id }),
+    );
+    if (due.length || expired.length) this.logger.log({ checked: due.length, expired: expired.length }, 'NetPort payment recheck');
+    return { checked: due.length, expired: expired.length };
   }
 
   private async assertReferenceUnused(tx: Tx, provider: PlatformPaymentProvider, reference: string) {
@@ -597,40 +621,38 @@ export class PlatformPaymentsService {
           note: reason.slice(0, 500),
           raw: { ...(existing.raw ?? {}), rejectReason: reason },
         })
-        .where(eq(platformPayments.id, paymentId))
+        .where(and(eq(platformPayments.id, paymentId), inArray(platformPayments.status, ['pending_approval', 'processing'])))
         .returning(),
     );
+    if (!p) throw conflict('PAYMENT_NOT_REJECTABLE', 'Payment not found or already settled');
     return toDto(p);
   }
 
   /** Mark SaaS invoice paid (platform console) and activate subscription. */
   async markInvoicePaid(invoiceId: string, method: 'mpesa' | 'bank' | 'manual' | 'card' | 'wire', reference: string) {
-    const [inv] = await this.db.asSystem(async (tx) => {
+    // One transaction: the invoice, the payment record and the ISP's access change together.
+    const { inv, audit } = await this.db.asSystem(async (tx) => {
       const [row] = await tx
         .update(platformInvoices)
         .set({ status: 'paid', paidAt: new Date(), method, reference })
         .where(and(eq(platformInvoices.id, invoiceId), inArray(platformInvoices.status, ['open', 'overdue', 'draft'])))
         .returning();
-      return row ? [row] : [];
-    });
-    if (!inv) throw conflict('INVOICE_NOT_PAYABLE', 'Invoice not found or already settled');
-
-    await this.db.asSystem((tx) =>
-      tx.insert(platformPayments).values({
-        tenantId: inv.tenantId,
+      if (!row) throw conflict('INVOICE_NOT_PAYABLE', 'Invoice not found or already settled');
+      await tx.insert(platformPayments).values({
+        tenantId: row.tenantId,
         kind: 'saas_invoice',
-        invoiceId: inv.id,
+        invoiceId: row.id,
         status: 'success',
         method: 'manual',
         provider: method === 'mpesa' ? 'mpesa' : method === 'bank' ? 'bank' : 'manual',
-        amountKes: inv.amountKes,
+        amountKes: row.amountKes,
         providerReceipt: reference.trim().toUpperCase(),
         paidAt: new Date(),
         approvedByPlatformUserId: null,
-      }),
-    );
-
-    await this.lifecycle.activateOnSaasPayment(inv.tenantId);
+      });
+      return { inv: row, audit: await this.lifecycle.activateOnSaasPayment(tx, row.tenantId) };
+    });
+    if (audit) await this.audit.record(audit);
     const [t] = await this.db.asSystem((tx) => tx.select({ name: tenants.name }).from(tenants).where(eq(tenants.id, inv.tenantId)));
     return {
       id: inv.id,
@@ -657,32 +679,38 @@ export class PlatformPaymentsService {
     const cb = body?.Body?.stkCallback;
     if (!cb?.CheckoutRequestID) return 'rejected';
 
-    const [p] = await this.db.asSystem((tx) =>
-      tx
-        .select()
-        .from(platformPayments)
-        .where(eq(platformPayments.checkoutRequestId, cb.CheckoutRequestID!))
-        .for('update'),
-    );
-    if (!p) return 'rejected';
-    if (p.status === 'success') return 'duplicate';
-
     const code = String(cb.ResultCode ?? '');
+    const meta = Object.fromEntries((cb.CallbackMetadata?.Item ?? []).map((i) => [i.Name, i.Value]));
+    const receipt = meta.MpesaReceiptNumber ? String(meta.MpesaReceiptNumber).toUpperCase() : null;
+
+    const [p] = await this.db.asSystem((tx) =>
+      tx.select().from(platformPayments).where(eq(platformPayments.checkoutRequestId, cb.CheckoutRequestID!)).limit(1),
+    );
+    if (!p) {
+      if (code === '0') this.logger.error({ checkoutRequestId: cb.CheckoutRequestID, receipt }, 'M-Pesa confirmed a payment NetPort has no record of; needs a person');
+      return 'rejected';
+    }
+    if (p.status === 'success') {
+      // Settled earlier by asking M-Pesa, which gives no receipt code. Keep the code now it is here.
+      if (receipt && !p.providerReceipt) await this.keepReceipt(p, receipt);
+      return 'duplicate';
+    }
+
     if (code !== '0') {
+      // Only a payment still waiting can fail: this must never undo one that has just been settled.
       await this.db.asSystem((tx) =>
         tx
           .update(platformPayments)
-          .set({
-            status: code === '1032' ? 'failed' : 'failed',
-            raw: { ...(p.raw ?? {}), stkResultCode: code, stkResultDesc: cb.ResultDesc },
-          })
-          .where(eq(platformPayments.id, p.id)),
+          .set({ status: 'failed', raw: { ...(p.raw ?? {}), stkResultCode: code, stkResultDesc: cb.ResultDesc } })
+          .where(and(eq(platformPayments.id, p.id), eq(platformPayments.status, 'processing'))),
       );
       return 'accepted';
     }
+    if (p.status === 'rejected') {
+      this.logger.error({ paymentId: p.id, receipt }, 'M-Pesa confirmed a payment NetPort had rejected; needs a person');
+      return 'rejected';
+    }
 
-    const meta = Object.fromEntries((cb.CallbackMetadata?.Item ?? []).map((i) => [i.Name, i.Value]));
-    const receipt = meta.MpesaReceiptNumber ? String(meta.MpesaReceiptNumber).toUpperCase() : null;
     const amount = Math.round(Number(meta.Amount ?? p.amountKes));
 
     await this.settlePayment(p.id, {
@@ -691,10 +719,25 @@ export class PlatformPaymentsService {
       paidAt: parseDarajaTime(meta.TransactionDate),
       phone: meta.PhoneNumber ? String(meta.PhoneNumber) : undefined,
       methodHint: 'stk',
+      confirmedByProvider: true,
     });
     return 'accepted';
   }
 
+  private async keepReceipt(p: PaymentRow, receipt: string) {
+    await this.db.asSystem(async (tx) => {
+      if (await this.receiptOnAnother(tx, p, receipt)) {
+        this.logger.error({ paymentId: p.id, receipt }, 'A settled NetPort payment shares its receipt with another; check it was not credited twice');
+        return;
+      }
+      await tx.update(platformPayments).set({ providerReceipt: receipt }).where(and(eq(platformPayments.id, p.id), isNull(platformPayments.providerReceipt)));
+    });
+  }
+
+  /**
+   * Marks a payment paid and gives the ISP what it paid for in ONE transaction: a crash or an error
+   * half-way undoes both, and the next callback or recheck does it again from the start.
+   */
   private async settlePayment(
     paymentId: string,
     opts: {
@@ -705,98 +748,116 @@ export class PlatformPaymentsService {
       phone?: string;
       note?: string;
       methodHint?: 'manual' | 'stk' | 'claim' | 'checkout';
+      /** M-Pesa or Paystack says the money arrived: that also settles a payment we had given up on. */
+      confirmedByProvider?: boolean;
     },
   ) {
-    const p = await this.db.asSystem(async (tx) => {
-      const [row] = await tx.select().from(platformPayments).where(eq(platformPayments.id, paymentId)).for('update');
-      if (!row) throw notFound('Payment', 'PAYMENT_NOT_FOUND');
-      if (row.status === 'success') return { already: true as const, row };
-      if (!['pending_approval', 'processing'].includes(row.status)) {
-        throw conflict('PAYMENT_NOT_SETTLEABLE', `Payment is ${row.status}`);
+    const { row, audit } = await this.db.asSystem(async (tx): Promise<{ row: PaymentRow; audit: AuditEntry | null }> => {
+      const [current] = await tx.select().from(platformPayments).where(eq(platformPayments.id, paymentId)).for('update');
+      if (!current) throw notFound('Payment', 'PAYMENT_NOT_FOUND');
+      if (current.status === 'success') return { row: current, audit: null };
+      const open = ['pending_approval', 'processing'].includes(current.status) || (opts.confirmedByProvider && current.status === 'failed');
+      if (!open) throw conflict('PAYMENT_NOT_SETTLEABLE', `Payment is ${current.status}`);
+
+      if (opts.receipt && (await this.receiptOnAnother(tx, current, opts.receipt))) {
+        // The ISP also sent this code as a claim. Crediting both would pay out twice, so a person decides.
+        const [held] = await tx
+          .update(platformPayments)
+          .set({ status: 'pending_approval', note: `Receipt ${opts.receipt} is also on another payment; approve only one of them` })
+          .where(eq(platformPayments.id, paymentId))
+          .returning();
+        this.logger.warn({ paymentId }, 'Receipt already used by another NetPort payment; held for a person');
+        return { row: held, audit: null };
       }
+
       const [updated] = await tx
         .update(platformPayments)
         .set({
           status: 'success',
           paidAt: opts.paidAt ?? new Date(),
-          providerReceipt: opts.receipt ?? row.providerReceipt,
-          amountKes: opts.amountKes ?? row.amountKes,
-          phone: opts.phone ?? row.phone,
-          approvedByPlatformUserId: opts.approvedById ?? row.approvedByPlatformUserId,
-          note: opts.note ?? row.note,
-          raw: { ...(row.raw ?? {}), settledVia: opts.methodHint ?? 'manual' },
+          providerReceipt: opts.receipt ?? current.providerReceipt,
+          amountKes: opts.amountKes ?? current.amountKes,
+          phone: opts.phone ?? current.phone,
+          approvedByPlatformUserId: opts.approvedById ?? current.approvedByPlatformUserId,
+          note: opts.note ?? current.note,
+          raw: { ...(current.raw ?? {}), settledVia: opts.methodHint ?? 'manual' },
         })
         .where(eq(platformPayments.id, paymentId))
         .returning();
-      return { already: false as const, row: updated };
+      return { row: updated, audit: await this.deliver(tx, updated, opts.approvedById) };
     });
+    if (audit) await this.audit.record(audit);
 
-    if (!p.already) {
-      if (p.row.kind === 'saas_invoice' && p.row.invoiceId) {
-        await this.db.asSystem((tx) =>
-          tx
-            .update(platformInvoices)
-            .set({
-              status: 'paid',
-              paidAt: p.row.paidAt ?? new Date(),
-              method: invoiceMethodOf(p.row.provider),
-              reference: p.row.providerReceipt ?? p.row.id.slice(0, 12),
-            })
-            .where(and(eq(platformInvoices.id, p.row.invoiceId!), inArray(platformInvoices.status, ['open', 'overdue', 'draft']))),
-        );
-        await this.lifecycle.activateOnSaasPayment(p.row.tenantId);
-      } else if (p.row.kind === 'plan_start') {
-        await this.startPlanFromPayment(p.row);
-      } else if (p.row.kind === 'prepay') {
-        await this.recordPrepay(p.row);
-      } else if (p.row.kind === 'ai_credits' && p.row.segments) {
-        await this.aiCredits.adjust(p.row.tenantId, p.row.segments, 'topup', null, `Bought for KES ${p.row.amountKes} (payment ${p.row.id.slice(0, 8)})`);
-      } else if (p.row.kind === 'sms_credits' && p.row.segments) {
-        await this.credits.credit(p.row.tenantId, p.row.segments, {
-          reason: 'mpesa_topup',
-          kesAmount: p.row.amountKes,
-          note: p.row.note ?? 'SMS credit purchase',
-          relatedType: 'platform_payment',
-          relatedId: p.row.id,
-          createdById: opts.approvedById,
-        });
-      }
+    const [t] = await this.db.asSystem((tx) => tx.select({ name: tenants.name }).from(tenants).where(eq(tenants.id, row.tenantId)));
+    return { tenantId: row.tenantId, kind: row.kind, dto: toDto(row, t?.name) };
+  }
+
+  private async receiptOnAnother(tx: Tx, p: PaymentRow, receipt: string): Promise<boolean> {
+    const [other] = await tx
+      .select({ id: platformPayments.id })
+      .from(platformPayments)
+      .where(and(eq(platformPayments.provider, p.provider), eq(platformPayments.providerReceipt, receipt), ne(platformPayments.id, p.id)))
+      .limit(1);
+    return !!other;
+  }
+
+  /** What the ISP paid for. Everything here uses the payment's transaction. */
+  private async deliver(tx: Tx, p: PaymentRow, approvedById?: string): Promise<AuditEntry | null> {
+    if (p.kind === 'saas_invoice' && p.invoiceId) {
+      await tx
+        .update(platformInvoices)
+        .set({
+          status: 'paid',
+          paidAt: p.paidAt ?? new Date(),
+          method: invoiceMethodOf(p.provider),
+          reference: p.providerReceipt ?? p.id.slice(0, 12),
+        })
+        .where(and(eq(platformInvoices.id, p.invoiceId), inArray(platformInvoices.status, ['open', 'overdue', 'draft'])));
+      return this.lifecycle.activateOnSaasPayment(tx, p.tenantId);
     }
-
-    const [t] = await this.db.asSystem((tx) =>
-      tx.select({ name: tenants.name }).from(tenants).where(eq(tenants.id, p.row.tenantId)),
-    );
-    return { tenantId: p.row.tenantId, kind: p.row.kind, dto: toDto(p.row, t?.name) };
+    if (p.kind === 'plan_start') return this.startPlanFromPayment(tx, p);
+    if (p.kind === 'prepay') return this.recordPrepay(tx, p);
+    if (p.kind === 'ai_credits' && p.segments) {
+      await this.aiCredits.adjust(p.tenantId, p.segments, 'topup', null, `Bought for KES ${p.amountKes} (payment ${p.id.slice(0, 8)})`, tx);
+    } else if (p.kind === 'sms_credits' && p.segments) {
+      await this.credits.credit(
+        p.tenantId,
+        p.segments,
+        {
+          reason: 'mpesa_topup',
+          kesAmount: p.amountKes,
+          note: p.note ?? 'SMS credit purchase',
+          relatedType: 'platform_payment',
+          relatedId: p.id,
+          createdById: approvedById,
+        },
+        tx,
+      );
+    }
+    return null;
   }
 
-  /** A paid first month: keep the receipt as a paid invoice, then switch the plan on. */
   /** Months paid ahead become credit (more than was paid), taken off each monthly bill. */
-  private async recordPrepay(p: PaymentRow) {
-    const months = Number((p.raw as { months?: number } | null)?.months ?? 0);
-    const planTier: TenantPlanTier = (p.raw as { planTier?: TenantPlanTier } | null)?.planTier ?? 'starter';
-    const [plan] = await this.db.asSystem((tx) => tx.select({ name: platformPlans.name }).from(platformPlans).where(eq(platformPlans.id, planTier)).limit(1));
-    const inv = await this.invoicing.recordAdvance({
-      tenantId: p.tenantId,
-      amountKes: p.amountKes,
-      planTier,
-      planName: plan?.name ?? planTier,
-      method: invoiceMethodOf(p.provider),
-      reference: p.providerReceipt ?? p.id.slice(0, 12),
-      paidAt: p.paidAt ?? new Date(),
-      prepay: { months, creditKes: p.segments ?? p.amountKes },
-    });
-    await this.db.asSystem((tx) => tx.update(platformPayments).set({ invoiceId: inv.id }).where(eq(platformPayments.id, p.id)));
-    await this.lifecycle.activateOnSaasPayment(p.tenantId);
+  private async recordPrepay(tx: Tx, p: PaymentRow) {
+    const raw = p.raw as { months?: number; planTier?: TenantPlanTier } | null;
+    await this.recordAdvance(tx, p, raw?.planTier ?? 'starter', { months: Number(raw?.months ?? 0), creditKes: p.segments ?? p.amountKes });
+    return this.lifecycle.activateOnSaasPayment(tx, p.tenantId);
   }
 
-  private async startPlanFromPayment(p: PaymentRow) {
+  /** A first month paid in advance (before December 2026; none are started now, but one may still settle): keep the receipt as a paid invoice, then switch the plan on. */
+  private async startPlanFromPayment(tx: Tx, p: PaymentRow) {
     const planTier = (p.raw as { planTier?: TenantPlanTier } | null)?.planTier;
     if (!planTier) {
       this.logger.error({ paymentId: p.id }, 'Plan payment without a plan; needs a person');
-      return;
+      return null;
     }
-    const [plan] = await this.db.asSystem((tx) => tx.select({ name: platformPlans.name }).from(platformPlans).where(eq(platformPlans.id, planTier)).limit(1));
-    const inv = await this.invoicing.recordAdvance({
+    await this.recordAdvance(tx, p, planTier);
+    return this.lifecycle.startPlan(tx, p.tenantId, planTier);
+  }
+
+  private async recordAdvance(tx: Tx, p: PaymentRow, planTier: TenantPlanTier, prepay?: { months: number; creditKes: number }) {
+    const [plan] = await tx.select({ name: platformPlans.name }).from(platformPlans).where(eq(platformPlans.id, planTier)).limit(1);
+    const inv = await this.invoicing.recordAdvance(tx, {
       tenantId: p.tenantId,
       amountKes: p.amountKes,
       planTier,
@@ -804,8 +865,8 @@ export class PlatformPaymentsService {
       method: invoiceMethodOf(p.provider),
       reference: p.providerReceipt ?? p.id.slice(0, 12),
       paidAt: p.paidAt ?? new Date(),
+      prepay,
     });
-    await this.db.asSystem((tx) => tx.update(platformPayments).set({ invoiceId: inv.id }).where(eq(platformPayments.id, p.id)));
-    await this.lifecycle.startPlan(p.tenantId, planTier);
+    await tx.update(platformPayments).set({ invoiceId: inv.id }).where(eq(platformPayments.id, p.id));
   }
 }

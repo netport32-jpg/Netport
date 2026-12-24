@@ -274,11 +274,13 @@ export class MessagingCreditsService {
       relatedType?: string | null;
       relatedId?: string | null;
     } = {},
+    /** The payment's transaction, so credits and payment are saved together or not at all. */
+    within?: Tx,
   ) {
     const segs = Math.floor(segments);
     if (segs <= 0) throw badRequest('INVALID_SEGMENTS', 'Segments must be a positive integer');
 
-    return this.db.asSystem(async (tx) => {
+    const add = async (tx: Tx) => {
       await this.ensureBalance(tenantId, tx);
       const [locked] = await tx
         .select()
@@ -321,7 +323,8 @@ export class MessagingCreditsService {
         segments: segs,
         kesAmount,
       };
-    });
+    };
+    return within ? add(within) : this.db.asSystem(add);
   }
 
   /** Platform adjustment debit (clawback). Hard-fails if balance too low. */

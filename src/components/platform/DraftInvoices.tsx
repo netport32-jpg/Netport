@@ -23,7 +23,7 @@ export function basisLine(inv: PlatformInvoice): { text: string; warning?: strin
   const n = (v?: number) => (v ?? 0).toLocaleString("en-KE");
   const text =
     b.model === "active_plus_hotspot"
-      ? `${n(b.homeSubscribers)} home customers × KES ${n(b.rateKes)} + ${(b.percentBps ?? 0) / 100}% of KES ${n(b.hotspotKes)} hotspot${b.minimumKes ? ` (minimum KES ${n(b.minimumKes)})` : ""}`
+      ? `${n(b.homeSubscribers)} PPPoE customers × KES ${n(b.rateKes)} + ${(b.percentBps ?? 0) / 100}% of KES ${n(b.hotspotKes)} hotspot${b.minimumKes ? ` (minimum KES ${n(b.minimumKes)})` : ""}`
       : b.model === "per_active_subscriber"
       ? `${n(b.activeSubscribers)} subscribers × KES ${n(b.rateKes)}`
       : b.model === "percent_of_collections"
@@ -54,7 +54,7 @@ export function DraftInvoices({ onVoid }: { onVoid: (inv: PlatformInvoice) => vo
     mutationFn: (invoiceReview: boolean) => platformApi.updateReceiving({ invoiceReview }),
     onSuccess: (r) => {
       qc.setQueryData(["plat", "receiving"], r);
-      toast({ title: r.invoiceReview ? "Invoices wait for your approval" : "Invoices go out automatically each month" });
+      toast({ title: r.invoiceReview ? "Invoices wait for your approval" : "Bills go out by themselves" });
     },
     onError: fail("Could not save"),
   });
@@ -78,7 +78,7 @@ export function DraftInvoices({ onVoid }: { onVoid: (inv: PlatformInvoice) => vo
         <div className="flex items-center gap-2">
           <Switch id="invoice-review" checked={receiving.data?.invoiceReview ?? true} disabled={!receiving.data || review.isPending} onCheckedChange={(v) => review.mutate(v)} />
           <Label htmlFor="invoice-review" className="text-sm font-normal">
-            Wait for my approval each month
+            Wait for my approval before bills go out
           </Label>
         </div>
       </div>
@@ -86,7 +86,7 @@ export function DraftInvoices({ onVoid }: { onVoid: (inv: PlatformInvoice) => vo
       {drafts.isError ? (
         <p className="text-sm text-danger">{errorMessage(drafts.error)}</p>
       ) : rows.length === 0 ? (
-        <p className="text-sm text-muted-foreground">Nothing waiting. Last month's invoices are created on the 1st.</p>
+        <p className="text-sm text-muted-foreground">Nothing waiting. Each ISP's bill is made on its own date, for the month it just used.</p>
       ) : (
         <>
           <ul className="divide-y divide-border rounded-lg border border-border">

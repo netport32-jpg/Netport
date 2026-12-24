@@ -66,7 +66,7 @@ export const platformApi = {
     api.post<PlatformInvoice>(`/platform/invoices/${enc(id)}/mark-paid`, { method, reference }),
   voidInvoice: (id: string) => api.post<PlatformInvoice>(`/platform/invoices/${enc(id)}/void`),
   runAutoSuspend: (graceDays = 30) => api.post<{ suspended: Tenant[] }>("/platform/billing/auto-suspend", { graceDays }),
-  /** Invoices for the previous Nairobi month, as drafts while invoiceReview is on (once per ISP and month). */
+  /** Bills for every ISP whose month has ended and isn't billed yet; also replaces a voided bill. Drafts while invoiceReview is on. */
   generateMonthlyInvoices: () => api.post<GenerateMonthlyInvoicesResult>("/platform/billing/generate-monthly"),
 
   // ---------- dunning ----------

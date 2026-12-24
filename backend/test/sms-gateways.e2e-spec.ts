@@ -89,7 +89,7 @@ describe('BYO SMS gateways and marketing consent (e2e, §18, §7.4)', () => {
   it('lists only presets checked against provider docs', async () => {
     const res = await ctx.http().get('/sms-gateways/presets').set(auth(a.ownerToken)).expect(200);
     const keys = (res.body as { key: string; docsUrl: string; checkedOn: string }[]).map((p) => p.key);
-    expect(keys).toEqual(['africastalking', 'celcom', 'advanta', 'textsms', 'twilio', 'infobip', 'vonage']);
+    expect(keys).toEqual(['africastalking', 'celcom', 'advanta', 'textsms', 'twilio', 'infobip', 'vonage', 'texin', 'talksasa', 'mobilesasa', 'smsleopard', 'mobitech', 'hostpinnacle']);
   });
 
   it('creates a gateway switched off, verifies it with a real test SMS, and keeps keys secret', async () => {

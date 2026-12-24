@@ -36,7 +36,7 @@ it("explains a draft's amount and flags an overlap", () => {
   expect(basisLine(inv({ model: "per_active_subscriber", rateKes: 6, activeSubscribers: 2500 })).text).toBe("2,500 subscribers × KES 6");
   expect(basisLine(inv({ model: "percent_of_collections", percentBps: 150, collectionsKes: 10000 })).text).toBe("1.5% of KES 10,000 collected");
   expect(basisLine(inv({ model: "active_plus_hotspot", rateKes: 20, percentBps: 250, homeSubscribers: 300, hotspotKes: 80000, minimumKes: 5000 })).text).toBe(
-    "300 home customers × KES 20 + 2.5% of KES 80,000 hotspot (minimum KES 5,000)",
+    "300 PPPoE customers × KES 20 + 2.5% of KES 80,000 hotspot (minimum KES 5,000)",
   );
   expect(basisLine(inv({ model: "flat_monthly", rateKes: 2500, overlaps: ["NP-2026-00007"] })).warning).toContain("NP-2026-00007");
 });

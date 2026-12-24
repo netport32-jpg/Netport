@@ -20,6 +20,7 @@ import { RouterOsReleasesService } from '../network/updates/releases.service';
 import { RouterUpdatesService } from '../network/updates/router-updates.service';
 import { UsageService } from '../usage/usage.service';
 import { AssistantService } from '../assistant/assistant.service';
+import { PlatformPaymentsService } from '../platform/platform-payments.service';
 import { RetentionService } from '../platform/retention.service';
 import { RecycleService } from '../workspace/recycle.service';
 import { SaasOpsService } from '../platform/saas-ops.service';
@@ -32,6 +33,7 @@ type Handler = (job: Job) => Promise<unknown>;
 /** Repeatable jobs (cron-like). Job ids are fixed so restarts don't duplicate schedules. */
 const SCHEDULES: { queue: QueueName; name: string; everyMs: number }[] = [
   { queue: QUEUES.payments, name: 'sweep', everyMs: 5 * 60_000 },
+  { queue: QUEUES.payments, name: 'platform-recheck', everyMs: 2 * 60_000 },
   { queue: QUEUES.access, name: 'drain', everyMs: 2 * 60_000 },
   { queue: QUEUES.access, name: 'prune-heartbeats', everyMs: 24 * 60 * 60_000 },
   { queue: QUEUES.access, name: 'purge-discoveries', everyMs: 6 * 60 * 60_000 },
@@ -86,11 +88,13 @@ export class WorkerHost implements OnApplicationShutdown {
     private readonly recycle: RecycleService,
     private readonly webhooks: WebhookSender,
     private readonly push: PushService,
+    private readonly platformPayments: PlatformPaymentsService,
   ) {}
 
   private handlers(): Record<QueueName, Handler> {
     return {
-      [QUEUES.payments]: (job) => this.payments.handle(job.name, job.data as Record<string, unknown>),
+      [QUEUES.payments]: (job) =>
+        job.name === 'platform-recheck' ? this.platformPayments.recheckUnanswered() : this.payments.handle(job.name, job.data as Record<string, unknown>),
       [QUEUES.access]: (job) => {
         const d = job.data as { tenantId: string; commandId: string; check?: number };
         if (job.name === 'drain') return this.access.drain();

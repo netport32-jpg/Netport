@@ -172,7 +172,7 @@ export default function PlatformBillingPage() {
             onClick={() => generateMonthly.mutate()}
           >
             <CalendarPlus className="mr-1 h-4 w-4" />
-            {generateMonthly.isPending ? "Creating…" : "Create last month's invoices"}
+            {generateMonthly.isPending ? "Creating…" : "Create bills that are due"}
           </Button>
           <Button variant="outline" size="sm" onClick={() => setAutoSuspendOpen(true)}>
             <Zap className="mr-1 h-4 w-4" /> Run auto-suspend
@@ -390,24 +390,24 @@ function DunningSection() {
   const upsert = useMutation({
     mutationFn: platformApi.upsertDunningRule,
     onSuccess: (list) => qc.setQueryData(["plat", "dunning"], list),
-    onError: fail("Could not save dunning rule"),
+    onError: fail("Could not save the reminder"),
     onSettled: () => qc.invalidateQueries({ queryKey: ["plat", "dunning"] }),
   });
   const remove = useMutation({
     mutationFn: platformApi.deleteDunningRule,
-    onSuccess: (list) => { toast({ title: "Dunning rule removed" }); qc.setQueryData(["plat", "dunning"], list); },
-    onError: fail("Could not remove dunning rule"),
+    onSuccess: (list) => { toast({ title: "Reminder removed" }); qc.setQueryData(["plat", "dunning"], list); },
+    onError: fail("Could not remove the reminder"),
   });
   const run = useMutation({
     mutationFn: platformApi.runDunning,
     onSuccess: ({ actions }) => {
       toast({
-        title: actions ? `Dunning ran — ${actions} action(s) triggered` : "Nothing to send",
+        title: actions ? `Extra reminders: ${actions} sent` : "Nothing to send",
         description: "All triggers logged in platform audit.",
       });
       qc.invalidateQueries({ queryKey: ["plat"] });
     },
-    onError: fail("Dunning run failed"),
+    onError: fail("Could not send the reminders"),
   });
   const [draft, setDraft] = useState<DunningRuleInput | null>(null);
   const [deleteId, setDeleteId] = useState<{ id: string; name: string } | null>(null);
@@ -420,8 +420,8 @@ function DunningSection() {
             <Bell className="h-5 w-5" />
           </span>
           <div>
-            <h2 className="text-base font-semibold">Automated dunning</h2>
-            <p className="text-xs text-muted-foreground">Reminders, escalations, and auto-suspension for unpaid ISP invoices.</p>
+            <h2 className="text-base font-semibold">Extra reminders</h2>
+            <p className="text-xs text-muted-foreground">NetPort already reminds, warns and pauses ISPs by itself. These extra messages go out only when you press the button.</p>
           </div>
         </div>
         <div className="flex gap-2">
@@ -433,7 +433,7 @@ function DunningSection() {
             <Plus className="mr-1 h-3.5 w-3.5" /> Add rule
           </Button>
           <Button size="sm" onClick={() => run.mutate()} disabled={run.isPending}>
-            <Play className="mr-1 h-3.5 w-3.5" /> Run dunning now
+            <Play className="mr-1 h-3.5 w-3.5" /> Send extra reminders
           </Button>
         </div>
       </header>
@@ -457,7 +457,7 @@ function DunningSection() {
               <TableRow>
                 <TableCell colSpan={6} className="p-0">
                   <EmptyState
-                    title="No dunning rules"
+                    title="No extra reminders"
                     description="Add a rule to remind or suspend ISPs when platform invoices go unpaid."
                   />
                 </TableCell>
@@ -492,7 +492,7 @@ function DunningSection() {
 
       <Dialog open={!!draft} onOpenChange={(o) => !o && setDraft(null)}>
         <DialogContent>
-          <DialogHeader><DialogTitle>{draft?.id ? "Edit dunning rule" : "Add dunning rule"}</DialogTitle></DialogHeader>
+          <DialogHeader><DialogTitle>{draft?.id ? "Edit reminder" : "Add reminder"}</DialogTitle></DialogHeader>
           {draft && (
             <div className="grid gap-3">
               <div className="grid gap-1.5">

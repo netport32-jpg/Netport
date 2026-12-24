@@ -759,6 +759,8 @@ subscriber help (in-app)    ← short, ISP-branded, no NetPort jargon
 
 ### 14.1 Pricing (aligned with `ISP_FEATURES.md`, adjusted)
 
+> **Replaced on 24 December 2026** by one price for everyone: 3% of hotspot sales + KES 25 per active PPPoE customer. See [SAAS_BILLING.md](./SAAS_BILLING.md). The table below is the earlier plan.
+
 | Plan | Price | For |
 | --- | --- | --- |
 | **Starter** | KES 25 / active PPPoE + 2.5% of hotspot revenue seen, **min KES 1,000/mo**; 1 site, 3 routers, 3 staff | New/small ISPs, hotspot operators |

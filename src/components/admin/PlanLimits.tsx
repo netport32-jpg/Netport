@@ -58,7 +58,7 @@ export function PlanLimitsCard() {
           <Gauge className="h-4 w-4 text-primary" /> Your plan's limits
         </h2>
         <p className="mt-1 text-sm text-muted-foreground">
-          {q.data?.trial ? "On the free trial every feature is included." : "At a limit you can't add more until you upgrade. Payments and reconnects always work."}
+          {q.data?.trial ? "On the free trial every feature is included." : "At a limit you can't add more until NetPort raises it. Payments and reconnects always work."}
         </p>
       </div>
       {q.data ? (
@@ -84,7 +84,7 @@ export function LimitBanner() {
       <p>
         You're using {l.used.toLocaleString("en-KE")} of {l.limit!.toLocaleString("en-KE")} {l.label}.{" "}
         <Link to="/admin/billing" className="font-semibold underline underline-offset-2">
-          {l.state === "blocked" ? "Upgrade to add more" : "See your plan"}
+          {l.state === "blocked" ? "Contact NetPort to add more" : "See your plan"}
         </Link>
       </p>
     </div>

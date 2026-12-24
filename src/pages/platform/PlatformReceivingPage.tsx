@@ -235,30 +235,30 @@ export default function PlatformReceivingPage() {
               onChange={(e) => set("defaultSmsKesPerSegment", Number(e.target.value))}
             />
           </Field>
-          <Field label="Days overdue before suspend">
+          <Field label="Days after the due date before pausing">
             <Input
               type="number"
               min={0}
-              value={form.suspendAfterDays ?? 0}
+              value={form.suspendAfterDays ?? 3}
               onChange={(e) => set("suspendAfterDays", Number(e.target.value))}
             />
           </Field>
-          <Field label="Grace days before purge">
+          <Field label="Days paused before data is deleted">
             <Select
-              value={String(form.suspensionGraceDays ?? 14)}
+              value={String(form.suspensionGraceDays ?? 30)}
               onValueChange={(v) => set("suspensionGraceDays", Number(v) as 7 | 14 | 30)}
             >
               <SelectTrigger><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="7">7 days</SelectItem>
-                <SelectItem value="14">14 days (default)</SelectItem>
-                <SelectItem value="30">30 days</SelectItem>
+                <SelectItem value="14">14 days</SelectItem>
+                <SelectItem value="30">30 days (default)</SelectItem>
               </SelectContent>
             </Select>
           </Field>
         </div>
         <p className="text-xs text-muted-foreground">
-          After grace, tenant data is hard-deleted. Paying during grace restores active and cancels purge.
+          Bills are due after 7 days. The ISP is emailed 2 days before, on the day, when late, when paused, and a week and a day before its data is deleted. Paying brings everything back.
         </p>
       </section>
 

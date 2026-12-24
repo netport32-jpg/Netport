@@ -258,7 +258,7 @@ export default function AdminCustomerDetailPage() {
       <section className="rounded-xl border border-border bg-card p-6 shadow-xs">
         <div className="flex flex-col gap-5 md:flex-row md:items-start md:justify-between">
           <div className="flex items-start gap-4">
-            <div className="grid h-14 w-14 place-items-center rounded-xl bg-primary-deep text-xl font-bold text-primary-foreground">
+            <div className="grid h-14 w-14 place-items-center rounded-xl bg-primary text-xl font-bold text-primary-foreground">
               {customer.fullName.charAt(0)}
             </div>
             <div>

@@ -99,7 +99,8 @@ describe('Marketing growth (vouchers, referrals, broadcasts)', () => {
         .expect(200);
     });
 
-    it('blocks codes for customers younger than 30 days', async () => {
+    it('blocks codes for customers newer than the wait the ISP set', async () => {
+      await ctx.admin.query(`update referral_programs set referrer_min_days = 30 where tenant_id = $1`, [t.tenantId]);
       const young = await createCustomer(ctx, t, t.planId);
       await ctx.admin.query(`update customers set status = 'active', created_at = now() - interval '5 days' where id = $1`, [young.id]);
       const token = await subscriberLogin(ctx, t, young.phone);

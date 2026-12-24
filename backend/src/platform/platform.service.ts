@@ -27,7 +27,7 @@ import { ProvisioningService } from '../tenancy/provisioning.service';
 import { env } from '../config/env';
 import type { EntitlementOverrides, FeatureKey } from '../entitlements/entitlements';
 import { SaasInvoicingService } from './saas-invoicing.service';
-import { computePlatformFeeKes, resolveTenantBilling, toPlatformInvoiceDto, toPlatformPlanDto } from './saas-billing.rules';
+import { billingPeriods, computePlatformFeeKes, resolveTenantBilling, toPlatformInvoiceDto, toPlatformPlanDto } from './saas-billing.rules';
 
 type TenantRow = typeof tenants.$inferSelect;
 type InvoiceRow = typeof platformInvoices.$inferSelect;
@@ -192,11 +192,13 @@ export class PlatformService {
       const plan = plans.get(t.planTier);
       const billing = resolveTenantBilling(t, plan);
       const overdue = s?.oldest_overdue ? Math.floor((Date.now() - new Date(s.oldest_overdue).getTime()) / DAY) : undefined;
-      const nextInvoiceAt = s?.next_due_at ?? t.trialEndsAt ?? new Date(t.createdAt.getTime() + 30 * DAY);
+      const nextInvoiceAt = s?.next_due_at ?? billingPeriods(t).current.end;
       // MRR estimate: flat uses rate; per-customer models use today's active customers; a percentage is unknown until the month closes.
       const mrrEstimate =
         billing.model === 'flat_monthly' || billing.model === 'active_plus_hotspot'
-          ? computePlatformFeeKes({ ...billing, activeSubscribers: 0, collectionsKes: 0, homeSubscribers: s?.home_active ?? 0 })
+          ? s?.customer_count || billing.model === 'flat_monthly'
+            ? computePlatformFeeKes({ ...billing, activeSubscribers: 0, collectionsKes: 0, homeSubscribers: s?.home_active ?? 0 })
+            : 0
           : billing.model === 'per_active_subscriber'
             ? billing.rateKes * (s?.customer_count ?? 0)
             : 0;

@@ -576,11 +576,11 @@ export const adminApi = {
     }>("/messaging/credits/recharge-request", input),
 
   // ISP → NetPort SaaS billing
+  getSaasNotice: () => api.get<SaasBillingNotice>("/saas-billing/notice"),
   getSaasBilling: () => api.get<SaasBillingSummary>("/saas-billing"),
   stkPrepay: (b: { months: number; phone: string }) => api.post<SaasStkStarted>("/saas-billing/prepay/stk", b),
   checkoutPrepay: (months: number) => api.post<SaasCheckout>("/saas-billing/prepay/checkout", { months }),
   claimPrepay: (b: { months: number; provider: "mpesa" | "bank"; reference: string; note?: string }) => api.post<SaasPlatformPayment>("/saas-billing/prepay/claim", b),
-  changeSaasPlan: (planTier: string) => api.post<SaasBillingSummary>("/saas-billing/plan", { planTier }),
   claimSaasInvoice: (invoiceId: string, input: { provider: "mpesa" | "bank"; reference: string; note?: string }) =>
     api.post<SaasPlatformPayment>(`/saas-billing/invoices/${invoiceId}/claim`, input),
   stkSaasInvoice: (invoiceId: string, phone: string) =>
@@ -594,12 +594,6 @@ export const adminApi = {
     api.post<SaasPlatformPayment>("/saas-billing/sms-credits/claim", input),
   stkSmsCredits: (input: { amountKes: number; phone: string }) =>
     api.post<SaasStkStarted>("/saas-billing/sms-credits/stk", input),
-  quotePlanStart: (tier: string) =>
-    api.get<{ amountKes: number; planName: string; homeCustomers: number; minimumKes: number }>(`/saas-billing/plan/${tier}/quote`),
-  checkoutPlanStart: (tier: string) => api.post<SaasCheckout>(`/saas-billing/plan/${tier}/checkout`, {}),
-  stkPlanStart: (tier: string, phone: string) => api.post<SaasStkStarted>(`/saas-billing/plan/${tier}/stk`, { phone }),
-  claimPlanStart: (tier: string, input: { provider: "mpesa" | "bank"; reference: string; note?: string }) =>
-    api.post<SaasPlatformPayment>(`/saas-billing/plan/${tier}/claim`, input),
   getSaasPayment: (id: string) => api.get<SaasPlatformPayment>(`/saas-billing/payments/${id}`),
   claimSaasPayment: (id: string, input: { reference: string; note?: string }) =>
     api.post<SaasPlatformPayment>(`/saas-billing/payments/${id}/claim`, input),
@@ -644,6 +638,12 @@ export interface SaasReceivingPublic {
   payHint?: string;
 }
 
+/** What the console shows on every page: a bill to pay, or the trial's last days. */
+export interface SaasBillingNotice {
+  bill: { id: string; number: string; amountKes: number; overdue: boolean; dueAt: string; pauseAt: string } | null;
+  trial: { endsAt: string; firstBillAt: string } | null;
+}
+
 export interface SaasBillingSummary {
   tenant: {
     id: string;
@@ -654,6 +654,10 @@ export interface SaasBillingSummary {
     pendingPlanTier: string | null;
     billingPeriodEnd: string | null;
     trialEndsAt: string | null;
+    /** The day the next bill comes, for the month used by then. */
+    nextBillAt: string;
+    /** Start of what "so far" counts: this billing month, or joining while on the trial. */
+    periodStart: string;
     suspendedAt: string | null;
     scheduledPurgeAt: string | null;
     suspendedReason: string | null;
@@ -664,9 +668,9 @@ export interface SaasBillingSummary {
     billingVolume: { from: number; rateKes: number } | null;
     activeSubscribers: number;
     homeSubscribers: number;
-    /** Hotspot sales this month so far. */
+    /** Hotspot sales since periodStart. */
     hotspotKes: number;
-    /** This month so far, by the invoice rules. */
+    /** Since periodStart, by the invoice rules. */
     estimatedNextKes: number;
     /** A private deal agreed with NetPort: its name and terms, shown as written. */
     customPlanName: string | null;
@@ -714,8 +718,6 @@ export interface SaasBillingSummary {
   receiving: SaasReceivingPublic;
   /** Paid in advance and not used by a bill yet. */
   creditKes: number;
-  /** On the free trial and no plan paid yet. */
-  canStartPlan: boolean;
   locked: boolean;
 }
 

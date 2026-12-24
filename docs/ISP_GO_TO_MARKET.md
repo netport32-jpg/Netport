@@ -20,9 +20,9 @@ That long tail is our market. Most of these ISPs run on a mix of WhatsApp, an ex
 
 | Segment | Size | Why they buy | First offer |
 | --- | --- | --- | --- |
-| **Estate and apartment ISPs** (primary) | 50–2,000 home customers, PPPoE on MikroTik | Payments that reconnect people by themselves; fewer calls | Starter, 30-day trial |
-| **Hotspot operators** | Vouchers and M-Pesa Wi-Fi in towns, markets, hostels | Agents, voucher batches, the paid login page | Starter (hotspot % only) |
-| **Growing regional ISPs** | 2,000–20,000 customers, several sites and staff | Team reports, field jobs, network map, outage credits | Growth with onboarding help |
+| **Estate and apartment ISPs** (primary) | 50–2,000 home customers, PPPoE on MikroTik | Payments that reconnect people by themselves; fewer calls | KES 25 per customer, 14-day trial |
+| **Hotspot operators** | Vouchers and M-Pesa Wi-Fi in towns, markets, hostels | Agents, voucher batches, the paid login page | 3% of hotspot sales |
+| **Growing regional ISPs** | 2,000–20,000 customers, several sites and staff | Team reports, field jobs, network map, outage credits | KES 25 per customer, with onboarding help; Custom above 10,000 |
 | Later: WISPs moving to fibre, cyber cafés, landlords | — | — | — |
 
 Avoid the big three. They build their own systems, and talking about them invites legal trouble we don't need.
@@ -39,7 +39,7 @@ Avoid the big three. They build their own systems, and talking about them invite
 
 **The trust line, on every page:** *"NetPort never touches your money. Customers pay into your own Paybill or Till."*
 
-**Pricing message:** "KES 25 per home customer per month, and 2.5% of hotspot sales. If NetPort catches one customer a month who was online without paying, it has paid for itself." Starter has a KES 1,000 monthly minimum.
+**Pricing message:** "KES 25 per home customer per month, and 3% of hotspot sales. Nothing upfront. If NetPort catches one customer a month who was online without paying, it has paid for itself."
 
 **Words to use:** "customers", "packages", "money in", "online / offline", "reconnect". **Words to avoid:** "subscriber provisioning", "AAA", "OSS/BSS", "tenant". ISP owners are business people first.
 

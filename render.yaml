@@ -137,7 +137,7 @@ envVarGroups:
       - key: SIGNUP_ENABLED
         value: "true"
       - key: TRIAL_DAYS
-        value: "30"
+        value: "14"
 
 services:
   - type: web

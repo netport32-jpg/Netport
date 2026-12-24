@@ -37,8 +37,7 @@ const FEATURES_WORDS =
   "visit, they rate the technician. If something is bothering them, they tell you on WhatsApp, so you hear it while you can still fix it. Connecting your " +
   "MikroTik? Paste one line, and watch it come online. Already using another system? Bring your customers with you: their packages, their balances, and " +
   "the days they've already paid for. You check everything before it goes in, and for a full day, you can undo it. Any system can collect a payment. " +
-  "NetPort helps you run everything that comes after. Try it on one router. Free for 14 days, and you don't need a card. The WhatsApp assistant is part of " +
-  "the Pro plan and the free trial.";
+  "NetPort helps you run everything that comes after. Try it on one router. Free for 14 days, and you don't need a card.";
 
 export function Film() {
   return (

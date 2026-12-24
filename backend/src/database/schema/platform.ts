@@ -38,6 +38,8 @@ export const tenants = pgTable(
     /** Per-ISP exceptions to the plan's limits and features (null = follow the plan). */
     entitlementOverrides: jsonb('entitlement_overrides').$type<EntitlementOverrides>(),
     trialEndsAt: ts('trial_ends_at'),
+    /** NetPort usage up to here has been counted (billed, or nothing to bill). Never counted again automatically. */
+    billedThrough: ts('billed_through'),
     emailVerifiedAt: ts('email_verified_at'),
     suspendedReason: text('suspended_reason'),
     /** When SaaS suspension started (locks admin except billing). */
@@ -156,14 +158,14 @@ export const platformReceivingSettings = pgTable('platform_receiving_settings', 
   /**
    * Days after invoice due before ISP is suspended (0 = next lifecycle tick after overdue).
    */
-  suspendAfterDays: integer('suspend_after_days').notNull().default(0),
+  suspendAfterDays: integer('suspend_after_days').notNull().default(3),
   /**
    * Days after suspension before hard purge (7 | 14 | 30). Default 14.
    * Data retained; admin/subscriber locked except billing pay path.
    */
-  suspensionGraceDays: integer('suspension_grace_days').notNull().default(14),
+  suspensionGraceDays: integer('suspension_grace_days').notNull().default(30),
   /** Monthly invoices wait as drafts until the platform owner approves them. */
-  invoiceReview: boolean('invoice_review').notNull().default(true),
+  invoiceReview: boolean('invoice_review').notNull().default(false),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 });
@@ -192,6 +194,8 @@ export const platformInvoices = pgTable(
     method: text('method').$type<'mpesa' | 'bank' | 'manual' | 'card' | 'wire'>(),
     reference: text('reference'),
     notes: text('notes'),
+    /** Reminder emails sent: 0 none, 1 due soon, 2 due today, 3 overdue. */
+    reminderStage: integer('reminder_stage').notNull().default(0),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },

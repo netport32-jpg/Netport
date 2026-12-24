@@ -206,8 +206,6 @@ export interface PlatformInvoice {
 export interface GenerateMonthlyInvoicesResult {
   created: PlatformInvoice[];
   skipped: { tenantId: string; tenantName: string; reason: string }[];
-  periodStart: ISODate;
-  periodEnd: ISODate;
 }
 
 export interface ListInvoicesQuery {

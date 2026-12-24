@@ -309,6 +309,20 @@
       "when": 1798390000000,
       "tag": "0043_live_locations_referrals",
       "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1798476400000,
+      "tag": "0044_simple_pricing_monthly_billing",
+      "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1798562800000,
+      "tag": "0045_fast_isolation_newer_tables",
+      "breakpoints": true
     }
   ]
 }

@@ -1,5 +1,6 @@
 import { hashPassword } from '../src/auth/passwords';
 import { MockPaystackClient, PaystackClient } from '../src/payments/paystack/paystack.client';
+import { BONUS_TABLES, bonusRate } from '../src/platform/platform-payments.service';
 import { SaasInvoicingService } from '../src/platform/saas-invoicing.service';
 import { auth, createCustomer, createTestContext, nextTotp, PASSWORD, setupTenant, totpSecrets, uniq, type TenantFixture, type TestContext } from './helpers';
 
@@ -7,10 +8,10 @@ jest.setTimeout(120_000);
 const SECRET = `sk_test_${'f6e5d4c3b2'.repeat(4)}`;
 
 /**
- * Paying NetPort from the Billing menu: start a plan by paying its first month (taken off later
- * bills), top up SMS by amount, and send a receipt code only for a payment that never showed.
+ * Paying NetPort from the Billing menu: nothing upfront, money paid ahead comes off later bills,
+ * top up SMS by amount, and send a receipt code only for a payment that never showed.
  */
-describe('Billing: plan start, SMS top-up, reconciliation (e2e)', () => {
+describe('Billing: nothing upfront, SMS top-up, reconciliation (e2e)', () => {
   let ctx: TestContext;
   let a: TenantFixture;
   let b: TenantFixture;
@@ -44,7 +45,7 @@ describe('Billing: plan start, SMS top-up, reconciliation (e2e)', () => {
     root = done.body.accessToken as string;
     await ctx.http().put('/platform/receiving').set(platform()).send({ paystackSecretKey: SECRET, paystackEnabled: true }).expect(200);
     for (const t of [a, b]) {
-      await q(`update tenants set status = 'trial', plan_tier = 'scale', trial_ends_at = now() + interval '20 days', created_at = '2026-01-01' where id = $1`, [t.tenantId]);
+      await q(`update tenants set status = 'trial', plan_tier = 'starter', trial_ends_at = now() + interval '20 days', created_at = '2026-01-01' where id = $1`, [t.tenantId]);
     }
   });
   // NetPort's receiving settings are one row shared by every test file: put Paystack back as we found it.
@@ -53,51 +54,30 @@ describe('Billing: plan start, SMS top-up, reconciliation (e2e)', () => {
     await ctx.close();
   });
 
-  it('starts a plan from the trial by paying its first month, once', async () => {
-    const before = await summary(a);
-    expect(before.canStartPlan).toBe(true);
-    const quote = await ctx.http().get('/saas-billing/plan/starter/quote').set(auth(a.ownerToken)).expect(200);
-    expect(quote.body).toMatchObject({ amountKes: 1000, planName: 'Starter', minimumKes: 1000 });
-    await ctx.http().get('/saas-billing/plan/nope/quote').set(auth(a.ownerToken)).expect(400);
-
-    const start = await ctx.http().post('/saas-billing/plan/starter/checkout').set(auth(a.ownerToken)).send({}).expect(201);
-    expect(start.body.reference).toMatch(/^np_pln_[0-9a-f]{18}$/);
-    expect(paystack.checkouts.at(-1)).toMatchObject({ amount: 1000, reference: start.body.reference });
-    expect(await payOnPaystack(a, start.body.reference, 1000)).toBe('paid');
-
-    const after = await summary(a);
-    expect(after.tenant).toMatchObject({ status: 'active', planTier: 'starter' });
-    expect(after.canStartPlan).toBe(false);
-    expect(after.creditKes).toBe(1000);
-    // The receipt is a paid invoice of its own; it is never something to pay.
-    expect(after.openInvoice).toBeNull();
-    expect(after.invoices[0]).toMatchObject({ kind: 'advance', status: 'paid', amountKes: 1000 });
-    // Billing starts after the trial, not today.
-    expect(new Date(after.tenant.billingPeriodEnd).getTime()).toBeGreaterThan(Date.now() + 40 * 86_400_000);
-
-    const again = await ctx.http().get('/saas-billing/plan/growth/quote').set(auth(a.ownerToken)).expect(409);
-    expect(again.body.error).toBe('ALREADY_ON_PLAN');
+  it('asks for nothing upfront: no way to pay a first month, and nothing to pay on the trial', async () => {
+    const s = await summary(a);
+    expect(s).toMatchObject({ openInvoice: null, creditKes: 0, prepay: null, tenant: { status: 'trial', planTier: 'starter' } });
+    expect(new Date(s.tenant.nextBillAt).getTime()).toBeGreaterThan(Date.now() + 45 * 86_400_000);
+    for (const p of ['checkout', 'stk', 'claim']) await ctx.http().post(`/saas-billing/plan/starter/${p}`).set(auth(a.ownerToken)).send({}).expect(404);
+    const pub = await ctx.http().get('/public/pricing').expect(200);
+    expect(pub.body).toEqual({ pppoeRateKes: 25, hotspotPercentBps: 300, minimumKes: 500, trialDays: expect.any(Number) });
   });
 
-  it('prices the first month at today\'s home customers when that is more than the minimum', async () => {
-    const t = await setupTenant(ctx);
-    await q(`update tenants set status = 'trial', trial_ends_at = now() + interval '5 days' where id = $1`, [t.tenantId]);
-    const plan = (await q(`insert into plans (tenant_id, name, kind, speed_mbps, price) values ($1, 'Home', 'pppoe', 5, 1500) returning id`, [t.tenantId])).rows[0].id;
-    await q(
-      `with c as (insert into customers (tenant_id, account_number, full_name, phone) select $1, 'P' || g, 'C ' || g, '25479' || lpad(g::text, 7, '0') from generate_series(1, 60) g returning id)
-       insert into subscriptions (tenant_id, customer_id, plan_id, status, started_at, expires_at) select $1, id, $2, 'active', now() - interval '1 day', now() + interval '29 days' from c`,
-      [t.tenantId, plan],
-    );
-    const quote = await ctx.http().get('/saas-billing/plan/starter/quote').set(auth(t.ownerToken)).expect(200);
-    expect(quote.body).toMatchObject({ amountKes: 60 * 25, homeCustomers: 60 });
+  it('shows a price the owner changes on the website and on ISPs\' pages', async () => {
+    const set = (body: object) => ctx.http().patch('/platform/plans/starter').set(platform()).send(body).expect(200);
+    await set({ pricePerMonth: 30, percentBps: 350, minimumKes: 700 });
+    expect((await ctx.http().get('/public/pricing').expect(200)).body).toMatchObject({ pppoeRateKes: 30, hotspotPercentBps: 350, minimumKes: 700 });
+    expect((await summary(a)).tenant).toMatchObject({ billingRateKes: 30, billingPercentBps: 350, billingMinimumKes: 700 });
+    await set({ pricePerMonth: 25, percentBps: 300, minimumKes: 500 });
   });
 
-  it('takes the advance off month-end bills, and gives it back if a bill is voided', async () => {
+  it('takes money paid in advance off monthly bills, and gives it back if a bill is voided', async () => {
+    await q(`insert into platform_invoices (tenant_id, number, amount_kes, status, due_at, paid_at, billing_basis) values ($1, $2, 1000, 'paid', now(), now(), '{"kind":"advance"}')`, [a.tenantId, uniq('ADV-')]);
     const svc = ctx.app.get(SaasInvoicingService);
     const now = new Date('2026-12-05T06:00:00Z');
-    await q(`update tenants set trial_ends_at = '2026-10-01', billing_model_override = 'flat_monthly', billing_rate_kes_override = 700 where id = $1`, [a.tenantId]);
+    await q(`update tenants set status = 'active', trial_ends_at = '2026-10-31T21:00:00Z', billing_model_override = 'flat_monthly', billing_rate_kes_override = 700 where id = $1`, [a.tenantId]);
     await svc.generateMonthly({ automatic: false, now });
-    const [covered] = (await q(`select * from platform_invoices where tenant_id = $1 and billing_basis->>'periodLabel' = '2026-11'`, [a.tenantId])).rows;
+    const [covered] = (await q(`select * from platform_invoices where tenant_id = $1 and billing_basis->>'periodLabel' = '2026-11-01 to 2026-11-30'`, [a.tenantId])).rows;
     // 700 due, all of it from the 1,000 paid in advance: nothing to pay, nothing to review.
     expect(covered).toMatchObject({ status: 'paid', amount_kes: 0, reference: 'ADVANCE' });
     expect(covered.billing_basis).toMatchObject({ grossKes: 700, creditAppliedKes: 700 });
@@ -107,9 +87,9 @@ describe('Billing: plan start, SMS top-up, reconciliation (e2e)', () => {
     expect((await summary(a)).creditKes).toBe(1000);
     await q(`update tenants set billing_rate_kes_override = 2500 where id = $1`, [a.tenantId]);
     await svc.generateMonthly({ automatic: false, now });
-    const rows = (await q(`select * from platform_invoices where tenant_id = $1 and billing_basis->>'periodLabel' = '2026-11' and status <> 'void'`, [a.tenantId])).rows;
+    const rows = (await q(`select * from platform_invoices where tenant_id = $1 and billing_basis->>'periodLabel' = '2026-11-01 to 2026-11-30' and status <> 'void'`, [a.tenantId])).rows;
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ amount_kes: 1500, status: 'draft' });
+    expect(rows[0]).toMatchObject({ amount_kes: 1500, status: 'open' });
     expect(rows[0].billing_basis).toMatchObject({ grossKes: 2500, creditAppliedKes: 1000 });
     expect((await summary(a)).creditKes).toBe(0);
   });
@@ -117,12 +97,13 @@ describe('Billing: plan start, SMS top-up, reconciliation (e2e)', () => {
   it('tops up SMS by amount in shillings', async () => {
     const s = await summary(b);
     const price = s.sms.priceKesPerSegment as number;
+    const smsFor = (kes: number) => Math.floor(kes / price) + Math.floor(Math.floor(kes / price) * bonusRate(BONUS_TABLES.sms, kes));
     const start = await ctx.http().post('/saas-billing/sms-credits/checkout').set(auth(b.ownerToken)).send({ amountKes: 1000 }).expect(201);
     expect(start.body.amountKes).toBe(1000);
     expect(paystack.checkouts.at(-1)!.callbackUrl).toContain('/admin/billing/sms?checkout=');
     const before = s.sms.balanceSegments as number;
     expect(await payOnPaystack(b, start.body.reference, 1000)).toBe('paid');
-    expect((await summary(b)).sms.balanceSegments).toBe(before + Math.floor(1000 / price));
+    expect((await summary(b)).sms.balanceSegments).toBe(before + smsFor(1000));
 
     expect((await ctx.http().post('/saas-billing/sms-credits/checkout').set(auth(b.ownerToken)).send({ amountKes: 10 }).expect(400)).body).toBeTruthy();
     await ctx.http().post('/saas-billing/sms-credits/checkout').set(auth(b.ownerToken)).send({ amountKes: 500, segments: 5 }).expect(400);

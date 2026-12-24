@@ -300,9 +300,9 @@ function Security() {
 }
 
 const FAQS = [
-  ["What does the free trial include?", `Everything, for ${TRIAL.days} days, with as many customers and routers as you have. No card. When it ends you carry on with the plan you picked (Starter if you didn't choose), and the first invoice comes on the 1st for the days after your trial. Not for you? Download your data and stop: an unpaid invoice only pauses the account.`],
+  ["What does the free trial include?", `Everything, for ${TRIAL.days} days, with as many customers and routers as you have. No card. When it ends everything keeps working and you still pay nothing that day: your first bill comes a month later, for the month you just used. Not for you? Download your data and stop.`],
   ["How long does it take to set up?", "You can connect your first router and see a test customer online in an afternoon. Connecting M‑Pesa takes minutes if you already have Daraja keys for your Paybill or Till; if not, the console shows you how to apply to Safaricom, and everything else works while you wait."],
-  ["Do you hold our money?", "No. Customers pay into your own Paybill, Till or Paystack account. NetPort only gets the confirmation, so it can switch the customer back on. We invoice you separately on the 1st of the month."],
+  ["Do you hold our money?", "No. Customers pay into your own Paybill, Till or Paystack account. NetPort only gets the confirmation, so it can switch the customer back on. We bill you separately, once a month."],
   ["Is there a contract?", "No. You pay month by month and can cancel at the end of any month. Your customers, payments and tickets can be downloaded as spreadsheets at any time."],
   ["Which routers work?", "MikroTik routers. On RouterOS 7 you paste one line. Older RouterOS 6 routers connect through an L2TP link instead: ask us before you rely on one. Customers' own Wi‑Fi routers can be managed too if they support it."],
   ["Do customers have to install anything?", "No. Your portal works in any phone browser. They can add it to their home screen, or on Pro you can publish your own Android app."],

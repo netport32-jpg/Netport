@@ -1,6 +1,7 @@
 import { hashPassword } from '../src/auth/passwords';
 import { HubClient } from '../src/network/hub.client';
 import { RouterOnboardingService } from '../src/network/router-onboarding.service';
+import { PlatformReceivingService } from '../src/platform/platform-receiving.service';
 import { SaasInvoicingService } from '../src/platform/saas-invoicing.service';
 import { SaasOpsService } from '../src/platform/saas-ops.service';
 import { WhatsNewService } from '../src/whats-new/whats-new.service';
@@ -20,6 +21,8 @@ describe('SaaS operations (e2e)', () => {
   const setPlan = (t: TenantFixture, tier: string, sql = '') =>
     ctx.admin.query(`update tenants set status = 'active', plan_tier = $2, trial_ends_at = null ${sql} where id = $1`, [t.tenantId, tier]);
   const emails = (subject: RegExp) => ctx.queue.jobs.filter((j) => j.name === 'email' && subject.test(String(j.data.subject)));
+
+  const billEmails = (number: string) => ctx.queue.jobs.filter((j) => j.name === 'email' && String(j.data.text).includes(number));
 
   async function platformOwner() {
     const email = `root-${Date.now()}@netport.test`;
@@ -41,11 +44,19 @@ describe('SaaS operations (e2e)', () => {
     jest.spyOn(ctx.app.get(HubClient), 'disconnect').mockResolvedValue({ acked: true });
     a = await setupTenant(ctx);
     b = await setupTenant(ctx);
+    await ctx.app.get(PlatformReceivingService).ensureRow(); // makes the settings row if no earlier test did
+    await ctx.admin.query(`update platform_receiving_settings set invoice_review = true`);
     // Small limit so the tests reach it quickly, whatever the catalogue says.
     await ctx.admin.query(`update platform_plans set router_limit = 1 where id = 'starter'`);
+    // Prices come with every feature; a limited plan is still possible, and must be respected.
+    await ctx.admin.query(`update platform_plans set feature_keys = ARRAY['hotspot'] where id = 'growth'`);
     root = await platformOwner();
   });
-  afterAll(() => ctx.close());
+  afterAll(async () => {
+    await ctx.admin.query(`update platform_receiving_settings set invoice_review = false`);
+    await ctx.admin.query(`update platform_plans set router_limit = null where id = 'starter'`);
+    await ctx.close();
+  });
 
   describe('plan limits', () => {
     it('stops adding at the limit, never touches payments, and an exception lifts it', async () => {
@@ -69,33 +80,34 @@ describe('SaaS operations (e2e)', () => {
 
     it('refuses a feature the plan lacks and allows it on a higher plan', async () => {
       const on = (t: TenantFixture) => ctx.http().patch('/assistant/settings').set(auth(t.ownerToken)).send({ enabled: true });
-      await setPlan(b, 'starter');
+      await setPlan(b, 'growth');
       expect((await on(b).expect(403)).body.error).toBe('FEATURE_NOT_IN_PLAN');
-      await setPlan(b, 'scale');
+      await setPlan(b, 'starter');
       await on(b).expect(200);
     });
   });
 
-  describe('month-end invoices', () => {
-    const now = new Date('2026-12-05T06:00:00Z'); // November: 31 Oct 21:00Z → 30 Nov 21:00Z
+  describe('monthly bills', () => {
+    const now = new Date('2026-12-05T06:00:00Z'); // both joined on the 1st: the month is 31 Oct 21:00Z → 30 Nov 21:00Z
+    const NOV = '2026-11-01 to 2026-11-30';
     const invoices = async (t: TenantFixture) => (await ctx.admin.query(`select * from platform_invoices where tenant_id = $1 order by number`, [t.tenantId])).rows;
-    const flat = (joined: string) => `, billing_model_override = 'flat_monthly', billing_rate_kes_override = 3000, created_at = '${joined}'`;
+    const flat = (joined: string) => `, billing_model_override = 'flat_monthly', billing_rate_kes_override = 3000, created_at = '${joined}', billed_through = null`;
 
     it('drafts once per ISP, hides drafts from the ISP, and sends on approval', async () => {
-      await setPlan(a, 'growth', flat('2026-01-01'));
-      await setPlan(b, 'growth', flat('2026-11-15T21:00:00Z'));
+      await setPlan(a, 'starter', flat('2025-12-31T21:00:00Z'));
+      await setPlan(b, 'starter', flat('2026-10-31T21:00:00Z'));
       const svc = ctx.app.get(SaasInvoicingService);
       await Promise.all([svc.generateMonthly({ automatic: true, now }), svc.generateMonthly({ automatic: true, now })]);
       const [ia] = await invoices(a);
       const [ib] = await invoices(b);
       expect(await invoices(a)).toHaveLength(1);
-      expect(ia).toMatchObject({ status: 'draft', amount_kes: 3000, billing_basis: expect.objectContaining({ periodLabel: '2026-11' }) });
+      expect(ia).toMatchObject({ status: 'draft', amount_kes: 3000, billing_basis: expect.objectContaining({ periodLabel: NOV }) });
       expect(ia.period_start.toISOString()).toBe('2026-10-31T21:00:00.000Z');
-      expect(ib.amount_kes).toBe(1500); // joined half-way through
+      expect(ib.amount_kes).toBe(3000);
       expect(ia.number).toMatch(/^NP-2026-\d{5}$/);
       expect(ia.number).not.toBe(ib.number);
       expect(emails(/to review/).length).toBeGreaterThan(0);
-      expect(emails(new RegExp(ia.number))).toHaveLength(0);
+      expect(billEmails(ia.number)).toHaveLength(0);
 
       const isp = async () => JSON.stringify((await ctx.http().get('/saas-billing').set(auth(a.ownerToken)).expect(200)).body);
       expect(await isp()).not.toContain(ia.number);
@@ -104,7 +116,7 @@ describe('SaaS operations (e2e)', () => {
       const approve = () => ctx.http().post('/platform/billing/approve').set(platform()).send({ ids: [ia.id] });
       await approve().expect(201);
       expect((await invoices(a))[0]).toMatchObject({ status: 'open', amount_kes: 2800 });
-      expect(emails(new RegExp(ia.number))).toHaveLength(1);
+      expect(billEmails(ia.number)).toHaveLength(1);
       expect(await isp()).toContain(ia.number);
       expect((await approve().expect(409)).body.error).toBe('INVOICE_NOT_DRAFT');
       await ctx.http().patch(`/platform/invoices/${ia.id}`).set(platform()).send({ amountKes: 1 }).expect(409);
@@ -113,7 +125,7 @@ describe('SaaS operations (e2e)', () => {
     it('bills home customers and hotspot sales separately, on the catalogue price', async () => {
       const t = await setupTenant(ctx);
       const q = (text: string, v: unknown[] = []) => ctx.admin.query(text, v);
-      await setPlan(t, 'starter', `, created_at = '2026-01-01'`);
+      await setPlan(t, 'starter', `, created_at = '2025-12-31T21:00:00Z'`);
       const plan = async (kind: string) => (await q(`insert into plans (tenant_id, name, kind, speed_mbps, price) values ($1, $2, $2, 5, 50) returning id`, [t.tenantId, kind])).rows[0].id as string;
       const [home, spot] = [await plan('pppoe'), await plan('hotspot')];
       const add = (planId: string, n: number, tag: string) =>
@@ -135,10 +147,10 @@ describe('SaaS operations (e2e)', () => {
       await pay(home, 'mpesa', 'c2b', 50_000); // home customers are billed per head
       const run = await ctx.app.get(SaasInvoicingService).generateMonthly({ automatic: false, now });
       const inv = run.created.find((i) => i.tenantId === t.tenantId);
-      expect(inv?.billingBasis).toMatchObject({ homeSubscribers: 60, hotspotKes: 20_000, minimumKes: 1000 });
-      expect(inv?.amountKes).toBe(60 * 25 + 500);
+      expect(inv?.billingBasis).toMatchObject({ homeSubscribers: 60, hotspotKes: 20_000, minimumKes: 500 });
+      expect(inv?.amountKes).toBe(60 * 25 + 600);
       const mine = await ctx.http().get('/saas-billing').set(auth(t.ownerToken)).expect(200);
-      expect(mine.body.tenant).toMatchObject({ billingModel: 'active_plus_hotspot', billingMinimumKes: 1000 });
+      expect(mine.body.tenant).toMatchObject({ billingModel: 'active_plus_hotspot', billingMinimumKes: 500 });
     });
 
     it('does not bring back a voided invoice by itself, and never bills a month on trial', async () => {
@@ -148,7 +160,7 @@ describe('SaaS operations (e2e)', () => {
       expect(await invoices(b)).toHaveLength(1);
       await ctx.admin.query(`update tenants set trial_ends_at = '2026-12-02' where id = $1`, [b.tenantId]);
       const run = await svc.generateMonthly({ automatic: false, now });
-      expect(run.skipped.find((s) => s.tenantId === b.tenantId)?.reason).toMatch(/trial during 2026-11/);
+      expect(run.skipped.find((s) => s.tenantId === b.tenantId)?.reason).toMatch(/First bill on 2 January 2027/);
       await ctx.admin.query(`update tenants set trial_ends_at = null where id = $1`, [b.tenantId]);
       await svc.generateMonthly({ automatic: false, now });
       expect(await invoices(b)).toHaveLength(2);

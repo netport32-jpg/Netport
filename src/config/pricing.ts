@@ -1,17 +1,18 @@
 /**
- * NetPort prices, in Kenyan shillings, as shown on the website (docs/MASTER_PLAN.md §14.1).
+ * NetPort prices, in Kenyan shillings.
  *
- * The bill itself comes from the plan catalogue in the database (Platform → Plans). Keep the two
- * the same: change a price there, change it here.
+ * The real prices are in the database: the owner changes them under Platform → Prices, and the
+ * website reads them from the API (usePublicPricing). DEFAULT_PRICING is only what the page shows
+ * until that answer arrives, or if it can't.
  *
- * An active home customer had a paid, unexpired PPPoE package at any time in the month. Hotspot
- * sales are the M-Pesa and Paystack payments for hotspot packages. NetPort invoices the ISP on the
- * 1st; customers' payments settle in the ISP's own account and never pass through NetPort.
+ * An active PPPoE customer had a paid, unexpired package at any time in the billing month. Hotspot
+ * sales are online payments for hotspot packages. Each ISP is billed on its own date, for the month
+ * it has just used; customers' payments settle in the ISP's own account, never through NetPort.
  */
-import type { PlatformBillingModel, TenantPlan, TenantPlanTier } from "@/lib/platform-types";
+import type { PlatformBillingModel, TenantPlan } from "@/lib/platform-types";
 
 export const BILLING_MODEL_LABELS: Record<PlatformBillingModel, string> = {
-  active_plus_hotspot: "Per home customer + hotspot %",
+  active_plus_hotspot: "PPPoE customers + hotspot %",
   flat_monthly: "Flat monthly fee",
   per_active_subscriber: "Per active customer",
   percent_of_collections: "Percent of all collections",
@@ -23,22 +24,6 @@ export const BILLING_CBK_NOTE =
   "ISP's Paybill or Till: NetPort never holds or deducts it. Have a Kenyan lawyer confirm the CBK position before you " +
   "scale (docs/research/COMPLIANCE_KENYA.md).";
 
-export interface PricingTier {
-  id: TenantPlanTier;
-  name: string;
-  /** Who it is for, in one line. */
-  audience: string;
-  /** KES a month per active home (PPPoE) customer. */
-  perCustomerKes: number;
-  /** Cheaper rate for customers above this number. */
-  volume: { from: number; rateKes: number } | null;
-  /** Percent of hotspot sales, in basis points (250 = 2.5%). */
-  hotspotBps: number;
-  minimumKes: number;
-  customerCap: number | null;
-  features: string[];
-}
-
 /** Must match TRIAL_DAYS on the server (and no TRIAL_SUBSCRIBER_CAP set there). */
 export const TRIAL = {
   days: 14,
@@ -47,48 +32,19 @@ export const TRIAL = {
 
 export const CURRENCY = "KES" as const;
 
-export const PRICING_TIERS: PricingTier[] = [
-  {
-    id: "starter",
-    name: "Starter",
-    audience: "New and small ISPs, hotspot operators",
-    perCustomerKes: 25,
-    volume: null,
-    hotspotBps: 250,
-    minimumKes: 1_000,
-    customerCap: 500,
-    features: ["Up to 500 active customers", "3 MikroTik routers, 1 site, 3 staff", "PPPoE and Wi-Fi hotspot", "M-Pesa, customer app, SMS and tickets"],
-  },
-  {
-    id: "growth",
-    name: "Growth",
-    audience: "Most ISPs",
-    perCustomerKes: 20,
-    volume: { from: 1_500, rateKes: 15 },
-    hotspotBps: 200,
-    minimumKes: 5_000,
-    customerCap: null,
-    features: ["Everything in Starter", "No limit on customers, routers, sites or staff", "Resellers selling your vouchers", "Automatic credit after an outage"],
-  },
-  {
-    id: "scale",
-    name: "Pro",
-    audience: "Established ISPs with their own brand",
-    perCustomerKes: 25,
-    volume: { from: 1_500, rateKes: 20 },
-    hotspotBps: 200,
-    minimumKes: 15_000,
-    customerCap: null,
-    features: ["Everything in Growth", "WhatsApp inbox and support assistant", "Your own Android app and web address", "No NetPort name on customer pages"],
-  },
-];
+export interface PublicPricing {
+  /** KES a month per active PPPoE customer. */
+  pppoeRateKes: number;
+  /** Share of hotspot sales, in basis points (300 = 3%). */
+  hotspotPercentBps: number;
+  /** The least a month costs. Shown in the terms and on the ISP's billing page. */
+  minimumKes: number;
+}
 
-export const INCLUDED_ON_EVERY_PLAN = [
-  "Customers pay into your own Paybill, Till or Paystack account",
-  "Invoiced on the 1st for the month before",
-  "Export your data any time, cancel any month",
-  "Prices exclude 16% VAT",
-];
+export const DEFAULT_PRICING: PublicPricing = { pppoeRateKes: 25, hotspotPercentBps: 300, minimumKes: 500 };
+
+/** From this many customers up, the price is agreed in person. */
+export const CUSTOM_FROM_CUSTOMERS = 10_000;
 
 export function formatKes(amount: number): string {
   return `KES ${amount.toLocaleString("en-KE")}`;
@@ -98,19 +54,11 @@ export function formatBps(bps: number): string {
   return `${Number((bps / 100).toFixed(2))}%`;
 }
 
-/** Monthly fee for a tier. Same rules as computePlatformFeeKes in backend/src/platform/saas-billing.rules.ts. */
-export function tierFeeKes(t: PricingTier, homeCustomers: number, hotspotKes: number): number {
-  const home = Math.max(0, homeCustomers);
-  const above = t.volume ? Math.max(0, home - t.volume.from) : 0;
-  const usage = (home - above) * t.perCustomerKes + above * (t.volume?.rateKes ?? 0) + (Math.max(0, hotspotKes) * t.hotspotBps) / 10_000;
-  return Math.round(Math.max(usage, t.minimumKes));
-}
-
-/** "KES 20 per home customer + 2% of hotspot sales, at least KES 5,000". */
+/** "KES 25 per active PPPoE customer + 3% of hotspot sales, at least KES 500". */
 export function priceLine(p: Pick<TenantPlan, "billingModel" | "pricePerMonth" | "percentBps"> & { minimumKes?: number }): string {
   switch (p.billingModel) {
     case "active_plus_hotspot":
-      return `${formatKes(p.pricePerMonth)} per home customer + ${formatBps(p.percentBps)} of hotspot sales${p.minimumKes ? `, at least ${formatKes(p.minimumKes)}` : ""}`;
+      return `${formatKes(p.pricePerMonth)} per active PPPoE customer + ${formatBps(p.percentBps)} of hotspot sales${p.minimumKes ? `, at least ${formatKes(p.minimumKes)}` : ""}`;
     case "per_active_subscriber":
       return `${formatKes(p.pricePerMonth)} per active customer`;
     case "percent_of_collections":

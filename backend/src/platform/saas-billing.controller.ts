@@ -4,13 +4,12 @@ import { Audit, CurrentStaff, Principals, RequirePermissions } from '../common/d
 import type { StaffPrincipal } from '../common/principal';
 import { listOf } from '../common/pagination';
 import { zBody, zPhone } from '../common/zod.pipe';
-import { and, asc, count, desc, eq, isNotNull, ne } from 'drizzle-orm';
+import { and, asc, count, desc, eq, inArray, isNotNull, ne } from 'drizzle-orm';
 import { DatabaseService } from '../database/database.service';
 import {
   assistantBalances,
   assistantSettings,
   platformInvoices,
-  platformPayments,
   platformPlans,
   tenantSettings,
   tenantSmsGateways,
@@ -23,7 +22,7 @@ import { PlatformReceivingService } from './platform-receiving.service';
 import { PlatformPaymentsService } from './platform-payments.service';
 import { PlatformLifecycleService } from './platform-lifecycle.service';
 import { SaasInvoicingService, PREPAY_OPTIONS, prepayQuote, type PrepayMonths } from './saas-invoicing.service';
-import { computePlatformFeeKes, currentNairobiMonthStart, resolveTenantBilling, toPlatformPlanDto } from './saas-billing.rules';
+import { billingPeriods, computePlatformFeeKes, resolveTenantBilling, toPlatformPlanDto } from './saas-billing.rules';
 import { CHECKOUT_REFERENCE, MIN_AI_TOPUP_KES, MIN_SMS_TOPUP_KES } from './platform-payments.service';
 
 const tier = z.enum(['starter', 'growth', 'scale', 'enterprise']);
@@ -68,10 +67,14 @@ export class SaasBillingController {
       tx.select().from(platformPlans).where(eq(platformPlans.id, t.planTier)).limit(1),
     );
     const billing = resolveTenantBilling(t, plan);
-    // This month so far, by the same rules as the invoice on the 1st.
-    const monthStart = currentNairobiMonthStart();
-    const used = await this.db.asSystem((tx) => this.invoicing.basis(tx, s.tenantId, monthStart, new Date()));
-    const estimatedNextKes = computePlatformFeeKes({ ...billing, ...used });
+    // This month so far, by the same rules as the bill. On the free trial: since joining, as an example.
+    const now = new Date();
+    const period = billingPeriods(t, now).current;
+    const onTrial = t.status === 'trial' && !!t.trialEndsAt && t.trialEndsAt > now;
+    const from = onTrial ? t.createdAt : new Date(Math.max(period.start.getTime(), t.trialEndsAt?.getTime() ?? 0));
+    const used = await this.db.asSystem((tx) => this.invoicing.basis(tx, s.tenantId, from, now));
+    const unused = billing.model !== 'flat_monthly' && used.activeSubscribers === 0 && used.collectionsKes === 0;
+    const estimatedNextKes = unused ? 0 : computePlatformFeeKes({ ...billing, ...used });
 
     const invoices = await this.db.asSystem((tx) =>
       tx
@@ -102,13 +105,6 @@ export class SaasBillingController {
     });
     const receiving = await this.receivingSvc.getPublic(t.slug);
     const creditKes = await this.db.asSystem((tx) => this.invoicing.creditKes(tx, s.tenantId));
-    const [planStarted] = await this.db.asSystem((tx) =>
-      tx
-        .select({ id: platformPayments.id })
-        .from(platformPayments)
-        .where(and(eq(platformPayments.tenantId, s.tenantId), eq(platformPayments.kind, 'plan_start'), eq(platformPayments.status, 'success')))
-        .limit(1),
-    );
     const plans = await this.db.asSystem((tx) =>
       tx.select().from(platformPlans).where(eq(platformPlans.isActive, true)).orderBy(asc(platformPlans.sortOrder)),
     );
@@ -123,6 +119,9 @@ export class SaasBillingController {
         pendingPlanTier: t.pendingPlanTier,
         billingPeriodEnd: t.billingPeriodEnd?.toISOString() ?? null,
         trialEndsAt: t.trialEndsAt?.toISOString() ?? null,
+        /** The day the next bill comes, for the month used by then. */
+        nextBillAt: period.end.toISOString(),
+        periodStart: from.toISOString(),
         suspendedAt: t.suspendedAt?.toISOString() ?? null,
         scheduledPurgeAt: t.scheduledPurgeAt?.toISOString() ?? null,
         suspendedReason: t.suspendedReason,
@@ -178,10 +177,38 @@ export class SaasBillingController {
       ai,
       receiving,
       creditKes,
-      /** On the free trial and no plan paid yet: show "choose a plan and pay". */
-      canStartPlan: t.status === 'trial' && !planStarted,
       locked: t.status === 'suspended' || t.status === 'purge_scheduled',
     };
+  }
+
+  /** What the console shows on every page: a bill to pay, or the trial's last days. */
+  @RequirePermissions('billing.manage')
+  @Get('notice')
+  async notice(@CurrentStaff() s: StaffPrincipal) {
+    const { suspendAfterDays } = await this.receivingSvc.ensureRow();
+    return this.db.asSystem(async (tx) => {
+      const [t] = await tx.select().from(tenants).where(eq(tenants.id, s.tenantId)).limit(1);
+      if (!t) throw notFound('Tenant', 'TENANT_NOT_FOUND');
+      const [inv] = await tx
+        .select()
+        .from(platformInvoices)
+        .where(and(eq(platformInvoices.tenantId, s.tenantId), inArray(platformInvoices.status, ['open', 'overdue'])))
+        .orderBy(asc(platformInvoices.dueAt))
+        .limit(1);
+      return {
+        bill: inv
+          ? {
+              id: inv.id,
+              number: inv.number,
+              amountKes: inv.amountKes,
+              overdue: inv.dueAt < new Date(),
+              dueAt: inv.dueAt.toISOString(),
+              pauseAt: new Date(inv.dueAt.getTime() + suspendAfterDays * 86_400_000).toISOString(),
+            }
+          : null,
+        trial: t.status === 'trial' && t.trialEndsAt ? { endsAt: t.trialEndsAt.toISOString(), firstBillAt: billingPeriods(t).current.end.toISOString() } : null,
+      };
+    });
   }
 
   @RequirePermissions('billing.manage')
@@ -321,36 +348,6 @@ export class SaasBillingController {
     return this.payments.startCheckout(s, { kind: 'sms_credits', ...b });
   }
 
-  // ---- Starting a plan from the free trial: choose it and pay the first month now ----
-
-  /** How much the first month is, before choosing how to pay. */
-  @RequirePermissions('billing.manage')
-  @Get('plan/:tier/quote')
-  quotePlan(@CurrentStaff() s: StaffPrincipal, @Param('tier') raw: string) {
-    return this.payments.planAdvance(s.tenantId, parseTier(raw));
-  }
-
-  @RequirePermissions('billing.manage')
-  @Audit('saas.plan_checkout', 'platform_payment')
-  @Post('plan/:tier/checkout')
-  checkoutPlan(@CurrentStaff() s: StaffPrincipal, @Param('tier') raw: string) {
-    return this.payments.startCheckout(s, { kind: 'plan_start', planTier: parseTier(raw) });
-  }
-
-  @RequirePermissions('billing.manage')
-  @Audit('saas.plan_stk', 'platform_payment')
-  @Post('plan/:tier/stk')
-  stkPlan(@CurrentStaff() s: StaffPrincipal, @Param('tier') raw: string, @Body(zBody(z.object({ phone: zPhone }).strict())) b: { phone: string }) {
-    return this.payments.stk(s, { kind: 'plan_start', planTier: parseTier(raw) }, b.phone);
-  }
-
-  @RequirePermissions('billing.manage')
-  @Audit('saas.plan_claim', 'platform_payment')
-  @Post('plan/:tier/claim')
-  claimPlan(@CurrentStaff() s: StaffPrincipal, @Param('tier') raw: string, @Body(zBody(z.object(claimFields).strict())) b: Claim) {
-    return this.payments.claim(s, { kind: 'plan_start', planTier: parseTier(raw) }, b);
-  }
-
   // ---- Following one payment ----
 
   /** For the page waiting on an M-Pesa prompt or Paystack: checks with them when it is overdue. */
@@ -401,10 +398,4 @@ export class SaasBillingController {
       balanceSegments: bal.balanceSegments,
     };
   }
-}
-
-function parseTier(raw: string): TenantPlanTier {
-  const r = tier.safeParse(raw);
-  if (!r.success) throw badRequest('PLAN_UNAVAILABLE', 'That plan is not available');
-  return r.data;
 }

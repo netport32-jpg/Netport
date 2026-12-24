@@ -1,4 +1,4 @@
-import { computePlatformFeeKes, previousNairobiMonth, resolveTenantBilling } from './saas-billing.rules';
+import { billingPeriods, computePlatformFeeKes, resolveTenantBilling } from './saas-billing.rules';
 import type { PlatformBillingModel } from '../database/schema';
 
 describe('platform SaaS billing models', () => {
@@ -72,9 +72,42 @@ describe('platform SaaS billing models', () => {
     expect(r.overrideActive).toBe(true);
   });
 
-  it('returns a previous Nairobi month window', () => {
-    const { periodStart, periodEnd, label } = previousNairobiMonth(new Date('2026-11-23T12:00:00Z'));
-    expect(label).toBe('2026-10');
-    expect(periodEnd.getTime()).toBeGreaterThan(periodStart.getTime());
+  describe('an ISP\'s own billing dates', () => {
+    const at = (s: string) => new Date(`${s}:00+03:00`);
+    const isp = { createdAt: at('2027-01-01T10:20'), trialEndsAt: at('2027-01-15T10:20') };
+
+    it('joins 1 Jan, free until 15 Jan, first bill 15 Feb, then every month', () => {
+      expect(billingPeriods(isp, at('2027-01-10T09:00'))).toMatchObject({ completed: null, current: { end: at('2027-02-15T00:00') } });
+      expect(billingPeriods(isp, at('2027-02-14T23:59')).completed).toBeNull();
+      expect(billingPeriods(isp, at('2027-02-15T00:00')).completed).toEqual({
+        start: at('2027-01-15T00:00'),
+        end: at('2027-02-15T00:00'),
+        label: '2027-01-15 to 2027-02-14',
+        name: '15 Jan to 14 Feb 2027',
+      });
+      expect(billingPeriods(isp, at('2027-12-31T12:00')).completed?.label).toBe('2027-11-15 to 2027-12-14');
+      expect(billingPeriods(isp, at('2028-01-20T12:00')).completed?.name).toBe('15 Dec 2027 to 14 Jan 2028');
+    });
+
+    it('keeps to the end of short months without drifting or leaving gaps', () => {
+      const late = { createdAt: at('2027-01-17T08:00'), trialEndsAt: at('2027-01-31T08:00') };
+      const ends = ['2027-02-28', '2027-03-31', '2027-04-30', '2027-05-31'];
+      let before = at('2027-01-31T00:00');
+      for (const e of ends) {
+        const p = billingPeriods(late, at(`${e}T00:00`)).completed!;
+        expect(p.start).toEqual(before);
+        expect(p.end).toEqual(at(`${e}T00:00`));
+        before = p.end;
+      }
+    });
+
+    it('charges 3% of hotspot and KES 25 per PPPoE customer in one bill, KES 500 at least', () => {
+      const fee = (homeSubscribers: number, hotspotKes: number) =>
+        computePlatformFeeKes({ model: 'active_plus_hotspot', rateKes: 25, percentBps: 300, minimumKes: 500, activeSubscribers: 0, collectionsKes: 0, homeSubscribers, hotspotKes });
+      expect(fee(0, 100_000)).toBe(3000);
+      expect(fee(200, 0)).toBe(5000);
+      expect(fee(200, 100_000)).toBe(8000);
+      expect(fee(3, 1000)).toBe(500);
+    });
   });
 });

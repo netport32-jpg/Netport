@@ -761,8 +761,8 @@ export const ISP_DOC_GUIDES: DocGuide[] = [
   // ------------------------------------------------------------------ your NetPort account
   {
     slug: "billing-netport",
-    title: "Your plan, paying NetPort, and SMS & AI credits",
-    summary: "What happens after the free trial, how bills work, and topping up credits.",
+    title: "Your price, paying NetPort, and SMS & AI credits",
+    summary: "What happens after the free trial, what a month costs, how bills work, and topping up credits.",
     chapter: "netport",
     minutes: 6,
     updated: D,
@@ -772,23 +772,29 @@ export const ISP_DOC_GUIDES: DocGuide[] = [
         heading: "After the free trial",
         points: [
           "Your trial is 14 days with every feature and no customer limit.",
-          "When it ends you continue on the plan shown in Plan & billing (Starter unless you chose another). Starter covers up to 500 customers; above that, choose Growth or Pro.",
-          "The first bill comes on the 1st and covers only the days after your trial.",
+          "When it ends everything keeps working and there is nothing to pay that day. No card is needed at any point.",
+          "Your billing months start on the day the trial ends. Join on 1 January: free until 15 January, first bill on 15 February, then on the 15th of every month.",
         ],
       },
       {
-        heading: "Start a plan early",
-        steps: [
-          "Your NetPort account → Plan & billing. Pick a plan and press Pay and start.",
-          "Pay by M-Pesa prompt, on Paystack's page (card, M-Pesa or bank), or to our Paybill, Till or bank account.",
-          "Your trial days are kept, and what you paid comes off your first monthly bills.",
-        ],
-      },
-      {
-        heading: "Monthly bills",
+        heading: "What a month costs",
         points: [
-          "On the 1st, NetPort bills last month: home customers with an active package × your plan's price, plus the hotspot share, at least the plan's minimum.",
-          "If a bill stays unpaid past the grace period, the console is limited to billing until it's paid. Customers who are online stay online.",
+          "3% of your hotspot sales, plus KES 25 for each active PPPoE customer. If you sell both, it is one bill and each customer counts only once. Your own price is always shown in Plan & billing.",
+          "The least a month costs is KES 500. A month with no active customers and no sales isn't billed at all.",
+          "Active means the customer had a paid package at any time in that month. Hotspot sales are online payments; cash, vouchers and reseller sales don't count.",
+          "Every feature is included, with no limit on customers, routers or staff. More than 10,000 customers? Write to us for a price of your own.",
+        ],
+      },
+      {
+        heading: "Your monthly bill",
+        steps: [
+          "When your month ends we email you the bill and show it at the top of the console.",
+          "Open Your NetPort account → Plan & billing and pay by M-Pesa prompt, on Paystack's page (card, M-Pesa or bank), or to our Paybill, Till or bank account.",
+          "You have 7 days. We remind you 2 days before and on the day.",
+        ],
+        points: [
+          "If a bill is still unpaid 3 days after its due date, the console is limited to billing until it's paid. Customers who are online stay online.",
+          "After 30 more days unpaid, the workspace and its data are deleted. We warn you a week before and the day before. Paying brings everything back at once.",
         ],
       },
       {
@@ -830,7 +836,7 @@ export const ISP_DOC_GUIDES: DocGuide[] = [
   {
     slug: "owner-onboarding",
     title: "Onboarding a new ISP",
-    summary: "What to check and offer in an ISP's first two weeks, so the trial turns into a paid plan.",
+    summary: "What to check and offer in an ISP's first two weeks, so the trial turns into a paying customer.",
     chapter: "owner",
     audience: "owner",
     minutes: 10,
@@ -840,7 +846,7 @@ export const ISP_DOC_GUIDES: DocGuide[] = [
         heading: "The trial they're on",
         points: [
           "14 days, every feature, no customer limit (TRIAL_DAYS on the API; no TRIAL_SUBSCRIBER_CAP set). Trials started before 23 Dec 2026 keep their end date.",
-          "When it ends they continue on Starter (500 customers) unless they chose a plan. Check anyone above 500 customers before the 1st and move them to Growth.",
+          "When it ends they carry on by themselves with nothing to pay. The first bill is made a month later, on their own date. Above 10,000 customers, agree a price and set it on the ISP's page (Agreed price for this ISP).",
         ],
       },
       {
@@ -854,7 +860,7 @@ export const ISP_DOC_GUIDES: DocGuide[] = [
         heading: "Days 7–14",
         steps: [
           "Look for a first matched M-Pesa payment. An ISP that has seen one is far more likely to stay.",
-          "Remind them of the trial end date and which plan fits their customer count.",
+          "Remind them that nothing stops when the trial ends, and tell them the date of the first bill.",
         ],
       },
       {

@@ -69,7 +69,7 @@ return [
   const T=(f,g,l)=>say('answer',l,120,400,124,{from:A+D*f,to:A+D*g,hold:A+D*g})(t);
   T(0,.27,['NetPort','*answers* on','*your* WhatsApp.']);T(.27,.47,['Checks','her *account.*']);T(.47,.74,['Helps her','*pay.*']);T(.74,1,['English.','Swahili.','*Even* *Sheng.*']);
   say('hand',['She wants','a person?','*Your* *team*','steps in.'],120,340,118)(t);
-  al(P(t,A+.3,A+.8),()=>foot('Example chat. The WhatsApp assistant is part of the Pro plan and the free trial.','#aab2b8'))}],
+  al(P(t,A+.3,A+.8),()=>foot('Example chat.','#aab2b8'))}],
 
 /* 3. the team: each person's own doors */
 ['staff','log',t=>{const a=S.staff.s,c=S.cant.s,l=S.log.s;paper();const away=io(P(t,l-.2,l+.5));

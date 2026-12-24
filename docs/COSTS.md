@@ -10,7 +10,7 @@ Prices checked in December 2026 from the providers' pages or, where marked, from
 | **2. Pilot** | 1–3 ISPs trying it, mostly free | **about KES 4,500** | Same |
 | **3. Production** | First paying ISPs | **about KES 11,000–14,000** | ODPC registration KES 8,000; SMS sender ID about KES 8,700 |
 
-**Break-even in production:** about 12 ISPs on the Starter minimum (KES 1,000 each), or 2 ISPs with 300 home customers each (300 × KES 25 = KES 7,500 each). SMS credits and AI credits are resold with a markup, so they pay for themselves.
+**Break-even in production:** about 24 ISPs on the monthly minimum (KES 500 each), or 2 ISPs with 300 home customers each (300 × KES 25 = KES 7,500 each). SMS credits and AI credits are resold with a markup, so they pay for themselves.
 
 ---
 

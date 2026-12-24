@@ -91,6 +91,29 @@ const PUBLIC_ROUTES = new Set([
   // Android app (src/twa): build manifest and app-link proof. Branding and certificate fingerprints only, no secrets.
   'GET /public/twa/:file',
   'GET /.well-known/assetlinks.json',
+  'POST /webhooks/whatsapp/d360/:token', // per-connection secret address (360dialog doesn't sign)
+  'POST /webhooks/whatsapp/twilio/:token', // secret address and Twilio signature
+  // Public API: ApiKeyGuard on the whole controller, then per-key scopes and limits (src/developer).
+  'GET /v1/me',
+  'GET /v1/customers',
+  'POST /v1/customers',
+  'GET /v1/customers/:id',
+  'PATCH /v1/customers/:id',
+  'GET /v1/plans',
+  'GET /v1/payments',
+  'POST /v1/payments',
+  'GET /v1/invoices',
+  'GET /v1/tickets',
+  'POST /v1/tickets',
+  // Other payment gateways: only ask the provider again; webhooks use a secret address (src/payments/gateways).
+  'POST /public/checkout/:id/verify',
+  'POST /webhooks/gateways/:token',
+  'GET /webhooks/gateways/:token',
+  // Public text and the browser push public key.
+  'GET /public/legal',
+  'GET /me/notifications/push-key',
+  // NetPort's own prices for the website.
+  'GET /public/pricing',
   // Hub-only (FreeRADIUS rlm_rest), authenticated by HUB_API_TOKEN.
   'GET /radius/client',
   'POST /radius/authorize',

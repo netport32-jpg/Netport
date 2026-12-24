@@ -97,7 +97,7 @@ services:
       - key: SIGNUP_ENABLED
         value: "true"
       - key: TRIAL_DAYS
-        value: "30"
+        value: "14"
 
   - type: keyvalue
     name: netport-kv

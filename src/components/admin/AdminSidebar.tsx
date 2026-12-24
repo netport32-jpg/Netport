@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { billNoticeQuery } from "@/components/admin/billing/BillNotice";
 import { ChevronRight, LogOut, Star } from "lucide-react";
 import {
   Sidebar, SidebarContent, SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarMenu, SidebarMenuButton, SidebarMenuItem,
@@ -29,6 +30,7 @@ const COUNT_LABEL: Record<string, string> = {
   "/admin/payments": "payments to approve",
   "/admin/incidents": "open outages",
   "/admin/jobs": "new jobs for you",
+  "/admin/billing": "NetPort bill to pay",
 };
 
 /** A count on a menu link or section. The section shows the total of its links, so nothing hides behind a closed menu. */
@@ -74,7 +76,9 @@ export function AdminSidebar() {
     onError: () => void qc.invalidateQueries({ queryKey: ["nav-pins"] }),
   });
   const counts = useNavCounts(permissionsReady && !!session && !session.support);
-  const countOf = (to: string) => counts[to] ?? 0;
+  const canPay = permissionsReady && !!session && !session.support && can("billing.manage");
+  const bill = useQuery({ ...billNoticeQuery, enabled: canPay }).data?.bill;
+  const countOf = (to: string) => counts[to] ?? (to === "/admin/billing" && bill ? 1 : 0);
   const sectionCount = (items: NavLink[]) => items.reduce((n, l) => n + countOf(l.to), 0);
   const pinned = pins.map((to) => ALL_NAV_LINKS.find((l) => l.to === to)).filter((l): l is NavLink => !!l && allowed(l));
   const canPin = !!session && !session.support;

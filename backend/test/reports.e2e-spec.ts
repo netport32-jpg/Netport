@@ -72,6 +72,12 @@ describe('Reports (e2e)', () => {
     expect(who.body).toEqual({ code, name: 'Owner', department: 'Management' });
     await ctx.http().get('/me/staff/ZZZZZZ').set(auth(token)).expect(404);
 
+    // Resolved tickets and finished jobs count for whoever did them, and only a rating from someone they served counts.
+    await ctx.admin.query(
+      `insert into tickets (tenant_id, customer_id, subject, description, status, assigned_to_id, created_at, resolved_at, sla_due_at)
+       values ($1, $2, 'Slow', 'Slow at night', 'resolved', $3, now() - interval '5 hours', now() - interval '1 hour', now())`,
+      [a.tenantId, c.id, ownerId],
+    );
     await ctx.http().post('/me/feedback').set(auth(token)).send({ subjectType: 'staff', staffCode: code, rating: 5, comment: 'Fixed it in minutes' }).expect(201);
     expect((await ctx.http().post('/me/feedback').set(auth(token)).send({ subjectType: 'staff', staffCode: code, rating: 1 }).expect(409)).body.error).toBe('ALREADY_RATED');
 
@@ -80,12 +86,6 @@ describe('Reports (e2e)', () => {
     const tb = await subscriberLogin(ctx, b, cb.phone);
     await ctx.http().get(`/me/staff/${code}`).set(auth(tb)).expect(404);
 
-    // Resolved tickets and finished jobs count for whoever did them.
-    await ctx.admin.query(
-      `insert into tickets (tenant_id, customer_id, subject, description, status, assigned_to_id, created_at, resolved_at, sla_due_at)
-       values ($1, $2, 'Slow', 'Slow at night', 'resolved', $3, now() - interval '5 hours', now() - interval '1 hour', now())`,
-      [a.tenantId, c.id, ownerId],
-    );
     await ctx.admin.query(
       `insert into jobs (tenant_id, number, type, status, title, customer_id, assignee_id, completed_at)
        values ($1, 9001, 'install', 'done', 'New install', $2, $3, now())`,

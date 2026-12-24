@@ -13,6 +13,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { adminApi } from "@/lib/admin-api";
 import { cn } from "@/lib/utils";
 import { LimitBanner } from "@/components/admin/PlanLimits";
+import { BillNotice } from "@/components/admin/billing/BillNotice";
 import { SupportActiveBanner, SupportSessionBanner } from "@/components/admin/SupportAccess";
 import { WhatsNewBanner, WhatsNewButton } from "@/components/shared/WhatsNew";
 import { PwaInstallBanner } from "@/components/shared/PwaInstallBanner";
@@ -122,6 +123,7 @@ export function AdminLayout() {
             </div>
           )}
 
+          {permissionsReady && can("billing.manage") && !saasLocked && !onBilling && !session?.support && <BillNotice />}
           {permissionsReady && can("billing.manage") && !saasLocked && !onBilling && <LimitBanner />}
           {!session?.support && location.pathname !== "/admin/whats-new" && <WhatsNewBanner to="/admin/whats-new" />}
 

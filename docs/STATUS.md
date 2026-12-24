@@ -95,7 +95,7 @@ App: `http://localhost:8080` · API: `http://localhost:3000/health`.
 
 | Area | Status |
 | --- | --- |
-| **Prices** | Starter / Growth / Pro per active home customer + hotspot share, with monthly minimums (migration 0026). See [PRICING_UNIT_ECONOMICS.md](./PRICING_UNIT_ECONOMICS.md). |
+| **Prices** | One price: 3% of hotspot sales + KES 25 per active PPPoE customer, at least KES 500, billed monthly after use on each ISP's own date (migration 0044). See [SAAS_BILLING.md](./SAAS_BILLING.md). |
 | **Landing page** | For ISP owners only: **Log in** and **Start free** in the header, one payment followed from M-Pesa to the router over a photo of Nairobi, the jobs NetPort takes over, real screenshots, what happens when things break, moving over, pricing calculator, security, questions. No staff or customer links. |
 | **Theme** | Ink and patch-cord yellow, Archivo and IBM Plex Mono self-hosted, no gradients. ISP colour replaces ink in its portal and console; the customer app shows the ISP's logo, never NetPort's. See [DESIGN_SYSTEM.md](./DESIGN_SYSTEM.md). |
 | **Website install** | Install page `/install`, banner or button script, ready code for 22 kinds of website. See [PWA_EMBED.md](./PWA_EMBED.md). |

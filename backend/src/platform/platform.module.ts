@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { PlatformController } from './platform.controller';
 import { PlatformService } from './platform.service';
+import { PublicPricingController } from './public-pricing.controller';
 import { PlatformReceivingService } from './platform-receiving.service';
 import { PlatformPaymentsService } from './platform-payments.service';
 import { PlatformLifecycleService } from './platform-lifecycle.service';
@@ -14,7 +15,7 @@ import { PlatformResaleController } from './platform-resale.controller';
 import { PlatformInsightsService } from './platform-insights.service';
 
 @Module({
-  controllers: [PlatformController, SaasBillingController, PlatformPaystackWebhookController, PlatformResaleController],
+  controllers: [PublicPricingController, PlatformController, SaasBillingController, PlatformPaystackWebhookController, PlatformResaleController],
   providers: [RetentionService, SaasInvoicingService, SaasOpsService, PlatformService, PlatformReceivingService, PlatformPaymentsService, PlatformLifecycleService, AssistantCreditsService, PlatformInsightsService],
   exports: [RetentionService, SaasInvoicingService, SaasOpsService, PlatformService, PlatformReceivingService, PlatformPaymentsService, PlatformLifecycleService],
 })

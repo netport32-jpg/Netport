@@ -6,15 +6,19 @@ How NetPort (platform owner) bills ISPs for the product, collects payment on the
 
 | Decision | Choice |
 | --- | --- |
-| **Plan model** | Three tiers on `platform_plans` (December 2026, migration 0026): **Starter** KES 25 per active home customer + 2.5% of hotspot sales, at least KES 1,000, up to 500 customers / 3 routers / 3 staff / 1 site; **Growth** KES 20 (KES 15 above 1,500) + 2%, at least KES 5,000, no limits; **Pro** (id `scale`) KES 25 (KES 20 above 1,500) + 2%, at least KES 15,000, every feature. Model `active_plus_hotspot`; columns `minimum_kes`, `volume_from`, `volume_rate_kes`. Hotspot share counts only M-Pesa and Paystack hotspot payments, never cash, vouchers or reseller sales, and is **invoiced separately**: never a skim of the ISP's Paybill. An agreed per-ISP rate drops the volume price but keeps the minimum. `enterprise` is inactive. Prices exclude 16% VAT. Older models (`flat_monthly`, `per_active_subscriber`, `percent_of_collections`) still work for overrides. |
+| **Price** | One standard price for everyone (`platform_plans.id = 'starter'`, shown as **NetPort**; migration 0044, 24 December 2026): **3% of hotspot sales + KES 25 per active PPPoE customer**, at least **KES 500** in a month with any activity. Every feature, no limits. Model `active_plus_hotspot`. Hotspot sales are online payments for hotspot packages (M-Pesa, Paystack and the other online gateways), never cash, vouchers or reseller sales. A customer is counted one way only. The share is **invoiced separately**, never skimmed from the ISP's Paybill. ISPs above 10,000 customers: agree a price and set it on the ISP's page (*Agreed price for this ISP*); the minimum still applies. `enterprise` is the *Custom* plan; `growth` and `scale` are switched off. Prices exclude VAT. |
+| **Changing the price** | *Platform → Prices*. It applies from each ISP's next bill. The website reads it from `GET /public/pricing`; `DEFAULT_PRICING` in `src/config/pricing.ts` is only what shows until that loads. The KES 500 minimum is left off the price cards on purpose; it is in the terms, Help and the ISP's billing page. |
+| **Nothing upfront** | 14 days free (`TRIAL_DAYS`), no card. The tick after `trial_ends_at` turns the ISP `active` and emails them that nothing is due. |
+| **Billing date** | Each ISP's months start on the day its trial ended. Joins 1 Jan → free until 15 Jan → first bill 15 Feb for 15 Jan–14 Feb → then the 15th of each month (the 31st becomes the last day of short months). `billingPeriods` in `saas-billing.rules.ts`. |
 | **Plan change** | **Upgrade immediate**; **downgrade deferred** to `billing_period_end` via `pending_plan_tier`. |
 | **Payment** | Recommended: **Pay online with Paystack** (card, M-Pesa, Apple Pay, bank) from *Billing → Plan & payments* → `POST /saas-billing/invoices/:id/checkout` opens Paystack's page; the ISP returns to `?paystack=<ref>` and `POST /saas-billing/checkout/:reference/confirm` verifies with Paystack; the signed webhook `POST /webhooks/paystack-platform` (signed with the platform secret key) confirms it even if the ISP closes the tab; both paths re-check the transaction with Paystack before marking the invoice paid. The key lives encrypted in *Platform → Receiving* (migration 0028). Also: **instructions + claim**. Optional **STK to platform Till** when receiving settings have Daraja passkey (+ env or own-app keys). Same Till/bank for SaaS invoices **and** SMS credit purchases. |
-| **Starting a plan (Dec 2026)** | A trial ISP picks a plan in *Billing → Plan & payments* and pays the **first month in advance**: `max(plan minimum, home customers today × rate)`, no hotspot share. `GET /saas-billing/plan/:tier/quote`, then `POST .../plan/:tier/checkout` (Paystack, reference `np_pln_…`), `.../stk` (M-Pesa prompt) or `.../claim` (Paybill/Till/bank code). Payment kind `plan_start`, tier in `raw.planTier`. On success: a paid invoice with `billing_basis.kind = 'advance'`, tenant `active` on that tier, `billing_period_end = max(now, trial end) + 1 month` (trial days kept). Once per ISP (`PLAN_ALREADY_STARTED`); only from trial (`ALREADY_ON_PLAN`). |
+| **Starting a plan** | Removed on 24 December 2026: nobody pays a first month in advance. A `plan_start` payment made before that still settles into credit. |
 | **Advance credit** | Not stored: credit = paid advance invoices − `credit_applied_kes` on non-void invoices. `invoiceMonth` takes it off the month's gross; fully covered → invoice `paid`, reference `ADVANCE`, no review needed. Voiding a bill gives its credit back. |
 | **Receipt codes** | Only for reconciliation. Online payments (STK, Paystack) confirm by themselves: `GET /saas-billing/payments/:id` follows one (queries Daraja STK status after 25 s; re-verifies Paystack). If it never shows: `POST /saas-billing/payments/:id/claim {reference}` → `pending_approval` for the platform owner. Manual Paybill/Till/bank payments use `claim`. A code is accepted once (`REFERENCE_ALREADY_USED`, unique `(provider, provider_receipt)`). |
 | **SMS top-up** | By amount: `amountKes` (at least KES 50, `TOPUP_TOO_SMALL`) buys `floor(amount ÷ price per segment)`; `segments` still accepted. Exactly one of the two. Page: *Billing → SMS credits*. |
 | **On pay success** | Invoice → paid; tenant → `active`; `billing_period_end` extended ~1 month; purge cleared. SMS claims credit `tenant_message_balances`. |
-| **Grace** | Default **14 days** after suspension (`suspension_grace_days`: 7 \| 14 \| 30 on receiving settings). |
+| **Due and late** | 7 days to pay. Emails: the bill, 2 days before the due date, on the day, when late, when paused, and 7 days and 1 day before deletion (`platform_invoices.reminder_stage` keeps reminders to one each). The console shows the bill on every page to staff who can pay (`GET /saas-billing/notice`). Paused 3 days after the due date (`suspend_after_days`). |
+| **Grace** | Default **30 days** after suspension (`suspension_grace_days`: 7 \| 14 \| 30 on receiving settings). |
 | **Purge** | After grace: `purge_scheduled` → hard delete tenant row (cascades). Irreversible. Owner can extend grace / cancel purge. |
 
 ## Status enum & gates
@@ -39,19 +43,22 @@ trial → active → past_due → suspended → purge_scheduled → cancelled (d
 
 1. Apply deferred plan downgrades  
 2. Mark open invoices past `due_at` → `overdue`; tenants `active` → `past_due`  
-3. Suspend after `suspend_after_days` overdue (default 0 = next tick); set `scheduled_purge_at = now + grace`  
-4. Mark `purge_scheduled` when purge time hits; email final notice  
+3. Suspend after `suspend_after_days` overdue (default 3); set `scheduled_purge_at = now + grace`  
+4. Warn 7 days and 1 day before `scheduled_purge_at`; mark `purge_scheduled` when it is reached  
 5. Hard-purge due tenants (revoke sessions, `DELETE` tenant — cascades)  
-6. From the 1st of the month (Nairobi): one invoice per ISP for last month, see below  
+6. Turn finished trials `active`; bill every ISP whose month has ended, then send due reminders  
 
 Dunning rules (email/SMS) remain on **Platform → Billing**.
 
-### Month-end invoices (S10)
+### Monthly bills
 
-- Created as **drafts** while *Wait for my approval each month* is on (the default). The ISP can't see or pay a draft; the 7 days to pay start when it is sent. Platform → Billing lists them with how each amount was worked out: change, cancel or send them together.
-- A month on free trial isn't billed. An ISP that joined or left its trial mid-month pays a flat fee only for the days after.
-- An ISP is invoiced once per month, even if two workers run at once. An invoice someone cancelled stays cancelled unless you press *Create last month's invoices*.
-- If another invoice already covers part of the month, the new one is always a draft, with a warning.
+- A month is counted **once**, right after it ends, and `tenants.billed_through` remembers it. Counting later would include customers who left before the month and have since come back, because a subscription keeps its first start date.
+- No active customers and no sales in the month: no bill. (An agreed flat fee is always billed.)
+- One ISP's failure is logged and tried again on the next tick; it doesn't stop the others. Two workers can't bill the same ISP twice (advisory lock).
+- Bills go out by themselves. With *Wait for my approval before bills go out* (Platform → Billing) they wait as **drafts** the ISP can't see, and the 7 days start when you send them.
+- A cancelled bill stays cancelled unless you press *Create bills that are due*.
+- If a manual invoice already covers part of the month, the new one is a draft, with a warning.
+- Money paid ahead is taken off first; a bill it covers in full is marked paid.
 
 ### Limits and features (S10)
 
@@ -59,7 +66,7 @@ Dunning rules (email/SMS) remain on **Platform → Billing**.
 
 - A limit only stops **adding**. Payments, renewals and reconnects are never blocked, and losing a feature never switches off what customers already use.
 - From 10 upwards there is 10% of slack; smaller limits are exact. The owner gets one email when a limit is nearly full.
-- Free trial: every feature, up to `TRIAL_SUBSCRIBER_CAP` (50) active subscribers.
+- Free trial: every feature, as many customers as they have (unless `TRIAL_SUBSCRIBER_CAP` is set).
 
 ### Usage and health (S10)
 
@@ -80,17 +87,18 @@ Migration: `backend/drizzle/0009_saas_owner_billing.sql`.
 | --- | --- |
 | ISP staff | `GET /entitlements` (plan, limits, features) |
 | Platform | `POST /platform/billing/generate-monthly\|approve`, `PATCH /platform/invoices/:id` (drafts), `GET /platform/health`, `GET /platform/tenants/:id/usage`, `PUT /platform/tenants/:id/entitlements` |
-| ISP staff | `GET/POST /saas-billing/**` (summary, claim, STK, plan change, SMS); plan start `GET plan/:tier/quote`, `POST plan/:tier/checkout\|stk\|claim`; follow a payment `GET payments/:id`, reconcile `POST payments/:id/claim` |
+| ISP staff | `GET/POST /saas-billing/**` (summary, notice, claim, STK, SMS); follow a payment `GET payments/:id`, reconcile `POST payments/:id/claim` |
 | Platform | `GET/PUT /platform/receiving`, `GET/POST /platform/payments/:id/approve\|reject`, `POST /platform/billing/lifecycle/run`, invoices mark-paid |
 | Webhook | `POST /webhooks/lnm/platform/stk/:token` |
 
 ## UI
 
-- **Admin → Billing → Plan & payments** (`/admin/billing`) — start a plan, pay bills (M-Pesa prompt, Paystack, or Paybill/Till/bank + code), change plan, receipts  
+- **Admin → Billing → Plan & payments** (`/admin/billing`) — price, next bill date, this month so far, pay bills (M-Pesa prompt, Paystack, or Paybill/Till/bank + code), receipts  
 - **Admin → Billing → SMS credits** (`/admin/billing/sms`) — top up by amount, recent top-ups  
 - **Platform → Receiving** — Till/bank + grace  
 - **Platform → Billing** — invoices, claims queue, lifecycle run  
-- **Platform → Plans / Messaging** — catalogue + manual SMS grant  
+- **Platform → Prices** — hotspot %, PPPoE rate, minimum; limits and features  
+- **Platform → Messaging** — manual SMS grant  
 
 ## ENV (optional)
 
@@ -102,8 +110,8 @@ Prefer DB receiving config. Optional fallback for STK consumer key/secret:
 
 ## Test plan (happy path)
 
-1. Platform → Receiving: enable Till, set shortcode, instructions (or STK + passkey). Set grace 14.  
-2. Platform → Plans: confirm Starter price.  
+1. Platform → Receiving: enable Till, set shortcode, instructions (or STK + passkey). Set 3 days before pausing, 30 before deletion.  
+2. Platform → Prices: confirm the standard prices.  
 3. Platform → Billing: generate / create invoice for a trial/active tenant.  
 4. Admin → Billing (as ISP): see invoice + Till instructions; submit claim **or** STK.  
 5. Platform → Billing: approve claim (or wait for STK callback) → tenant `active`, `billing_period_end` set.  

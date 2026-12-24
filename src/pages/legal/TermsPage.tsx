@@ -1,7 +1,8 @@
 import { Link } from "react-router-dom";
 import { LegalLayout } from "@/components/landing/LegalLayout";
 import { SITE } from "@/config/site";
-import { TRIAL } from "@/config/pricing";
+import { TRIAL, formatBps, formatKes } from "@/config/pricing";
+import { usePublicPricing } from "@/config/usePublicPricing";
 
 const TOC: [string, string][] = [
   ["agreement", "This agreement"],
@@ -28,16 +29,17 @@ const TOC: [string, string][] = [
 
 /** Terms of service for ISPs (business customers), including the data processing terms. */
 export default function TermsPage() {
+  const price = usePublicPricing();
   return (
     <LegalLayout
       title="Terms of service"
-      updated="23 December 2026"
+      updated="24 December 2026"
       toc={TOC}
       intro="The agreement between NetPort and the internet provider that uses it. Your customers' agreement for internet service is with you, not with us."
       summary={
         <>
           <ul>
-            <li>NetPort is software for internet service providers. The first {TRIAL.days} days are free; after that you pay monthly and can cancel at the end of any month.</li>
+            <li>NetPort is software for internet service providers. The first {TRIAL.days} days are free; after that you get one bill a month for what you used, and can cancel at the end of any month.</li>
             <li>Your customers pay into your own M-Pesa, bank or card account. NetPort is not a bank or payment service provider and never holds that money.</li>
             <li>You own your data and can export it at any time. We process your customers' data only on your instructions.</li>
             <li>You remain responsible for your licences, your network and your relationship with your customers.</li>
@@ -160,16 +162,22 @@ export default function TermsPage() {
       <ul>
         <li>New workspaces get a {TRIAL.days}-day free trial with every feature and no limit on customers. No payment details are needed to start. Trials that began before 23 December 2026 keep the end date they started with.</li>
         <li>
-          When the trial ends, your workspace continues on the plan shown in <em>Billing → Plan &amp; payments</em> (Starter unless you chose
-          another). We invoice monthly in Kenyan shillings on the 1st; the first invoice covers only the days after your trial. Prices are shown
-          before VAT where VAT applies.
+          When the trial ends, your workspace carries on without any payment that day. Your billing months start on the date the trial ended, and
+          each bill comes at the end of one, for the month just used. For example: join on 1 January, free until 15 January, first bill on
+          15 February, then on the 15th of every month.
+        </li>
+        <li>
+          A bill is {formatBps(price.hotspotPercentBps)} of the hotspot sales paid to you online, plus {formatKes(price.pppoeRateKes)} for each PPPoE customer who had a
+          paid package at any time in that month. A month with any active customer or sale costs at least {formatKes(price.minimumKes)}; a month with none is not
+          billed. Cash, vouchers and reseller sales do not count as hotspot sales. ISPs with more than 10,000 customers can agree a different price
+          with us in writing. SMS and assistant credit are bought separately, in advance. Prices are in Kenyan shillings, before VAT where VAT applies.
         </li>
         <li>If you do not want to continue, export your data before the trial ends and stop using NetPort. You are not charged for the trial itself.</li>
         <li>
-          Invoices are due by the date shown on them, and we send reminders. If an invoice is still unpaid after the grace period shown in your console,
+          Bills are due 7 days after they are sent, by the date shown on them, and we send reminders. If a bill is still unpaid 3 days after that date,
           we may suspend the workspace: your staff can then only open billing to pay, and your customers can't sign in to the app until it is restored.
-          Suspension does not disconnect customers who are already online. If it stays unpaid, we tell you the date after which the workspace
-          and its data will be deleted, and we send at least two reminders before that date. Paying restores access straight away.
+          Suspension does not disconnect customers who are already online. If it stays unpaid for 30 more days,
+          the workspace and its data are deleted; we send at least two warnings before that date. Paying restores access straight away.
         </li>
         <li>We give at least 30 days' notice of any price increase. Fees already paid are not refundable, except where these terms or the law say otherwise.</li>
       </ul>

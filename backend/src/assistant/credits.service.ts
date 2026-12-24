@@ -112,9 +112,9 @@ export class AssistantCreditsService {
   }
 
   /** Platform owner adds (or claws back) credits; every change is in the ledger. */
-  async adjust(tenantId: string, credits: number, reason: AssistantLedgerReason, by: string | null, note?: string) {
+  async adjust(tenantId: string, credits: number, reason: AssistantLedgerReason, by: string | null, note?: string, within?: Tx) {
     if (!Number.isInteger(credits) || credits === 0) throw badRequest('INVALID_CREDITS', 'Credits must be a non-zero whole number');
-    return this.db.withTenant(tenantId, async (tx) => {
+    const change = async (tx: Tx) => {
       await this.ensure(tx, tenantId);
       const [b] = await tx
         .update(assistantBalances)
@@ -126,7 +126,8 @@ export class AssistantCreditsService {
         .returning();
       await tx.insert(assistantLedger).values({ tenantId, reason, credits, balanceAfter: b.balanceCredits, note: note ?? null, createdById: by });
       return { balanceCredits: b.balanceCredits };
-    });
+    };
+    return within ? change(within) : this.db.withTenant(tenantId, change);
   }
 
   ledger(tenantId: string, limit = 50) {

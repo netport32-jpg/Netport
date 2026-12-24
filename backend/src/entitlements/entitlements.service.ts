@@ -48,7 +48,7 @@ export class EntitlementsService {
     const used = (await this.usage(tx, tenantId))[what];
     if (n <= roomLeft(used, limit)) return;
     const plan = e.trial ? 'The free trial' : `The ${e.planName} plan`;
-    const next = e.trial ? 'Contact NetPort support to go live or raise the limit.' : 'Choose a bigger plan under Billing to add more.';
+    const next = 'Contact NetPort support to raise the limit.';
     const adding = n > 1 ? ` This would add ${n} more.` : '';
     throw new AppError(
       HttpStatus.FORBIDDEN,
@@ -64,7 +64,7 @@ export class EntitlementsService {
 
   async assertFeature(tenantId: string, feature: FeatureKey): Promise<void> {
     if (await this.has(tenantId, feature)) return;
-    throw new AppError(HttpStatus.FORBIDDEN, 'FEATURE_NOT_IN_PLAN', `${FEATURES[feature]} is not part of your NetPort plan. Choose a plan that includes it under Billing.`, { feature });
+    throw new AppError(HttpStatus.FORBIDDEN, 'FEATURE_NOT_IN_PLAN', `${FEATURES[feature]} is not part of your NetPort plan. Contact NetPort support to add it.`, { feature });
   }
 
   /** Everything the console needs: plan, features, and each limit with how close it is. */

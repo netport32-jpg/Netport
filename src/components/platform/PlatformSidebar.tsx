@@ -33,7 +33,7 @@ const GROUPS: { label: string; items: Item[] }[] = [
     items: [
       { to: "/platform/billing", label: "SaaS billing", icon: Receipt },
       { to: "/platform/receiving", label: "Receiving", icon: Landmark },
-      { to: "/platform/plans", label: "Subscription plans", icon: Package },
+      { to: "/platform/plans", label: "Prices", icon: Package },
     ],
   },
   {
@@ -140,7 +140,7 @@ export function PlatformSidebar() {
             </div>
             <div className="min-w-0 flex-1">
               <p className="truncate text-xs font-semibold text-sidebar-foreground">{session?.user.fullName}</p>
-              <p className="truncate text-[10px] text-sidebar-foreground/75">{ROLE_LABEL[session?.platformRole ?? "owner"]} · {session?.user.email}</p>
+              <p className="truncate text-[10px] text-sidebar-foreground/75">{ROLE_LABEL[session?.platformRole ?? "owner"]} Â· {session?.user.email}</p>
             </div>
             <Button variant="ghost" size="icon" onClick={handleLogout} className="h-7 w-7 text-sidebar-foreground">
               <LogOut className="h-3.5 w-3.5" />
