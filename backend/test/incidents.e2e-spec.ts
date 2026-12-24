@@ -95,10 +95,17 @@ describe('Incident engine (e2e)', () => {
     expect(portal.body.notice?.message).toMatch(/Kasarani/);
 
     // Lapsed during the outage: not cut off; someone not affected is.
-    await ctx.admin.query(`update subscriptions set expires_at = now() - interval '2 days' where customer_id in ($1, $2)`, [x.customer.id, bystander.id]);
-    await ctx.app.get(BillingCycleProcessor).handle('tenant-cycle', { tenantId: a.tenantId });
-    const subs = await ctx.admin.query(`select customer_id, status from subscriptions where customer_id in ($1, $2)`, [x.customer.id, bystander.id]);
-    const status = Object.fromEntries(subs.rows.map((r: { customer_id: string; status: string }) => [r.customer_id, r.status]));
+    await ctx.admin.query(`update subscriptions set expires_at = now() - interval '3 days' where customer_id in ($1, $2)`, [x.customer.id, bystander.id]);
+    // Fixed times of day: monthly packages are never cut off between 21:00 and 07:00 Nairobi, whenever this test runs.
+    const cycleAt = async (utcHour: number) => {
+      const now = new Date();
+      now.setUTCHours(utcHour, 0, 0, 0);
+      await ctx.app.get(BillingCycleProcessor).runTenant(a.tenantId, now);
+      const subs = await ctx.admin.query(`select customer_id, status from subscriptions where customer_id in ($1, $2)`, [x.customer.id, bystander.id]);
+      return Object.fromEntries(subs.rows.map((r: { customer_id: string; status: string }) => [r.customer_id, r.status])) as Record<string, string>;
+    };
+    expect((await cycleAt(19))[bystander.id]).toBe('active'); // 22:00 in Nairobi
+    const status = await cycleAt(9); // noon
     expect(status[x.customer.id]).toBe('active');
     expect(status[bystander.id]).toBe('expired');
 
