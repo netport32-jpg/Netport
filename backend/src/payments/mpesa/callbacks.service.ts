@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { and, desc, eq, gte, inArray, isNotNull, isNull, lt, ne, sql } from 'drizzle-orm';
 import { DatabaseService, type Tx } from '../../database/database.service';
 import { customers, mpesaCallbacks, payments, tenantCollectionAccounts } from '../../database/schema';
+import { AlertsService } from '../../alerts/alerts.service';
 import { AuditService } from '../../audit/audit.service';
 import { PaymentLedger, type ConfirmOutcome } from '../payment-ledger.service';
 import { ResellersService } from '../../resale/resellers.service';
@@ -65,6 +66,7 @@ export class MpesaCallbacksService {
     private readonly ledger: PaymentLedger,
     private readonly audit: AuditService,
     private readonly resellers: ResellersService,
+    private readonly alerts: AlertsService,
   ) {}
 
   private anomalies = { since: 0, count: 0 };
@@ -352,6 +354,7 @@ export class MpesaCallbacksService {
         .limit(200),
     );
     let recovered = 0;
+    const abandoned: typeof rows = [];
     for (const row of rows) {
       const account = await this.db.asSystem(async (tx) => {
         await tx.update(mpesaCallbacks).set({ attempts: row.attempts + 1 }).where(eq(mpesaCallbacks.id, row.id));
@@ -367,6 +370,17 @@ export class MpesaCallbacksService {
           ? await this.applyStk(account, row.payload, row.id)
           : await this.applyConfirmation(account, row.payload, row.id);
       if (result === 'accepted') recovered++;
+      if (result === 'error' && row.attempts + 1 >= RETRY_MAX_ATTEMPTS) abandoned.push(row);
+    }
+    if (abandoned.length) {
+      await this.alerts.notify({
+        kind: 'payments.callback_abandoned',
+        title: `${abandoned.length} M-Pesa payment message(s) could not be processed`,
+        body: `NetPort tried ${RETRY_MAX_ATTEMPTS} times and has stopped. A customer may have paid without being credited. Look up these rows in mpesa_callbacks, fix the cause, then set attempts back to 0 within ${RETRY_WINDOW_MS / 86_400_000} days of the payment to try again.`,
+        severity: 'critical',
+        everyTime: true,
+        metadata: { callbackIds: abandoned.map((r) => r.id), tenantIds: [...new Set(abandoned.map((r) => r.tenantId))] },
+      });
     }
     if (rows.length) this.logger.warn({ retried: rows.length, recovered }, 'Processed unfinished M-Pesa callbacks');
     return { retried: rows.length, recovered };

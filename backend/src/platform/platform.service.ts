@@ -26,6 +26,7 @@ import { MessagingService } from '../messaging/messaging.service';
 import { ProvisioningService } from '../tenancy/provisioning.service';
 import { env } from '../config/env';
 import type { EntitlementOverrides, FeatureKey } from '../entitlements/entitlements';
+import { eraseDate } from './platform-lifecycle.service';
 import { SaasInvoicingService } from './saas-invoicing.service';
 import { billingPeriods, computePlatformFeeKes, resolveTenantBilling, toPlatformInvoiceDto, toPlatformPlanDto } from './saas-billing.rules';
 
@@ -236,7 +237,7 @@ export class PlatformService {
         emailVerified: !!t.emailVerifiedAt,
         suspendedReason: t.suspendedReason ?? undefined,
         suspendedAt: t.suspendedAt?.toISOString(),
-        scheduledPurgeAt: t.scheduledPurgeAt?.toISOString(),
+        scheduledPurgeAt: eraseDate(t.scheduledPurgeAt)?.toISOString(),
         createdAt: t.createdAt.toISOString(),
         deletedAt: t.deletedAt?.toISOString(),
         notes: t.notes ?? undefined,
@@ -386,7 +387,7 @@ export class PlatformService {
     return this.getTenant(id);
   }
 
-  /** Closes the ISP at once. It can be restored for 30 days; then the lifecycle job erases it. */
+  /** Closes the ISP at once. It can be restored for 30 days; then the lifecycle job erases it, unless erasing is paused. */
   async deleteTenant(id: string) {
     const eraseAt = new Date(Date.now() + DELETED_KEPT_DAYS * DAY);
     const staff = await this.db.tx(async (tx) => {
@@ -399,7 +400,7 @@ export class PlatformService {
       return tx.select({ id: staffUsers.id }).from(staffUsers).where(eq(staffUsers.tenantId, id));
     });
     for (const s of staff) await this.sessions.revokeAllFor('staff', s.id, 'tenant_deleted');
-    return { success: true, eraseAt: eraseAt.toISOString() };
+    return { success: true, eraseAt: eraseDate(eraseAt)?.toISOString() ?? null };
   }
 
   /** Undo a delete within the 30 days. Unpaid bills pause it again by the usual rules. */

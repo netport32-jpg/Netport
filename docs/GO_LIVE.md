@@ -32,7 +32,8 @@ Work down this page, then run the check at the end. Longer explanations are in [
 | `ALERT_EMAIL_TO` | The inbox that hears about attacks and failing payments |
 | `MPESA_PLATFORM_CONSUMER_KEY`, `MPESA_PLATFORM_CONSUMER_SECRET` | Daraja production app for NetPort's own invoices |
 | `MPESA_CALLBACK_IP_ALLOWLIST` | Safaricom's callback addresses (ask Safaricom for the current list) |
-| `S3_BUCKET`, `S3_REGION`, `S3_ENDPOINT`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_PUBLIC_BASE_URL` | Your storage bucket |
+| `S3_BUCKET`, `S3_REGION`, `S3_ENDPOINT`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_PUBLIC_BASE_URL` | Your storage bucket for logos (public) |
+| `BACKUP_*` | Private storage and key for database copies: [BACKUP_AND_RESTORE.md](BACKUP_AND_RESTORE.md) |
 | `ROUTER_HUBS` | JSON list of your hubs, see step 4 |
 | `HUB_API_TOKEN` | `openssl rand -hex 24`. Same value as `NETPORT_HUB_TOKEN` on each hub |
 | `VPN_RELAY_URL`, `VPN_RELAY_TOKEN` | `https://hub1.<your domain>` and `openssl rand -hex 24` (same as `HUB_CONTROL_TOKEN` on each hub) |
@@ -75,7 +76,7 @@ Then set `ROUTER_HUBS` on Render:
 
 ## 6. Before the first paying ISP
 
-- Restore a nightly backup into a scratch database once, to prove the backups work.
+- Prove a restore with the saved keys ([BACKUP_AND_RESTORE.md](BACKUP_AND_RESTORE.md)).
 - Get a penetration test against [PEN_TEST_SCOPE.md](./PEN_TEST_SCOPE.md).
 - Register with the Office of the Data Protection Commissioner as a data processor.
 - Point an uptime monitor at `https://api.<your domain>/health` and at the status page.

@@ -46,7 +46,7 @@ deleted by the owner: cancelled (restorable for 30 days) → erased
 2. Mark open invoices past `due_at` → `overdue`; tenants `active` → `past_due`  
 3. Suspend after `suspend_after_days` overdue (default 3); set `scheduled_purge_at = now + grace`  
 4. Warn 7 days and 1 day before `scheduled_purge_at`; mark `purge_scheduled` when it is reached  
-5. Erase ISPs whose `scheduled_purge_at` has come: unpaid ones and ones the owner deleted  
+5. Unless erasing is paused (steps 4 and 5): erase ISPs whose `scheduled_purge_at` has come: unpaid ones and ones the owner deleted  
 6. Turn finished trials `active`; bill every ISP whose month has ended, then send due reminders  
 
 Dunning rules (email/SMS) remain on **Platform → Billing**.
@@ -129,6 +129,7 @@ Prefer DB receiving config. Optional fallback for STK consumer key/secret:
 
 ## Deleting an ISP
 
+- **Erasing is paused** (`TENANT_ERASURE_ENABLED=false`, the default) until the retention policy is approved: no ISP is erased, none is marked `purge_scheduled`, and no page or message gives a deletion date. Dates are still stored, so ISPs past their date would go on the first run after it is turned on, without a new warning: give each a new date first. The rest of this section describes erasing when it is on.
 - **Owner console → Tenants → Delete** signs everyone out at once and sets `scheduled_purge_at` 30 days ahead. Until then **Deleted filter → Restore** (`POST /platform/tenants/:id/restore`) brings it back as it was. A late payment is recorded but does not cancel the date.
 - Erasing removes the tenant row, and every ISP table cascades from it. NetPort's own issued invoices and the successful payments for them stay for tax (at least 5 years): they move to a stand-in tenant (`erased_at` set) that holds only the company name. Payer phone numbers and raw provider data are dropped. Draft invoices and failed payments go.
 - An erase that fails is logged and tried again on the next run; nothing is half deleted.

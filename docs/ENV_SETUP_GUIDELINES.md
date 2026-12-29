@@ -289,6 +289,7 @@ Then do one real test end to end: sign up a test ISP from the landing page, conn
 | `MPESA_ENV`, `MPESA_DRIVER`, `MPESA_PLATFORM_*`, `MPESA_CALLBACK_IP_ALLOWLIST` | Yes | 6 |
 | Paystack secret key | In Platform → Receiving, not env | 7 |
 | `S3_*` | Yes | 8 |
+| `BACKUP_*` | Yes, for the nightly copy ([BACKUP_AND_RESTORE.md](BACKUP_AND_RESTORE.md)) | — |
 | `CAPTCHA_*` | Optional | 9 |
 | `ANTHROPIC_API_KEY`, `ASSISTANT_*` | Optional | 10 |
 | `VPN_RELAY_URL`, `VPN_RELAY_TOKEN`, `HUB_API_TOKEN`, `ROUTER_HUBS` | Yes, for real routers | 12 |

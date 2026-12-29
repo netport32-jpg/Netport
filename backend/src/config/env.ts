@@ -179,6 +179,12 @@ const schema = z
 
     SIGNUP_ENABLED: bool(true),
     TRIAL_DAYS: z.coerce.number().int().min(1).default(14),
+    /**
+     * Automatic erasing of closed ISPs (unpaid, or deleted by the owner). Off: nothing is erased and
+     * no message promises a date. ISPs already past their date go on the first run after this is
+     * turned on, without a new warning, so give each of them a new date first.
+     */
+    TENANT_ERASURE_ENABLED: bool(false),
     /** Active subscribers a free trial may have. Unset = no limit (the public promise on the website). */
     TRIAL_SUBSCRIBER_CAP: z.coerce.number().int().min(1).optional(),
 

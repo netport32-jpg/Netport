@@ -123,5 +123,11 @@ jobs:
         run: npx jest test/freeradius --runInBand
         env:
           RUN_FREERADIUS_E2E: "1"
+      - name: Build backup image
+        run: docker build -f backup.Dockerfile -t netport-backup:dev .
+      - name: Encrypted backup -> restore (rows, money, stored secrets)
+        run: npx jest test/backup-restore --runInBand
+        env:
+          RUN_BACKUP_E2E: "1"
       - name: Build
         run: npm run build

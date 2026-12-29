@@ -49,12 +49,7 @@ Local docker already splits roles (`netport` owner + `netport_app` NOBYPASSRLS).
 ## Backups / PITR
 
 1. **Render PITR** — On a paid Postgres plan, enable point-in-time recovery in the Render dashboard (primary recovery path).
-2. **Offsite dump cron** — Blueprint service `netport-backup` runs nightly (`0 2 * * *`) → `npm run backup:db` (`backend/scripts/backup-db.sh`).
-   - If `S3_BUCKET` + `S3_ACCESS_KEY_ID` + `S3_SECRET_ACCESS_KEY` are set, uploads `db-backups/netport-*.dump`.
-   - Without them it **fails in production**: the cron's disk is thrown away, so there would be no backup.
-   - It reads through row security with `app.bypass_rls`, because Render's owner role is not a superuser, and refuses a dump with no ISPs in it.
-   - Restore test: `pg_restore --no-owner --exit-on-error -d <scratch database> file.dump`, then compare row counts. Do it before the first paying ISP and every month.
-3. Cron needs `pg_dump` (+ AWS CLI for S3). Not confirmed on Render's Node image: check the first run, and use a small Docker image with both tools if either is missing.
+2. **Encrypted offsite copy** — cron `netport-backup` runs nightly (`0 2 * * *`) from `backend/backup.Dockerfile`. Settings, restore steps and the restore test: [BACKUP_AND_RESTORE.md](BACKUP_AND_RESTORE.md).
 
 ## M-Pesa callback IP allowlist
 

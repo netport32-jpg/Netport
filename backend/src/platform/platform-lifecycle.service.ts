@@ -21,6 +21,9 @@ const DAY = 86_400_000;
 const longDate = (d: Date) => d.toLocaleDateString('en-GB', { timeZone: 'Africa/Nairobi', day: 'numeric', month: 'long', year: 'numeric' });
 const PLAN_RANK: Record<TenantPlanTier, number> = { starter: 0, growth: 1, scale: 2, enterprise: 3 };
 
+/** The day an ISP's data goes. None while erasing is paused, so no page or message promises one. */
+export const eraseDate = (d: Date | null) => (env.TENANT_ERASURE_ENABLED ? d : null);
+
 export function addMonthsUtc(from: Date, months = 1): Date {
   const d = new Date(from.getTime());
   d.setUTCMonth(d.getUTCMonth() + months);
@@ -271,7 +274,7 @@ export class PlatformLifecycleService {
               `${t.name} on NetPort is paused because its bill was not paid.`,
               'Your team can only open Billing, and the customer portal is closed.',
               'Paying the bill brings everything back at once.',
-              `If it is not paid by ${longDate(scheduledPurgeAt)}, the workspace and its data are permanently deleted.`,
+              ...(env.TENANT_ERASURE_ENABLED ? [`If it is not paid by ${longDate(scheduledPurgeAt)}, the workspace and its data are permanently deleted.`] : []),
               '',
               `Pay now: ${env.PUBLIC_APP_URL}/admin/billing`,
             ].join('\n'),
@@ -285,6 +288,7 @@ export class PlatformLifecycleService {
 
   /** Deleting can't be undone, so the ISP is told a week before and again the day before. */
   async warnBeforePurge(now = new Date()) {
+    if (!env.TENANT_ERASURE_ENABLED) return { warned: 0 };
     const rows = await this.db.asSystem((tx) =>
       tx
         .select()
@@ -310,6 +314,7 @@ export class PlatformLifecycleService {
 
   /** Move suspended past grace start into purge_scheduled (idempotent marker before hard delete). */
   async markPurgeScheduled(now = new Date()) {
+    if (!env.TENANT_ERASURE_ENABLED) return { marked: 0 };
     const rows = await this.db.asSystem((tx) =>
       tx
         .update(tenants)
@@ -350,7 +355,8 @@ export class PlatformLifecycleService {
    * Erases ISPs whose date has come: unpaid ones, and ones the owner deleted 30 days ago.
    * Irreversible. One that fails keeps its date, so the next run tries again.
    */
-  async purgeDueTenants(now = new Date()) {
+  async purgeDueTenants(now = new Date()): Promise<{ purged: number; ids: string[] }> {
+    if (!env.TENANT_ERASURE_ENABLED) return { purged: 0, ids: [] };
     const due = await this.db.asSystem((tx) =>
       tx.select({ id: tenants.id, name: tenants.name, slug: tenants.slug }).from(tenants).where(this.eraseDue(now)).orderBy(asc(tenants.scheduledPurgeAt)).limit(20),
     );

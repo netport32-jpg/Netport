@@ -351,7 +351,7 @@ export default function PlatformTenantsPage() {
               {confirm?.kind === "reactivate" &&
                 "Services resume immediately. Confirm outstanding invoices are settled. This will be recorded in the audit log."}
               {confirm?.kind === "delete" &&
-                "Staff and customers are signed out now. You can restore it for 30 days. After that its customers, payments and settings are erased for good. NetPort's own invoices for this ISP are kept for tax."}
+                "Staff and customers are signed out now. You can restore it for 30 days. After that its customers, payments and settings can be erased for good. NetPort's own invoices for this ISP are kept for tax."}
               {confirm?.kind === "restore" &&
                 "Staff and customers can sign in again straight away, and nothing is erased. If it has unpaid bills, it will be paused again by the usual rules."}
             </AlertDialogDescription>

@@ -1,3 +1,4 @@
+import { env } from '../src/config/env';
 import { PlatformLifecycleService } from '../src/platform/platform-lifecycle.service';
 import { PlatformPaymentsService } from '../src/platform/platform-payments.service';
 import { auth, createTestContext, setupTenant, uniq, type TenantFixture, type TestContext } from './helpers';
@@ -21,7 +22,9 @@ describe('Monthly billing with nothing upfront (e2e)', () => {
   const mail = (t: TenantFixture, subject: RegExp) => ctx.queue.jobs.filter((j) => j.name === 'email' && j.data.to === t.ownerEmail && subject.test(String(j.data.subject)));
   const notice = async () => (await ctx.http().get('/saas-billing/notice').set(auth(isp.ownerToken)).expect(200)).body;
 
+  const erasing = env.TENANT_ERASURE_ENABLED;
   beforeAll(async () => {
+    env.TENANT_ERASURE_ENABLED = true;
     ctx = await createTestContext();
     isp = await setupTenant(ctx);
     idle = await setupTenant(ctx);
@@ -51,7 +54,10 @@ describe('Monthly billing with nothing upfront (e2e)', () => {
     await sale('pesapal', 10_000, '2027-02-01T12:00'); // any online provider counts
     await sale('manual', 9_000, '2027-02-02T12:00'); // cash typed in: not billed
   });
-  afterAll(() => ctx.close());
+  afterAll(async () => {
+    env.TENANT_ERASURE_ENABLED = erasing;
+    await ctx.close();
+  });
 
   it('carries on after the trial by itself, with nothing to pay', async () => {
     await tick('2027-01-14T12:00');

@@ -12,7 +12,20 @@ export interface AlertPayload {
   severity?: AlertSeverity;
   tenantId?: string | null;
   metadata?: Record<string, unknown>;
+  /** Skip the cooldown: each one is a separate loss (a payment), so none may be swallowed. */
+  everyTime?: boolean;
 }
+
+/** Signs of someone trying to get in. Ordinary sign-ins and security changes are recorded but never add up to an attack. */
+const ATTACK_SIGNS = new Set([
+  'security.login_failed',
+  'security.login_blocked',
+  'security.account_locked',
+  'security.mfa_failed',
+  'security.step_up_failed',
+  'security.session_ended_step_up',
+  'security.webhook_anomaly',
+]);
 
 /**
  * Minimal outbound alert dispatcher for platform ops.
@@ -54,7 +67,7 @@ export class AlertsService {
     this.logger.warn({ ...payload.metadata, tenantId: payload.tenantId, kind: payload.kind }, line);
 
     if (!this.configured) return;
-    if (this.inCooldown(payload.kind)) {
+    if (!payload.everyTime && this.inCooldown(payload.kind)) {
       this.logger.debug({ kind: payload.kind }, 'Alert suppressed (cooldown)');
       return;
     }
@@ -101,6 +114,7 @@ export class AlertsService {
 
   /** Call on each `security.*` audit write to detect credential-stuffing bursts. */
   async noteSecurityEvent(action: string, tenantId?: string | null): Promise<void> {
+    if (!ATTACK_SIGNS.has(action)) return;
     const now = Date.now();
     this.securityHits.push(now);
     this.prune(this.securityHits, now - this.securityWindowMs);

@@ -141,7 +141,7 @@ function RetentionCard() {
       <ul className="mt-2 list-disc space-y-1 pl-5 text-muted-foreground">
         <li>Everything, for as long as your account is open.</li>
         <li>Deleted customers: 30 days to restore, then personal details are erased. Payment records stay, as the law requires.</li>
-        <li>If you cancel: 30 days to download your data, then it is deleted.</li>
+        <li>If you cancel: download your data within 30 days. After that it may be deleted.</li>
         <li>Assistant chats: the number of days you choose under AI assistant & WhatsApp.</li>
         <li>Activity log: 2 years. Sign-in codes: 7 days.</li>
       </ul>

@@ -116,7 +116,7 @@ envVarGroups:
       - key: GENIEACS_PASSWORD
         sync: false
       - key: S3_BUCKET
-        sync: false # optional: logo uploads + offsite DB dumps
+        sync: false # optional: logo uploads. Public, so never for backups
       - key: S3_REGION
         sync: false
       - key: S3_ENDPOINT
@@ -192,25 +192,35 @@ services:
           name: netport-kv
           property: connectionString
 
-  # Nightly logical dump → S3. Fails when S3_* is not set, so a missing backup is never silent.
+  # Nightly encrypted copy → private storage elsewhere. Fails when a setting is missing, and the outside
+  # monitor (BACKUP_PING_URL) alerts when a night brings no copy. See docs/BACKUP_AND_RESTORE.md.
   # Prefer Render Postgres PITR on a paid plan in addition to this offsite copy.
   - type: cron
     name: netport-backup
-    runtime: node
+    runtime: docker
     region: frankfurt
     plan: starter
-    rootDir: backend
+    dockerfilePath: ./backend/backup.Dockerfile
+    dockerContext: ./backend
     schedule: "0 2 * * *"
-    buildCommand: npm ci --include=dev
-    startCommand: npm run backup:db
     envVars:
-      - fromGroup: netport-shared
       - key: MIGRATION_DATABASE_URL
         fromDatabase:
           name: netport-db
           property: connectionString
-      # Owner dump is fine; app role only needs SELECT if you prefer least privilege.
-      - key: DATABASE_URL
+      - key: BACKUP_ENCRYPTION_KEY
+        sync: false # also saved in the password manager: without it no copy can be opened
+      - key: BACKUP_S3_BUCKET
+        sync: false
+      - key: BACKUP_S3_REGION
+        sync: false
+      - key: BACKUP_S3_ENDPOINT
+        sync: false
+      - key: BACKUP_S3_ACCESS_KEY_ID
+        sync: false
+      - key: BACKUP_S3_SECRET_ACCESS_KEY
+        sync: false
+      - key: BACKUP_PING_URL
         sync: false
 
   - type: keyvalue

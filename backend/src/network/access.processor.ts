@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { and, desc, eq, inArray, lt, sql } from 'drizzle-orm';
+import { AlertsService } from '../alerts/alerts.service';
 import { DatabaseService } from '../database/database.service';
 import { type AccessAction, accessCommands, nasDevices, plans, routerCpes, serviceAccounts, subscriptions } from '../database/schema';
 import { decryptSecret } from '../common/crypto';
@@ -33,6 +34,7 @@ export class AccessProcessor {
     private readonly queue: QueueService,
     private readonly hub: HubClient,
     private readonly radius: RadiusService,
+    private readonly alerts: AlertsService,
   ) {}
 
   private async claim(tenantId: string, commandId: string): Promise<CommandRow | null> {
@@ -91,6 +93,17 @@ export class AccessProcessor {
         ...(final ? { payloadEnc: null } : {}),
       });
       this.logger.warn({ commandId: cmd.id, action: cmd.action, attempt: cmd.attempts, final, err: e.message }, 'Router command failed');
+      if (final && cmd.action === 'restore') {
+        // One a quarter of an hour is enough: when a router is down, all its customers fail together.
+        await this.alerts.notify({
+          kind: 'access.restore_failed',
+          title: 'A customer could not be reconnected',
+          body: `NetPort stopped trying to switch a customer back on after ${cmd.attempts} tries: ${e.message.slice(0, 200)}. Others on the same router may be affected; see failed commands on the ISP's Network page.`,
+          severity: 'critical',
+          tenantId: cmd.tenantId,
+          metadata: { commandId: cmd.id, customerId: cmd.customerId, targetType: cmd.targetType },
+        });
+      }
       if (!final) throw e; // BullMQ retries with exponential backoff
     }
   }

@@ -1,4 +1,5 @@
 import sharp from 'sharp';
+import { env } from '../src/config/env';
 import { DatabaseService } from '../src/database/database.service';
 import { PlatformLifecycleService } from '../src/platform/platform-lifecycle.service';
 import { PlatformPaymentsService } from '../src/platform/platform-payments.service';
@@ -10,6 +11,7 @@ jest.setTimeout(120_000);
 const DAY = 86_400_000;
 
 describe('Closing an ISP: logo files, restoring, erasing and the invoices that stay (e2e)', () => {
+  const byDefault = env.TENANT_ERASURE_ENABLED;
   let ctx: TestContext;
   let a: TenantFixture;
   let b: TenantFixture;
@@ -28,8 +30,47 @@ describe('Closing an ISP: logo files, restoring, erasing and the invoices that s
     ctx = await createTestContext();
     a = await setupTenant(ctx);
     b = await setupTenant(ctx);
+    env.TENANT_ERASURE_ENABLED = true;
   });
-  afterAll(() => ctx.close());
+  afterAll(async () => {
+    env.TENANT_ERASURE_ENABLED = byDefault;
+    await ctx.close();
+  });
+
+  describe('while erasing is paused (the default)', () => {
+    beforeAll(() => void (env.TENANT_ERASURE_ENABLED = false));
+    afterAll(() => void (env.TENANT_ERASURE_ENABLED = true));
+
+    it('is paused unless it is switched on', () => expect(byDefault).toBe(false));
+
+    it('keeps closed ISPs long past their date, sends no deletion notice and shows no date', async () => {
+      const [deleted, unpaid] = [await setupTenant(ctx), await setupTenant(ctx)];
+      const customer = await createCustomer(ctx, deleted);
+      const removed = await owner((p) => p.deleteTenant(deleted.tenantId));
+      await q(`update tenants set status = 'suspended', suspended_at = now(), scheduled_purge_at = now() + interval '5 days' where id = $1`, [unpaid.tenantId]);
+      const service = ctx.app.get(PlatformLifecycleService);
+      const about = (t: TenantFixture) => ctx.queue.jobs.filter((j) => j.name === 'email' && j.data.to === t.ownerEmail && /delet|purge/i.test(`${String(j.data.subject)} ${String(j.data.text)}`));
+
+      expect(await service.warnBeforePurge()).toEqual({ warned: 0 });
+      for (const days of [6, 31, 400]) {
+        const when = new Date(Date.now() + days * DAY);
+        expect(await service.markPurgeScheduled(when)).toEqual({ marked: 0 });
+        expect(await erase(when)).toEqual({ purged: 0, ids: [] });
+      }
+      expect(about(unpaid)).toEqual([]);
+      expect(about(deleted)).toEqual([]);
+      expect(await q('select 1 from customers where id = $1', [customer.id])).toHaveLength(1);
+      expect((await q('select status from tenants where id = $1', [unpaid.tenantId]))[0].status).toBe('suspended');
+
+      expect(removed.eraseAt).toBeNull();
+      const shown = await owner((p) => p.listTenants({ includeDeleted: true }));
+      for (const t of [deleted, unpaid]) expect(shown.find((x) => x.id === t.tenantId)).toMatchObject({ scheduledPurgeAt: undefined });
+      expect((await ctx.http().get('/saas-billing').set(auth(unpaid.ownerToken))).body.tenant?.scheduledPurgeAt ?? null).toBeNull();
+
+      await owner((p) => p.restoreTenant(deleted.tenantId));
+      await q(`update tenants set status = 'active', suspended_at = null, scheduled_purge_at = null where id = $1`, [unpaid.tenantId]);
+    });
+  });
 
   it('keeps one logo and its app icons: saving settings leaves it, replacing or removing it cleans up', async () => {
     const first = await upload(a, '#cc0000');

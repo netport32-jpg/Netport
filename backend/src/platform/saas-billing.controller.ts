@@ -20,7 +20,7 @@ import { MessagingCreditsService } from '../messaging/messaging-credits.service'
 import { badRequest, notFound } from '../common/errors';
 import { PlatformReceivingService } from './platform-receiving.service';
 import { PlatformPaymentsService } from './platform-payments.service';
-import { PlatformLifecycleService } from './platform-lifecycle.service';
+import { eraseDate, PlatformLifecycleService } from './platform-lifecycle.service';
 import { SaasInvoicingService, PREPAY_OPTIONS, prepayQuote, type PrepayMonths } from './saas-invoicing.service';
 import { billingPeriods, computePlatformFeeKes, resolveTenantBilling, toPlatformPlanDto } from './saas-billing.rules';
 import { CHECKOUT_REFERENCE, MIN_AI_TOPUP_KES, MIN_SMS_TOPUP_KES } from './platform-payments.service';
@@ -123,7 +123,7 @@ export class SaasBillingController {
         nextBillAt: period.end.toISOString(),
         periodStart: from.toISOString(),
         suspendedAt: t.suspendedAt?.toISOString() ?? null,
-        scheduledPurgeAt: t.scheduledPurgeAt?.toISOString() ?? null,
+        scheduledPurgeAt: eraseDate(t.scheduledPurgeAt)?.toISOString() ?? null,
         suspendedReason: t.suspendedReason,
         billingModel: billing.model,
         billingRateKes: billing.rateKes,

@@ -488,7 +488,7 @@ export const ISP_DOC_GUIDES: DocGuide[] = [
         points: [
           "Anything your team deletes shows here first. Press Restore to bring it back.",
           "Deleted customers can be restored for 30 days. After that their personal details are erased; their payment records stay, as the law requires.",
-          "If you cancel NetPort, you have 30 days to download your data before it's deleted.",
+          "If you cancel NetPort, download your data within 30 days. After that it may be deleted.",
         ],
       },
     ],
