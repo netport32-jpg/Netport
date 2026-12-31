@@ -32,6 +32,8 @@ docker run --rm -v <folder>:/copies \
   netport-backup:dev node scripts/restore-db.mjs /copies/netport-<time>Z
 ```
 
+On Windows, `backend/scripts/restore-test.ps1` does all of this: it takes the newest copy in Downloads, asks for both keys in a hidden box, and restores into a database that lives only in memory, without internet, and is removed at the end.
+
 It refuses a database that already holds tables. It ends with `RESTORE PROVEN` only when every table has the same rows, every ISP the same money, every stored password and key opens, and a wrong key opens none. It prints numbers only.
 
 Do it before the first paying ISP, after any change to these scripts, and every three months. Record the date, the copy used, the time it took and who did it.
