@@ -3,7 +3,9 @@ import { json, type NextFunction, type Request, type Response } from 'express';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
-import { env, isProd } from './config/env';
+import { countResponses } from './alerts/server-errors';
+import { env, isProd, isStaging } from './config/env';
+import { refuseLiveAccounts } from './config/staging-guard';
 import { isCorsAllowedCustomDomain } from './common/cors-custom-domains';
 import { requestContextMiddleware } from './common/request-context.middleware';
 import { badRequest } from './common/errors';
@@ -72,6 +74,7 @@ function jsonParser(req: Request, res: Response, next: NextFunction): void {
 export function configureApp(app: NestExpressApplication): void {
   app.set('trust proxy', env.TRUST_PROXY);
   app.disable('x-powered-by');
+  app.use(countResponses);
   app.use(requestContextMiddleware);
   app.use(
     helmet({
@@ -87,6 +90,13 @@ export function configureApp(app: NestExpressApplication): void {
   app.useBodyParser('urlencoded', { extended: false, limit: '100kb', inflate: false });
   // Router discovery uploads are raw byte chunks (a UTF-8 character may span two chunks).
   app.useBodyParser('raw', { type: (req: IncomingMessage) => !!req.url?.startsWith('/r/discovery/part/'), limit: '20kb', inflate: false });
+  if (isStaging) {
+    app.use(refuseLiveAccounts);
+    app.use((_req: Request, res: Response, next: NextFunction) => {
+      res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+      next();
+    });
+  }
   app.enableCors({
     origin: (origin, cb) => cb(null, corsOriginCheck(origin)),
     credentials: true,

@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import { z } from 'zod';
+import { isStagingName, stagingProblems } from './staging';
 
 const bool = (def: boolean) =>
   z
@@ -17,9 +18,23 @@ const csv = z
       .filter(Boolean),
   );
 
+/** For new optional settings: a line left empty in the dashboard counts as not set and never stops a start. */
+const optional = z
+  .string()
+  .optional()
+  .transform((v) => v?.trim() || undefined);
+
 const schema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+    /** `staging` turns on the blocks in config/staging*.ts. Anything else, or nothing, is a normal server. */
+    APP_ENV: optional,
+    /** One-way fingerprints of the live settings (`node dist/cli/staging.js fingerprint` on the live service). */
+    STAGING_LIVE_FINGERPRINTS: optional,
+    /** The only phone numbers and email addresses staging may send to. Empty = nobody. */
+    STAGING_ALLOWED_RECIPIENTS: csv,
+    /** Extra servers staging may connect to, on top of its own database, Redis, mail server and the payment sandboxes. */
+    STAGING_ALLOWED_HOSTS: csv,
     PORT: z.coerce.number().int().default(3000),
     LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
     TRUST_PROXY: z.coerce.number().int().min(0).default(1),
@@ -28,6 +43,8 @@ const schema = z
     MIGRATION_DATABASE_URL: z.string().optional(),
     DATABASE_SSL: bool(false),
     DATABASE_POOL_MAX: z.coerce.number().int().default(10),
+    /** Size of the database plan in GB, for the storage alert. Unset or 0 = not watched. */
+    DATABASE_STORAGE_GB: z.coerce.number().min(0).optional(),
     /** Longest one query may run for a request. Scheduled clean-ups use their own, longer limit. */
     DATABASE_STATEMENT_TIMEOUT_MS: z.coerce.number().int().min(1_000).default(15_000),
 
@@ -203,11 +220,22 @@ const schema = z
     ALERT_EMAIL_TO: csv,
     /** Optional E.164 phone for critical SMS pages (uses platform SMS provider). */
     ALERT_SMS_TO: z.string().optional(),
+    /** Told about an urgent alert that the first person has not confirmed in time. */
+    ALERT_SECOND_EMAIL_TO: csv,
+    ALERT_SECOND_SMS_TO: optional,
+    /** 0 = tell both at once. */
+    ALERT_ESCALATE_AFTER_MINUTES: z.coerce.number().int().min(0).default(15),
     ALERT_SECURITY_BURST_THRESHOLD: z.coerce.number().int().min(1).default(20),
     ALERT_SECURITY_BURST_WINDOW_SECONDS: z.coerce.number().int().min(10).default(300),
     ALERT_STK_FAILURE_THRESHOLD: z.coerce.number().int().min(1).default(10),
     ALERT_STK_FAILURE_WINDOW_SECONDS: z.coerce.number().int().min(10).default(600),
-    ALERT_COOLDOWN_SECONDS: z.coerce.number().int().min(60).default(900),
+    /** A fault without a clear end counts as over after this long without a new case. */
+    ALERT_COOLDOWN_SECONDS: z.coerce.number().int().min(60).default(3600),
+    /**
+     * Where to send error reports (alerts/error-report.ts). Unset = off, nothing leaves the server.
+     * A report holds only the kind of error, its place in the code, the ISP's id and the request id.
+     */
+    ERROR_REPORT_URL: optional,
 
     /**
      * Support assistant (MASTER_PLAN §9.3, §19.2). Managed AI uses the platform's Anthropic
@@ -254,12 +282,14 @@ const schema = z
     if (key.length !== 32) issue('DATA_ENCRYPTION_KEY', 'must be 32 bytes, base64-encoded');
     if (env.NODE_ENV !== 'test' && !env.REDIS_URL) issue('REDIS_URL', 'required outside tests');
     if (env.NODE_ENV === 'production') {
-      if (env.SMS_PROVIDER === 'console') issue('SMS_PROVIDER', 'console SMS is not allowed in production');
+      // Staging runs like production but may use practice providers: they cannot reach anybody.
+      const practice = isStagingName(env.APP_ENV);
+      if (env.SMS_PROVIDER === 'console' && !practice) issue('SMS_PROVIDER', 'console SMS is not allowed in production');
       if (env.OUTBOUND_ALLOW_PRIVATE) issue('OUTBOUND_ALLOW_PRIVATE', 'must be false in production');
-      if (env.EMAIL_PROVIDER === 'console') issue('EMAIL_PROVIDER', 'console email is not allowed in production');
-      if (env.MPESA_DRIVER === 'mock') issue('MPESA_DRIVER', 'mock M-Pesa is not allowed in production');
-      if (env.PAYSTACK_DRIVER === 'mock') issue('PAYSTACK_DRIVER', 'mock Paystack is not allowed in production');
-      if (env.ASSISTANT_DRIVER === 'mock') issue('ASSISTANT_DRIVER', 'the mock assistant is not allowed in production');
+      if (env.EMAIL_PROVIDER === 'console' && !practice) issue('EMAIL_PROVIDER', 'console email is not allowed in production');
+      if (env.MPESA_DRIVER === 'mock' && !practice) issue('MPESA_DRIVER', 'mock M-Pesa is not allowed in production');
+      if (env.PAYSTACK_DRIVER === 'mock' && !practice) issue('PAYSTACK_DRIVER', 'mock Paystack is not allowed in production');
+      if (env.ASSISTANT_DRIVER === 'mock' && !practice) issue('ASSISTANT_DRIVER', 'the mock assistant is not allowed in production');
       for (const k of ['JWT_ACCESS_SECRET', 'TOKEN_HASH_SECRET'] as const) {
         if (env[k].startsWith('change-me')) issue(k, 'still the example value: generate a new one');
       }
@@ -295,6 +325,11 @@ function load(): Env {
     console.error(`Invalid environment configuration:\n${lines.join('\n')}`);
     process.exit(1);
   }
+  const problems = isStagingName(parsed.data.APP_ENV) ? stagingProblems(process.env) : [];
+  if (problems.length) {
+    console.error(`This staging copy may not start:\n${problems.map((p) => `  - ${p}`).join('\n')}`);
+    process.exit(1);
+  }
   return parsed.data;
 }
 
@@ -302,6 +337,7 @@ export const env: Env = load();
 
 export const isProd = env.NODE_ENV === 'production';
 export const isTest = env.NODE_ENV === 'test';
+export const isStaging = isStagingName(env.APP_ENV);
 
 export const DARAJA_BASE_URL =
   env.MPESA_ENV === 'production' ? 'https://api.safaricom.co.ke' : 'https://sandbox.safaricom.co.ke';

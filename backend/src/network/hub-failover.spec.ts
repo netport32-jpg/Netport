@@ -8,14 +8,17 @@ import { hubFailed, hubsFor, hubWorked } from './hub-routes';
 interface Fake {
   url: string;
   calls: string[];
+  bodies: string[];
   reply: (method: string, path: string) => [number, unknown];
   server: Server;
 }
 
 async function fakeHub(): Promise<Fake> {
-  const f: Fake = { url: '', calls: [], reply: () => [200, { ok: true, acked: true }], server: null as never };
+  const f: Fake = { url: '', calls: [], bodies: [], reply: () => [200, { ok: true, acked: true }], server: null as never };
   f.server = createServer((req, res) => {
-    req.resume().on('end', () => {
+    let raw = '';
+    req.on('data', (d) => (raw += d)).on('end', () => {
+      f.bodies.push(raw);
       f.calls.push(`${req.method} ${req.url}`);
       const [status, body] = f.reply(req.method!, req.url!);
       res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
@@ -75,6 +78,29 @@ describe('two hubs', () => {
     await expect(hub.disconnect(req())).rejects.toThrow();
   });
 
+  it.each<[string, unknown, unknown, boolean | undefined]>([
+    ['one router refusal is an answer', { acked: false, answered: false }, { acked: false, answered: true }, true],
+    ['silence on both', { acked: false, answered: false }, { acked: false, answered: false }, false],
+    ['silence on one, an older hub on the other', { acked: false, answered: false }, { acked: false }, undefined],
+    ['a refusal on one, an older hub on the other', { acked: false }, { acked: false, answered: true }, true],
+    ['two older hubs', { acked: false }, { acked: false }, undefined],
+  ])('tells whether the router replied: %s', async (_name, fromA, fromB, answered) => {
+    const hub = new HttpHubClient();
+    a.reply = () => [200, fromA];
+    b.reply = () => [200, fromB];
+    expect(await hub.disconnect(req())).toEqual({ acked: false, answered });
+    expect(await hub.coa({ ...req(), rateLimit: '5M/5M' })).toEqual({ acked: false, answered });
+  });
+
+  it('passes on a confirmation, and leaves out a hub that is down', async () => {
+    const hub = new HttpHubClient();
+    a.reply = () => [200, { acked: true, answered: true }];
+    expect(await hub.disconnect(req())).toEqual({ acked: true, answered: true });
+    a.reply = () => [200, { acked: false, answered: false }];
+    await kill(b);
+    expect(await hub.disconnect(req())).toEqual({ acked: false, answered: false });
+  });
+
   it('repeats a write on the second hub only when the router surely did not get it', async () => {
     b.reply = () => [200, { ret: '*1' }];
     a.reply = () => [504, { error: 'Router unreachable', sent: true }];
@@ -97,6 +123,34 @@ describe('two hubs', () => {
     hubFailed(b.url);
     expect(hubsFor('10.64.9.9')[0]).toBe(a.url);
     expect(hubsFor('10.64.9.9', Date.now() + 31_000)[0]).toBe(b.url);
+  });
+
+  it('sends the whole list with a version to both, and takes an answer from an older hub', async () => {
+    const hub = new HttpHubClient();
+    const key = 'K'.repeat(43) + '=';
+    a.reply = () => [200, { ok: true, added: 0 }];
+    b.reply = () => [200, { ok: true, added: 0, complete: true, removed: [], unknown: [] }];
+    const got: [string, unknown][] = [];
+    const list = { version: 7, cancelled: [key], probes: [], cleanupOf: (name: string) => ({ removeUnknown: name === 'hub-2', confirmed: [] }), onResult: (name: string, r: { complete?: boolean }) => void got.push([name, !!r.complete]) };
+    expect(await hub.syncPeers([{ publicKey: 'k', tunnelIp: '10.64.0.11' }], list)).toBe(2);
+    expect(got.sort()).toEqual([['hub-1', false], ['hub-2', true]]);
+    // Cancelled keys must reach the hubs even when no router is left.
+    expect(await hub.syncPeers([], list)).toBe(2);
+    expect(JSON.parse(b.bodies.at(-1)!)).toEqual({ peers: [], list: { version: 7, part: 0, parts: 1, total: 0 }, cancelled: [key], probes: [], removeUnknown: true, confirmed: [] });
+  });
+
+  it('knows a hub that cannot check keys from one that is down', async () => {
+    const hub = new HttpHubClient();
+    a.reply = () => [404, {}];
+    b.reply = () => [404, {}];
+    expect(await hub.probe('k')).toBe(false);
+    expect((await hub.reports()).map((r) => r.state)).toEqual(['old', 'old']);
+    await kill(b);
+    await expect(hub.probe('k')).rejects.toThrow();
+    a.reply = () => [200, { peers: [] }];
+    expect(await hub.probe('k')).toBe(true);
+    expect((await hub.reports()).map((r) => r.state)).toEqual(['ok', 'down']);
+    expect(await hub.dropKey('k')).toEqual(['hub-1']);
   });
 
   it('reports the health of each hub', async () => {

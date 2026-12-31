@@ -24,6 +24,7 @@ const BATCH = 200;
 const BATCH_TIMEOUT_MS = 10_000;
 /** All the API reads from an update; FreeRADIUS sends much more. */
 const KEPT = [
+  'NetPort-Tunnel-IP',
   'Acct-Status-Type', 'Acct-Session-Id', 'User-Name', 'NAS-IP-Address', 'Packet-Src-IP-Address', 'Calling-Station-Id', 'Framed-IP-Address',
   'Acct-Session-Time', 'Acct-Input-Octets', 'Acct-Output-Octets', 'Acct-Input-Gigawords', 'Acct-Output-Gigawords',
 ];
@@ -37,7 +38,8 @@ export function attr(attrs, name) {
   if (Array.isArray(v)) v = v[0];
   return v === undefined || v === null ? undefined : String(v);
 }
-const nasOf = (a) => attr(a, 'NAS-IP-Address') ?? attr(a, 'Packet-Src-IP-Address') ?? '';
+/** The router: by the tunnel address our FreeRADIUS saw it send from; the rest is what the router says. */
+const nasOf = (a) => attr(a, 'NetPort-Tunnel-IP') ?? attr(a, 'NAS-IP-Address') ?? attr(a, 'Packet-Src-IP-Address') ?? '';
 const key = (nas, user) => `${nas}\n${user}`;
 const replyValue = (body, name) => {
   const v = body?.[name];
@@ -100,10 +102,13 @@ export class RadiusProxy {
     }
   }
 
-  /** Shared secret of a router. @param {string} ip @returns {Promise<[number, any]>} */
-  async client(ip) {
+  /**
+   * Shared secret of a router. `proven`: FreeRADIUS says this is the address the packet came from.
+   * @param {string} ip @param {string} [proven] @returns {Promise<[number, any]>}
+   */
+  async client(ip, proven) {
     try {
-      const r = await this.api('GET', `/radius/client?ip=${encodeURIComponent(ip)}`);
+      const r = await this.api('GET', `/radius/client?ip=${encodeURIComponent(ip)}${proven ? `&proven=${encodeURIComponent(proven)}` : ''}`);
       if (r.status === 200) this.put(this.clients, ip, r.body, MAX_LOGINS);
       else if (this.clients.delete(ip)) this.dirty = true;
       return [r.status, r.body];

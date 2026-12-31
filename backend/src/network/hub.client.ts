@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { env } from '../config/env';
-import { hubFailed, hubsFor, hubUrls, hubWorked } from './hub-routes';
+import { hubFailed, hubName, hubsFor, hubUrls, hubWorked } from './hub-routes';
 
 export interface HubPeer {
   tenantId: string;
@@ -16,6 +16,39 @@ export interface HubHealth {
   api: boolean | null;
 }
 
+/** NetPort's complete router list at one moment. */
+export interface HubListMeta {
+  version: number;
+  /** Keys that must be gone from every hub. */
+  cancelled: string[];
+  /** New keys that may connect to prove themselves, but have no address yet. */
+  probes: string[];
+  /** Whether this hub may remove keys NetPort doesn't know, and the ones a person confirmed. */
+  cleanupOf: (hub: string) => { removeUnknown: boolean; confirmed: string[] };
+  onResult: (hub: string, result: HubSyncResult) => void;
+}
+
+/** `complete` is missing when the hub runs a version that can only add routers. */
+export interface HubSyncResult {
+  added?: number;
+  complete?: boolean;
+  removed?: { publicKey: string; tunnelIp: string | null }[];
+  unknown?: { publicKey: string; tunnelIp: string | null }[];
+}
+
+export interface RouterReply {
+  acked: boolean;
+  /** Whether the router replied at all, also with a refusal. Missing: a hub is too old to say. */
+  answered?: boolean;
+}
+
+export interface HubReport {
+  hub: string;
+  /** ok: answered. old: this hub has no report yet. down: no answer. */
+  state: 'ok' | 'old' | 'down';
+  peers: { publicKey: string; tunnelIp: string | null; handshakeAt: string | null }[];
+}
+
 /**
  * Control plane for the WireGuard hubs: registers / removes router peers, RADIUS disconnects.
  * The hub service (hub/ in this repo) exposes these endpoints behind VPN_RELAY_TOKEN.
@@ -25,12 +58,18 @@ export abstract class HubClient {
   /** Succeeds when at least one hub took the peer; `syncPeers` brings the others up to date. */
   abstract addPeer(peer: HubPeer): Promise<void>;
   abstract removePeer(peer: Pick<HubPeer, 'publicKey' | 'nasId'>): Promise<void>;
-  /** Makes sure every hub has all of these peers. Returns how many hubs answered. */
-  abstract syncPeers(peers: Pick<HubPeer, 'publicKey' | 'tunnelIp'>[]): Promise<number>;
+  /** Makes sure every hub has all of these peers, and tells it what else may go. Returns how many hubs answered. */
+  abstract syncPeers(peers: Pick<HubPeer, 'publicKey' | 'tunnelIp'>[], list?: HubListMeta): Promise<number>;
+  /** Lets a new key connect without an address, to prove it. False: no hub can do that yet. */
+  abstract probe(publicKey: string): Promise<boolean>;
+  /** Removes a key; returns the names of the hubs where it is gone. */
+  abstract dropKey(publicKey: string): Promise<string[]>;
+  /** Which keys each hub holds and when they last connected. Read only. */
+  abstract reports(): Promise<HubReport[]>;
   /** RADIUS Disconnect-Request (RFC 5176) to a router; the next login is decided afresh. */
-  abstract disconnect(req: DisconnectRequest): Promise<{ acked: boolean }>;
+  abstract disconnect(req: DisconnectRequest): Promise<RouterReply>;
   /** RADIUS CoA-Request: new speed / session limit for a live session, without dropping it. */
-  abstract coa(req: CoaRequest): Promise<{ acked: boolean }>;
+  abstract coa(req: CoaRequest): Promise<RouterReply>;
   abstract health(): Promise<HubHealth[]>;
 }
 
@@ -54,20 +93,20 @@ export class HttpHubClient extends HubClient {
   private readonly logger = new Logger(HttpHubClient.name);
   readonly enabled = hubUrls().length > 0;
 
-  private async call<T = unknown>(hub: string, method: 'POST' | 'DELETE' | 'PUT', path: string, body: unknown, timeoutMs = env.ROUTER_HTTP_TIMEOUT_MS): Promise<T> {
+  private async call<T = unknown>(hub: string, method: 'GET' | 'POST' | 'DELETE' | 'PUT', path: string, body: unknown, timeoutMs = env.ROUTER_HTTP_TIMEOUT_MS): Promise<T> {
     let res: Response;
     try {
       res = await fetch(hub + path, {
         method,
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${env.VPN_RELAY_TOKEN ?? ''}` },
-        body: JSON.stringify(body),
+        body: method === 'GET' ? undefined : JSON.stringify(body),
         signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (err) {
       hubFailed(hub);
       throw err;
     }
-    if (!res.ok) throw new Error(`Hub ${method} ${path} failed: HTTP ${res.status}`);
+    if (!res.ok) throw Object.assign(new Error(`Hub ${method} ${path} failed: HTTP ${res.status}`), { status: res.status });
     hubWorked(hub);
     return (await res.json()) as T;
   }
@@ -98,11 +137,48 @@ export class HttpHubClient extends HubClient {
     if ((await this.everywhere('DELETE', '/hub/peers', peer)) < hubUrls().length) throw new Error('Not every hub removed the router');
   }
 
-  async syncPeers(peers: Pick<HubPeer, 'publicKey' | 'tunnelIp'>[]) {
+  async probe(publicKey: string) {
+    const results = await Promise.allSettled(hubUrls().map((h) => this.call(h, 'POST', '/hub/peers/probe', { publicKey })));
+    if (results.some((r) => r.status === 'fulfilled')) return true;
+    const errors = results.map((r) => (r as PromiseRejectedResult).reason as Error & { status?: number });
+    if (errors.every((e) => e.status === 404)) return false;
+    throw new Error('No hub took the new key');
+  }
+
+  async dropKey(publicKey: string) {
+    const hubs = hubUrls();
+    const results = await Promise.allSettled(hubs.map((h) => this.call(h, 'DELETE', '/hub/peers', { publicKey })));
+    return hubs.filter((_, i) => results[i].status === 'fulfilled').map(hubName);
+  }
+
+  reports(): Promise<HubReport[]> {
+    return Promise.all(
+      hubUrls().map(async (h): Promise<HubReport> => {
+        const hub = hubName(h);
+        try {
+          return { hub, state: 'ok', peers: (await this.call<{ peers: HubReport['peers'] }>(h, 'GET', '/hub/peers', null)).peers };
+        } catch (err) {
+          return { hub, state: (err as { status?: number }).status === 404 ? 'old' : 'down', peers: [] };
+        }
+      }),
+    );
+  }
+
+  async syncPeers(peers: Pick<HubPeer, 'publicKey' | 'tunnelIp'>[], list?: HubListMeta) {
     const hubs = hubUrls();
     const ok = await Promise.allSettled(
       hubs.map(async (h) => {
-        for (let i = 0; i < peers.length; i += SYNC_CHUNK) await this.call(h, 'PUT', '/hub/peers', { peers: peers.slice(i, i + SYNC_CHUNK) }, 60_000);
+        const hub = hubName(h);
+        const parts = Math.max(1, Math.ceil(peers.length / SYNC_CHUNK));
+        let last: HubSyncResult = {};
+        for (let part = 0; part < parts; part++) {
+          const body = {
+            peers: peers.slice(part * SYNC_CHUNK, (part + 1) * SYNC_CHUNK),
+            ...(list ? { list: { version: list.version, part, parts, total: peers.length }, cancelled: list.cancelled, probes: list.probes, ...list.cleanupOf(hub) } : {}),
+          };
+          last = await this.call<HubSyncResult>(h, 'PUT', '/hub/peers', body, 60_000);
+        }
+        list?.onResult(hub, last);
       }),
     );
     ok.forEach((r, i) => {
@@ -111,17 +187,17 @@ export class HttpHubClient extends HubClient {
     return ok.filter((r) => r.status === 'fulfilled').length;
   }
 
-  private async radius(path: '/hub/disconnect' | '/hub/coa', req: DisconnectRequest | CoaRequest): Promise<{ acked: boolean }> {
+  private async radius(path: '/hub/disconnect' | '/hub/coa', req: DisconnectRequest | CoaRequest): Promise<RouterReply> {
     if (this.lab(path)) return { acked: false };
     const hubs = hubsFor(req.tunnelIp);
     // Every hub may hold a cached "yes" for this login: drop it before the session goes.
     if (hubs.length > 1) await this.everywhere('POST', '/hub/forget', { tunnelIp: req.tunnelIp, username: req.username }, FORGET_TIMEOUT_MS);
     let failure: Error | null = null;
-    let answered = false;
+    const replies: (boolean | undefined)[] = [];
     for (const hub of hubs) {
       try {
-        const r = await this.call<{ acked: boolean }>(hub, 'POST', path, req);
-        answered = true;
+        const r = await this.call<RouterReply>(hub, 'POST', path, req);
+        replies.push(r.answered);
         if (r.acked) {
           hubWorked(hub, req.tunnelIp);
           return r;
@@ -130,8 +206,9 @@ export class HttpHubClient extends HubClient {
         failure = err as Error;
       }
     }
-    if (!answered && failure) throw failure;
-    return { acked: false };
+    if (!replies.length && failure) throw failure;
+    const answered = replies.includes(true) ? true : replies.includes(undefined) ? undefined : false;
+    return { acked: false, answered };
   }
 
   disconnect(req: DisconnectRequest) {
@@ -145,7 +222,7 @@ export class HttpHubClient extends HubClient {
   health(): Promise<HubHealth[]> {
     return Promise.all(
       hubUrls().map(async (hub) => {
-        const name = env.ROUTER_HUBS.find((h) => h.controlUrl?.replace(/\/$/, '') === hub)?.name ?? env.ROUTER_HUBS[0]?.name ?? 'hub';
+        const name = hubName(hub);
         try {
           const res = await fetch(`${hub}/healthz`, { signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS) });
           const b = (await res.json()) as { ok?: boolean; api?: boolean | null };

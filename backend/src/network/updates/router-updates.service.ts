@@ -26,6 +26,7 @@ import { MessagingService } from '../../messaging/messaging.service';
 import { tenantUrl } from '../../tenancy/portal-url';
 import { RouterAdapterFactory, RouterError, restTargetOf, type MikrotikRest } from '../adapters';
 import { SCRIPT_VERSION } from '../script-generator';
+import { RouterOsReleasesService } from './releases.service';
 import { compareVersions, inWindow, parseVersion, sameVersion, updateStatus, type ReleaseLite } from './routeros-version';
 
 type RunRow = typeof routerUpdateRuns.$inferSelect;
@@ -65,6 +66,7 @@ export class RouterUpdatesService {
 
   constructor(
     private readonly db: DatabaseService,
+    private readonly feed: RouterOsReleasesService,
     private readonly adapters: RouterAdapterFactory,
     private readonly messaging: MessagingService,
     private readonly audit: AuditService,
@@ -101,6 +103,7 @@ export class RouterUpdatesService {
   /** Every router with its update status, plus what needs attention. */
   async overview(tenantId: string) {
     const rel = await this.releases();
+    const safe = (await this.feed.safeVersions()).versions;
     return this.db.tx(async (tx) => {
       const prefs = await this.prefs(tx, tenantId);
       const rows = await tx
@@ -114,7 +117,7 @@ export class RouterUpdatesService {
         .where(inArray(routerUpdateItems.status, ['pending', ...ACTIVE_UPDATE_ITEM]));
       const routers = rows.map(({ n, site }) => {
         const channel = ((n.facts.updateChannel as RouterOsChannel | undefined) ?? prefs.channel);
-        const st = updateStatus(n.routerOsVersion, rel.get(channel) ?? []);
+        const st = updateStatus(n.routerOsVersion, rel.get(channel) ?? [], safe);
         const inRun = active.find((a) => a.nasId === n.id);
         return {
           id: n.id,

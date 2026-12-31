@@ -206,7 +206,9 @@ export function toMyReferralDto(r: ReferralRow, j: { refereeCustomerName: string
   };
 }
 
-export function toRewardDto(r: ReferralRewardRow) {
+/** `voucher` is the personal code made for a discount or voucher reward. */
+export function toRewardDto(r: ReferralRewardRow, voucher?: { code: string | null; used: boolean; validUntil: Date | null }) {
+  const code = r.givenAt ? (voucher?.code ?? null) : null;
   return {
     id: r.id,
     referralId: r.referralId,
@@ -215,8 +217,11 @@ export function toRewardDto(r: ReferralRewardRow) {
     rewardValue: r.rewardValue,
     rewardDescription: describeReward(r),
     voucherId: r.voucherId,
-    status: r.status,
-    expiresAt: iso(r.expiresAt),
+    voucherCode: code,
+    status: code && voucher?.used ? ('consumed' as const) : r.status,
+    /** Null = promised but not given yet. */
+    givenAt: iso(r.givenAt),
+    expiresAt: iso(code ? (voucher?.validUntil ?? null) : r.expiresAt),
     createdAt: r.createdAt.toISOString(),
   };
 }

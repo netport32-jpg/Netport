@@ -6,6 +6,8 @@ import { addValidity } from '../billing/period';
 import { validityOf } from '../billing/billing.service';
 import { decryptSecret } from '../common/crypto';
 import { decide, type Decision } from './radius-policy';
+import { PROVEN_ADDRESS } from './router-identity';
+import { RouterIdentityService, type RadiusNas } from './router-identity.service';
 import { DevicesService } from '../hotspot/devices.service';
 import { isMacUsername, normalizeMac } from '../hotspot/chap';
 import { AccessVouchersService } from '../resale/access-vouchers.service';
@@ -26,6 +28,14 @@ export function attr(attrs: RadiusAttrs, name: string): string | undefined {
     return first === undefined || first === null ? undefined : String(first);
   }
   return undefined;
+}
+
+/** The address a router gives, and the one the hub proved. A proof that is not exactly one address is no proof. */
+export function addressesOf(attrs: RadiusAttrs): { claimed?: string; proven?: string } {
+  const v = attrs[PROVEN_ADDRESS];
+  const inner = v && typeof v === 'object' && 'value' in v ? v.value : v;
+  const clear = !Array.isArray(inner) || inner.length === 1;
+  return { claimed: attr(attrs, 'NAS-IP-Address') ?? attr(attrs, 'Packet-Src-IP-Address'), proven: clear ? attr(attrs, PROVEN_ADDRESS) : undefined };
 }
 
 const num = (attrs: RadiusAttrs, name: string) => {
@@ -57,9 +67,8 @@ function decisionToRest(decision: Decision): RestReply {
 export { normalizeMac } from '../hotspot/chap';
 
 /**
- * The decision service FreeRADIUS calls on every login and accounting packet. NAS identity
- * comes from the tunnel source address (WireGuard binds it to the router's key), so a
- * router can only ever act for its own ISP.
+ * The decision service FreeRADIUS calls on every login and accounting packet. Which router is
+ * speaking is decided by RouterIdentityService, from the tunnel address the hub proved.
  */
 @Injectable()
 export class RadiusService {
@@ -69,22 +78,12 @@ export class RadiusService {
     private readonly db: DatabaseService,
     private readonly devices: DevicesService,
     private readonly vouchers: AccessVouchersService,
+    private readonly identity: RouterIdentityService,
   ) {}
 
-  private nasByIp(ip: string | undefined) {
-    if (!ip) return Promise.resolve(undefined);
-    return this.db.asSystem(async (tx) => {
-      const [row] = await tx
-        .select({ id: nasDevices.id, tenantId: nasDevices.tenantId, mode: nasDevices.mode, radiusSecretEnc: nasDevices.radiusSecretEnc, name: nasDevices.name })
-        .from(nasDevices)
-        .where(eq(nasDevices.tunnelIp, ip));
-      return row;
-    });
-  }
-
   /** Dynamic client lookup: FreeRADIUS asks for the shared secret of an unknown source IP. */
-  async client(ip: string): Promise<RestReply | null> {
-    const nas = await this.nasByIp(ip);
+  async client(ip: string, proven?: string): Promise<RestReply | null> {
+    const [{ nas }] = await this.identity.identify([{ claimed: ip, proven }]);
     if (!nas?.radiusSecretEnc || nas.mode !== 'radius') return null;
     return toRest({
       'control:FreeRADIUS-Client-IP-Address': ip,
@@ -95,9 +94,9 @@ export class RadiusService {
   }
 
   async authorize(attrs: RadiusAttrs): Promise<RestReply> {
-    const nasIp = attr(attrs, 'NAS-IP-Address') ?? attr(attrs, 'Packet-Src-IP-Address');
     const username = attr(attrs, 'User-Name')?.trim();
-    const nas = await this.nasByIp(nasIp);
+    const [{ nas, refused }] = await this.identity.identify([addressesOf(attrs)]);
+    if (refused) return decisionToRest({ result: 'reject', message: 'This router could not be verified', reason: 'router_not_proven' });
     if (!nas || !username) return decisionToRest({ result: 'reject', message: 'Unknown router or user', reason: 'no_nas' });
     const seen = { mac: normalizeMac(attr(attrs, 'Calling-Station-Id')), ip: attr(attrs, 'Framed-IP-Address') ?? null, nasId: nas.id };
 
@@ -219,10 +218,12 @@ export class RadiusService {
    * usual case (a session we know) is one statement for the whole batch. Only counters move, exactly
    * as in `accounting`; sessions we have not seen go through it one by one.
    */
-  async accountingBatch(events: { attrs: RadiusAttrs; at: Date }[]): Promise<{ updated: number; single: number }> {
-    const rows = events.map(({ attrs, at }, i) => ({
+  async accountingBatch(all: { attrs: RadiusAttrs; at: Date }[]): Promise<{ updated: number; single: number; refused?: number }> {
+    const who = await this.identity.identify(all.map((e) => addressesOf(e.attrs)));
+    const events = all.map((e, i) => ({ ...e, ...who[i] })).filter((e) => !e.refused);
+    const rows = events.map(({ attrs, at, nas }, i) => ({
       i,
-      ip: attr(attrs, 'NAS-IP-Address') ?? attr(attrs, 'Packet-Src-IP-Address') ?? '',
+      nas: nas?.id ?? null,
       sid: attr(attrs, 'Acct-Session-Id') ?? '',
       at: at.toISOString(),
       secs: Math.round(num(attrs, 'Acct-Session-Time')),
@@ -231,16 +232,15 @@ export class RadiusService {
       fip: attr(attrs, 'Framed-IP-Address') ?? null,
       interim: attr(attrs, 'Acct-Status-Type') === 'Interim-Update',
     }));
-    // The router is found by its tunnel address, which WireGuard ties to its key, so a router can
-    // only touch its own sessions. Rows are locked in id order: two hubs can't deadlock.
+    // Only sessions of the router that was identified above. Rows are locked in id order: two hubs can't deadlock.
     const res = await this.db.asSystem((tx) =>
       tx.execute<{ i: number }>(sql`
         with e as (
-          select * from jsonb_to_recordset(${JSON.stringify(rows.filter((r) => r.interim && r.sid))}::jsonb)
-            as x(i int, ip text, sid text, at timestamptz, secs int, inb bigint, outb bigint, fip text)
+          select * from jsonb_to_recordset(${JSON.stringify(rows.filter((r) => r.interim && r.sid && r.nas))}::jsonb)
+            as x(i int, nas uuid, sid text, at timestamptz, secs int, inb bigint, outb bigint, fip text)
         ), m as materialized (
           select s.id, e.* from e
-          join ${nasDevices} n on n.tunnel_ip = e.ip
+          join ${nasDevices} n on n.id = e.nas
           join ${radiusSessions} s on s.tenant_id = n.tenant_id and s.nas_id = n.id and s.acct_session_id = e.sid
           order by s.id for update of s
         ), u as (
@@ -254,13 +254,18 @@ export class RadiusService {
     );
     const done = new Set(res.rows.map((r) => r.i));
     const rest = events.filter((_, i) => !done.has(i));
-    for (const e of rest) await this.accounting(e.attrs, e.at);
-    return { updated: done.size, single: rest.length };
+    for (const e of rest) await this.record(e.nas, e.attrs, e.at);
+    const refused = all.length - events.length;
+    return { updated: done.size, single: rest.length, ...(refused ? { refused } : {}) };
   }
 
   /** Accounting Start / Interim-Update / Stop. Idempotent per (router, Acct-Session-Id). */
   async accounting(attrs: RadiusAttrs, now = new Date()): Promise<void> {
-    const nas = await this.nasByIp(attr(attrs, 'NAS-IP-Address') ?? attr(attrs, 'Packet-Src-IP-Address'));
+    const [{ nas }] = await this.identity.identify([addressesOf(attrs)]);
+    await this.record(nas, attrs, now);
+  }
+
+  private async record(nas: RadiusNas | undefined, attrs: RadiusAttrs, now: Date): Promise<void> {
     const sessionId = attr(attrs, 'Acct-Session-Id');
     const username = attr(attrs, 'User-Name');
     if (!nas || !sessionId || !username) return;

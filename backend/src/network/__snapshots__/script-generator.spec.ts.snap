@@ -97,3 +97,44 @@ exports[`generateOnboardingScript matches the reviewed snapshot (any change to r
 :log info "NetPort onboarding finished"
 :put "NetPort: done. Return to the NetPort tab to watch the checks go green.""
 `;
+
+exports[`new keys moves the router, and puts every setting back when no hub answers 1`] = `
+"# NetPort: new keys for "Kasarani POP". Safe to stop: the old keys work until the new ones are proven.
+{
+:if ([:len [/interface wireguard find where name="np-wg"]] = 0) do={ :error "NetPort: this router has no NetPort tunnel. Use the setup command instead." }
+/interface wireguard remove [find where name="np-wg-new"]
+/interface wireguard add name="np-wg-new" listen-port=13232 mtu=1420 comment="np:wg:v4"
+:local npPk [/interface wireguard get [find where name="np-wg-new"] public-key]
+:local npSerial ""
+:do { :set npSerial [/system routerboard get serial-number] } on-error={}
+:local npBody ("{\\"publicKey\\":\\"" . $npPk . "\\",\\"version\\":\\"" . [/system resource get version] . "\\",\\"board\\":\\"" . [/system resource get board-name] . "\\",\\"serial\\":\\"" . $npSerial . "\\",\\"scriptVersion\\":4}")
+/tool fetch url="https://api.example.com/r/register" http-method=post http-header-field="Authorization: Bearer onb_tok,Content-Type: application/json" http-data=$npBody check-certificate=yes output=none
+:local npOldAddr [/ip address get [:pick [/ip address find where comment~"^np:wg-addr:"] 0] address]
+:local npRad [:pick [/radius find where comment~"^np:radius:"] 0]
+:local npOldSrc [/radius get $npRad src-address]
+:local npOldSecret [/radius get $npRad secret]
+/interface wireguard peers set [find where comment~"^np:wg-peer:"] interface="np-wg-new"
+/ip address set [find where comment~"^np:wg-addr:"] address="10.64.0.99/16" interface="np-wg-new"
+/ip firewall filter set [find where comment~"^np:fw-in:"] in-interface="np-wg-new"
+/radius set [find where comment~"^np:radius:"] src-address=10.64.0.99 secret="new-secret"
+:local npUp 0
+:for i from=1 to=12 do={ :if ($npUp = 0) do={ :delay 5s; :foreach h in={10.64.0.1;10.64.0.2} do={ :if ($npUp = 0) do={ :do { :set npUp [/ping address=$h count=1] } on-error={} } } } }
+:if ($npUp = 0) do={
+/interface wireguard peers set [find where comment~"^np:wg-peer:"] interface="np-wg"
+/ip address set [find where comment~"^np:wg-addr:"] address=$npOldAddr interface="np-wg"
+/ip firewall filter set [find where comment~"^np:fw-in:"] in-interface="np-wg"
+/radius set [find where comment~"^np:radius:"] src-address=$npOldSrc secret=$npOldSecret
+/interface wireguard remove [find where name="np-wg-new"]
+:error "NetPort: no hub answered on the new keys, so this router is back on its old ones. Nothing changed for customers."
+}
+/interface wireguard remove [find where name="np-wg"]
+/interface wireguard set [find where name="np-wg-new"] name="np-wg" listen-port=13231
+:local npNew "next_agent"
+:local npOld ""
+:do { :local t [/system script get [find where name="np-heartbeat"] source]; :local a ([:find $t "Authorization: Bearer "] + 22); :set npOld [:pick $t $a [:find $t "," $a]] } on-error={}
+:if ([:len $npOld] >= 16) do={ :foreach s in=[/system script find where comment~"^np:"] do={ :local t [/system script get $s source]; :local p [:find $t $npOld]; :if ([:typeof $p] = "num") do={ /system script set $s source=([:pick $t 0 $p] . $npNew . [:pick $t ($p + [:len $npOld]) [:len $t]]) } } }
+:do { /system script run np-heartbeat } on-error={}
+}
+:log info "NetPort: this router now uses its new keys"
+:put "NetPort: done. The old keys stop working by themselves after 24 hours.""
+`;

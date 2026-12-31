@@ -29,18 +29,21 @@ export async function enablePush(): Promise<"on" | "denied" | "unavailable"> {
   if (!key) return "unavailable";
   const permission = await Notification.requestPermission();
   if (permission !== "granted") return "denied";
-  const reg = (await registerServiceWorker()) ?? (await navigator.serviceWorker.ready);
-  const sub = (await reg.pushManager.getSubscription()) ?? (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key) }));
-  await api.post("/me/notifications/push", sub.toJSON());
+  await subscribeDevice(key);
   return "on";
 }
 
-/** Already allowed: make sure the server still has this device (e.g. after signing in again). */
+async function subscribeDevice(key: string) {
+  const reg = (await registerServiceWorker()) ?? (await navigator.serviceWorker.ready);
+  const sub = (await reg.pushManager.getSubscription()) ?? (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key) }));
+  await api.post("/me/notifications/push", sub.toJSON());
+}
+
+/** Already allowed: make sure the server has this device again (signing out ends its subscription). */
 export async function resyncPush(): Promise<void> {
   if (!pushSupported() || Notification.permission !== "granted") return;
-  const reg = await registerServiceWorker();
-  const sub = await reg?.pushManager.getSubscription();
-  if (sub) await api.post("/me/notifications/push", sub.toJSON()).catch(() => undefined);
+  const key = await pushKey();
+  if (key) await subscribeDevice(key).catch(() => undefined);
 }
 
 export function setAppBadge(count: number) {

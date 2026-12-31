@@ -3,6 +3,7 @@ import { and, eq, gt, inArray, isNotNull, isNull, lt, sql } from 'drizzle-orm';
 import { DatabaseService } from '../database/database.service';
 import { payments } from '../database/schema';
 import { MpesaCallbacksService } from './mpesa/callbacks.service';
+import { PaymentDecisionsService } from './payment-decisions.service';
 import { PaymentsService, STK_RECHECK_MAX_QUERIES, STK_RECHECK_WINDOW_MS } from './payments.service';
 
 const SWEEP_PARALLEL = 10;
@@ -19,6 +20,7 @@ export class PaymentsProcessor {
     private readonly db: DatabaseService,
     private readonly payments: PaymentsService,
     private readonly callbacks: MpesaCallbacksService,
+    private readonly decisions: PaymentDecisionsService,
   ) {}
 
   async handle(name: string, data: Record<string, unknown>): Promise<unknown> {
@@ -87,6 +89,8 @@ export class PaymentsProcessor {
         .where(and(sql`${payments.status} = 'pending'`, sql`${payments.method} = 'stk'`, isNull(payments.checkoutRequestId), lt(payments.createdAt, new Date(Date.now() - 2 * 60_000))))
         .returning({ id: payments.id }),
     );
+    await this.decisions.alertHeld().catch((err: unknown) => this.logger.error({ err }, 'Held payments: could not tell the ISP'));
+    await this.decisions.erasePayers().catch((err: unknown) => this.logger.error({ err }, 'Could not remove personal data from payments'));
     if (overdue.length || stuck.length) this.logger.log({ expired: overdue.length, failed: stuck.length }, 'Payment sweep');
     return { expired: overdue.length, failed: stuck.length, recovered, rechecked: unanswered.length };
   }

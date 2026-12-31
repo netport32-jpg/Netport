@@ -256,6 +256,15 @@ export const routerosReleases = pgTable(
   (t) => [uniqueIndex('routeros_releases_channel_version_uq').on(t.channel, t.version)],
 );
 
+/** One row for the whole platform: the safe RouterOS versions set by NetPort's staff (no row = the list in the code). */
+export const routerosSafeVersions = pgTable('routeros_safe_versions', {
+  id: integer('id').primaryKey().default(1),
+  versions: jsonb('versions').$type<unknown>().notNull(),
+  note: text('note'),
+  updatedBy: text('updated_by'),
+  updatedAt: ts('updated_at').notNull().defaultNow(),
+}, (t) => [check('routeros_safe_versions_one_row', sql`${t.id} = 1`)]);
+
 export type RouterUpdateRunStatus = 'scheduled' | 'running' | 'halted' | 'done' | 'cancelled';
 export type RouterUpdateItemStatus = 'pending' | 'installing' | 'rebooting' | 'firmware' | 'done' | 'failed' | 'skipped';
 export const ACTIVE_UPDATE_ITEM: readonly RouterUpdateItemStatus[] = ['installing', 'rebooting', 'firmware'];

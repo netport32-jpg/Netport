@@ -12,6 +12,8 @@ import { PaymentHooks } from './payment-hooks';
 import { PaymentsProcessor } from './payments.processor';
 import { StatementImportService } from './statement-import.service';
 import { ReversalsService } from './reversals.service';
+import { PaymentMatching } from './payment-matching.service';
+import { PaymentDecisionsService } from './payment-decisions.service';
 import { DarajaClient, HttpDarajaClient, MockDarajaClient } from './mpesa/daraja.client';
 import { DarajaCredentialResolver } from './mpesa/credentials';
 import { DarajaService } from './mpesa/daraja.service';
@@ -31,6 +33,8 @@ import { GatewaysService } from './gateways/gateways.service';
     PaymentsProcessor,
     StatementImportService,
     ReversalsService,
+    PaymentMatching,
+    PaymentDecisionsService,
     DarajaCredentialResolver,
     DarajaService,
     MpesaCallbacksService,

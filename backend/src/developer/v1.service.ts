@@ -186,6 +186,8 @@ export class V1Service {
           provider: p.provider,
           method: p.method,
           receipt: p.providerReceipt,
+          claimed_receipt: p.claimedReference,
+          duplicate_of: p.duplicateOfId,
           phone: p.phone,
           payer_name: p.payerName,
           paid_at: iso(p.paidAt),

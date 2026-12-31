@@ -52,7 +52,8 @@ import { CredentialActions } from "@/components/admin/customers/control/Credenti
 import { CustomerSessionsPanel } from "@/components/admin/customers/control/CustomerSessionsPanel";
 import { CustomerTimeline } from "@/components/admin/customers/control/CustomerTimeline";
 import type { ServiceAccount } from "@/lib/router-types";
-import type { PaymentProvider } from "@/lib/types";
+import type { PaymentProvider, SuspensionReason } from "@/lib/types";
+import { SUSPENSION_LABELS, suspensionEffect } from "@/lib/suspension";
 
 export default function AdminCustomerDetailPage() {
   const { id = "" } = useParams();
@@ -79,6 +80,7 @@ export default function AdminCustomerDetailPage() {
   const [payRef, setPayRef] = useState("");
   const [payNote, setPayNote] = useState("");
   const [suspendReason, setSuspendReason] = useState("");
+  const [suspendWhy, setSuspendWhy] = useState<SuspensionReason | "">("");
   const [saConfirm, setSaConfirm] = useState<{ action: "suspend" | "restore"; sa: ServiceAccount } | null>(null);
 
   const { data, isLoading, error } = useQuery({
@@ -88,16 +90,17 @@ export default function AdminCustomerDetailPage() {
   });
 
   const setStatus = useMutation({
-    mutationFn: (input: { status: "active" | "suspended"; reason?: string }) =>
-      adminApi.setCustomerStatus(id, input.status, input.reason),
+    mutationFn: (input: { status: "active" | "suspended"; reason?: string; suspensionReason?: SuspensionReason }) =>
+      adminApi.setCustomerStatus(id, input.status, input.reason, input.suspensionReason),
     onSuccess: (c) => {
       toast({
         title: c.status === "suspended" ? "Account suspended" : "Account activated",
-        description: "Logged in the audit trail. Network reconciler will converge.",
+        description: c.status === "suspended" ? suspensionEffect(c.suspension?.reason) : "The router is being told now.",
       });
       qc.invalidateQueries({ queryKey: ["admin", "customer", id] });
       qc.invalidateQueries({ queryKey: ["admin", "customers"] });
       setSuspendReason("");
+      setSuspendWhy("");
     },
     onError: (e) => toast({ title: "Couldn't update status", description: errorMessage(e), variant: "destructive" }),
   });
@@ -304,6 +307,13 @@ export default function AdminCustomerDetailPage() {
                   </span>
                 )}
               </div>
+              {customer.suspension && (
+                <p className="mt-2 text-sm text-danger">
+                  Suspended: {customer.suspension.reason ? SUSPENSION_LABELS[customer.suspension.reason] : "no reason recorded"}
+                  {customer.suspension.at && ` since ${formatDate(customer.suspension.at)}`}
+                  {customer.suspension.note && ` (${customer.suspension.note})`}. {suspensionEffect(customer.suspension.reason)}
+                </p>
+              )}
               {(customer.area || customer.address) && (
                 <p className="mt-2 text-sm text-muted-foreground">
                   {[customer.area, customer.address].filter(Boolean).join(" · ")}
@@ -341,48 +351,73 @@ export default function AdminCustomerDetailPage() {
             {canExtend && <ExtendButton customerId={customer.id} expiresAt={subscription?.expiresAt ?? null} />}
             {canSuspend && <PausePlanButton customerId={customer.id} subscription={subscription ?? null} />}
             {canEdit && <PortalPasswordMenu customerId={customer.id} name={customer.fullName} />}
-            {canEdit && isActive && (
-              <AlertDialog>
+            {canSuspend && (isActive || customer.status === "suspended") && (
+              <AlertDialog
+                onOpenChange={(open) => {
+                  if (!open) return;
+                  setSuspendWhy(customer.suspension?.reason ?? "");
+                  setSuspendReason(customer.suspension?.note ?? "");
+                }}
+              >
                 <AlertDialogTrigger asChild>
                   <Button variant="outline" disabled={setStatus.isPending}>
-                    <Pause className="mr-1 h-4 w-4" /> Suspend
+                    <Pause className="mr-1 h-4 w-4" /> {isActive ? "Suspend" : "Change reason"}
                   </Button>
                 </AlertDialogTrigger>
                 <AlertDialogContent>
                   <AlertDialogHeader>
-                    <AlertDialogTitle>Suspend {customer.accountNumber}?</AlertDialogTitle>
+                    <AlertDialogTitle>
+                      {isActive ? `Suspend ${customer.accountNumber}?` : `Why is ${customer.accountNumber} suspended?`}
+                    </AlertDialogTitle>
                     <AlertDialogDescription>
-                      Sets desired state to suspended. The network reconciler will apply the walled-garden /
-                      disconnect when the NAS is reachable. This is audited.
+                      {isActive
+                        ? "Their internet is switched off. The reason decides whether a payment switches it back on."
+                        : "The reason decides whether a payment switches their internet back on."}
                     </AlertDialogDescription>
                   </AlertDialogHeader>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="suspend-reason">Reason (optional)</Label>
-                    <Input
-                      id="suspend-reason"
-                      value={suspendReason}
-                      onChange={(e) => setSuspendReason(e.target.value)}
-                      placeholder="Non-payment / abuse…"
-                    />
+                  <div className="space-y-3">
+                    <div className="space-y-1.5">
+                      <Label htmlFor="suspend-why">Reason</Label>
+                      <Select value={suspendWhy} onValueChange={(v) => setSuspendWhy(v as SuspensionReason)}>
+                        <SelectTrigger id="suspend-why">
+                          <SelectValue placeholder="Choose a reason" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {Object.entries(SUSPENSION_LABELS).map(([value, label]) => (
+                            <SelectItem key={value} value={value}>
+                              {label}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      {suspendWhy && <p className="text-xs text-muted-foreground">{suspensionEffect(suspendWhy)}</p>}
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="suspend-reason">Note for staff (optional)</Label>
+                      <Input id="suspend-reason" maxLength={200} value={suspendReason} onChange={(e) => setSuspendReason(e.target.value)} />
+                    </div>
                   </div>
                   <AlertDialogFooter>
                     <AlertDialogCancel>Cancel</AlertDialogCancel>
                     <AlertDialogAction
                       className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                      disabled={!suspendWhy}
                       onClick={() =>
+                        suspendWhy &&
                         setStatus.mutate({
                           status: "suspended",
                           reason: suspendReason.trim() || undefined,
+                          suspensionReason: suspendWhy,
                         })
                       }
                     >
-                      Suspend
+                      {isActive ? "Suspend" : "Save"}
                     </AlertDialogAction>
                   </AlertDialogFooter>
                 </AlertDialogContent>
               </AlertDialog>
             )}
-            {canEdit && !isActive && customer.status === "suspended" && (
+            {canSuspend && customer.status === "suspended" && (
               <AlertDialog>
                 <AlertDialogTrigger asChild>
                   <Button disabled={setStatus.isPending}>
@@ -393,8 +428,8 @@ export default function AdminCustomerDetailPage() {
                   <AlertDialogHeader>
                     <AlertDialogTitle>Activate {customer.accountNumber}?</AlertDialogTitle>
                     <AlertDialogDescription>
-                      Restores desired active state. Service comes back when the reconciler confirms on the
-                      NAS. Audited.
+                      Their internet is switched back on. If their paid time is over, money waiting on the account
+                      is used for a new period first.
                     </AlertDialogDescription>
                   </AlertDialogHeader>
                   <AlertDialogFooter>
@@ -597,7 +632,7 @@ export default function AdminCustomerDetailPage() {
                 payments.map((p) => (
                   <TableRow key={p.id}>
                     <TableCell className="text-sm text-muted-foreground num">{formatDate(p.createdAt)}</TableCell>
-                    <TableCell className="font-mono text-xs">{p.providerRef ?? "—"}</TableCell>
+                    <TableCell className="font-mono text-xs">{p.providerRef ?? p.claimedRef ?? "—"}</TableCell>
                     <TableCell className="text-sm capitalize text-muted-foreground">{p.method}</TableCell>
                     <TableCell>
                       <StatusBadge status={p.status === "success" ? "completed" : p.status} />

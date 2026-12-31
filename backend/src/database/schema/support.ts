@@ -131,6 +131,8 @@ export const notifications = pgTable(
     broadcastId: uuid('broadcast_id'),
     /** Prevents duplicate system notifications, e.g. "expiry:<subId>:<date>". */
     dedupeKey: text('dedupe_key'),
+    /** False: sent by SMS or WhatsApp only. The row stops a repeat; the customer does not see it. */
+    inApp: boolean('in_app').notNull().default(true),
     readAt: ts('read_at'),
     /** Sent to the customer's phone (Web Push); null = not yet. */
     pushedAt: ts('pushed_at'),

@@ -17,7 +17,6 @@ import { MessagingCreditsService } from '../messaging/messaging-credits.service'
 import { MessagingService } from '../messaging/messaging.service';
 import { countSmsSegments } from '../messaging/sms-segments';
 import { resolveSmsSender } from '../messaging/sms-resolve';
-import { renderTemplate } from '../messaging/default-message-templates';
 import { chunk, segmentRecipients } from '../marketing/segments';
 import { ConsentService } from '../messaging/consent.service';
 import { SmsRouter } from '../messaging/gateways/sms-router.service';
@@ -135,7 +134,11 @@ export class BroadcastsService {
           .from(messageTemplates)
           .where(and(eq(messageTemplates.id, templateId), eq(messageTemplates.tenantId, s.tenantId)));
         if (!tpl) throw badRequest('TEMPLATE_NOT_FOUND', 'Message template not found');
-        body = renderTemplate(tpl.body, {});
+        body = tpl.body;
+      }
+      // Everyone gets the same text, so a value such as {{name}} would arrive as it is written.
+      if (/\{\{.*?\}\}/.test(`${input.title} ${body}`)) {
+        throw badRequest('BROADCAST_HAS_PLACEHOLDERS', 'This message goes to many people at once, so it cannot use {{name}} or other {{values}}. Remove them and send again.');
       }
       let smsStatus: BroadcastSmsStatus = 'not_requested';
       let smsError: string | null = null;

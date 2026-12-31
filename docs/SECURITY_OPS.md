@@ -25,12 +25,12 @@ Set `ALERT_EMAIL_TO` (comma-separated) to your ops inbox. Uses platform SMTP (`E
 
 | Hook | When |
 | --- | --- |
-| `noteSecurityEvent` | Every `security.*` audit write; emails on burst (`ALERT_SECURITY_BURST_THRESHOLD` in `ALERT_SECURITY_BURST_WINDOW_SECONDS`) |
+| `noteSecurityEvent` | Signs of an attack among the `security.*` audit writes; emails on burst (`ALERT_SECURITY_BURST_THRESHOLD` in `ALERT_SECURITY_BURST_WINDOW_SECONDS`) |
 | `noteStkFailure` | STK push/query failures; emails on spike (`ALERT_STK_FAILURE_*`) |
 | `noteSmsCreditLow` | Call when AT balance / prepaid SMS credits are low (billing agent hook) |
 | `notify` | Generic alert for anything else |
 
-Alerts always **log**. Email/SMS are suppressed per `kind` for `ALERT_COOLDOWN_SECONDS` to avoid pager storms. If `ALERT_EMAIL_TO` is empty, behaviour is log-only.
+One fault is told once, then once more when it is over; an urgent one goes to a second person when nobody confirms it. Without `ALERT_EMAIL_TO` and `ALERT_SMS_TO`, alerts are only logged. Who is told, the full list and how to test it: [ALERTS.md](./ALERTS.md).
 
 Console remains available: **`/platform/security`** (`GET /platform/security`).
 
@@ -59,6 +59,8 @@ Application rate limits are a soft line. For volumetric DDoS and bot floods:
 See [DEPLOYMENT.md](./DEPLOYMENT.md).
 
 ## Incident checklist (owner)
+
+For a real incident follow [SECURITY_INCIDENT.md](./SECURITY_INCIDENT.md). This is the short daily check.
 
 1. Open `/platform/security` — note volume, IPs, tenants; check alert email.
 2. If login burst: confirm lockouts firing; enable Turnstile; temporarily tighten Cloudflare WAF / challenge.

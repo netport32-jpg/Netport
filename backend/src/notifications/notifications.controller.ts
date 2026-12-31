@@ -74,7 +74,7 @@ export class NotificationsController {
   @Principals('subscriber')
   @Get()
   async list(@CurrentSubscriber() s: SubscriberPrincipal, @Query(zBody(listSchema)) q: z.infer<typeof listSchema>) {
-    const mine = eq(notifications.customerId, s.id);
+    const mine = and(eq(notifications.customerId, s.id), eq(notifications.inApp, true));
     const where = and(mine, q.unreadOnly ? isNull(notifications.readAt) : undefined);
     return this.db.tx(async (tx) => {
       const [{ total }] = await tx.select({ total: count() }).from(notifications).where(where);

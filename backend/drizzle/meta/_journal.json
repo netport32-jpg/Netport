@@ -330,6 +330,34 @@
       "when": 1798649200000,
       "tag": "0046_erase_closed_isps",
       "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1798649201000,
+      "tag": "0047_payment_codes",
+      "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1798649202000,
+      "tag": "0048_settlement_reconnect",
+      "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "7",
+      "when": 1798649203000,
+      "tag": "0049_router_identity",
+      "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "7",
+      "when": 1798649204000,
+      "tag": "0050_messages_rewards",
+      "breakpoints": true
     }
   ]
 }

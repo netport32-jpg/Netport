@@ -11,12 +11,20 @@ export interface PaymentDto {
   invoiceId: string | null;
   amount: number;
   amountReceived: number | null;
+  /** The provider's exact amount when it was not a whole number of shillings. */
+  amountReceivedExact: number | null;
   currency: 'KES';
   provider: PaymentRow['provider'];
   method: PaymentRow['method'];
   status: PaymentRow['status'];
   /** M-Pesa receipt / bank reference. */
   providerRef: string | null;
+  /** A code typed by a customer, staff or another system: a claim, not proof. */
+  claimedRef: string | null;
+  /** The payment this one repeats (status 'duplicate'). */
+  duplicateOfId: string | null;
+  /** Waiting for staff: may be the same money as this payment. */
+  heldAgainstId: string | null;
   phone: string | null;
   accountReference: string | null;
   payerName: string | null;
@@ -39,11 +47,15 @@ export function toPaymentDto(p: PaymentRow, extra?: { customerMessage?: string; 
     invoiceId: p.invoiceId,
     amount: p.amount,
     amountReceived: p.amountReceived,
+    amountReceivedExact: p.amountReceivedCents !== null && p.amountReceivedCents % 100 !== 0 ? p.amountReceivedCents / 100 : null,
     currency: 'KES',
     provider: p.provider,
     method: p.method,
     status: p.status,
     providerRef: p.providerReceipt,
+    claimedRef: p.claimedReference,
+    duplicateOfId: p.duplicateOfId,
+    heldAgainstId: p.status === 'pending_approval' ? p.heldAgainstId : null,
     phone: p.phone,
     accountReference: p.accountReference,
     payerName: p.payerName,
@@ -106,6 +118,8 @@ export function toReversalDto(r: ReversalRow) {
     reason: r.reason,
     status: r.status,
     requestedById: r.requestedById,
+    source: r.source,
+    selfApproved: r.selfApproved,
     decidedById: r.decidedById,
     decidedAt: r.decidedAt?.toISOString() ?? null,
     decisionNote: r.decisionNote,

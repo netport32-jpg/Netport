@@ -13,7 +13,7 @@ const acct = (kind, octets) => ({ ...login, 'Acct-Session-Id': { value: ['s1'] }
 function setup(over = {}) {
   const s = { down: false, reply: [200, accept()], calls: [], clock: 1_000_000 };
   const fetchImpl = async (url, o) => {
-    s.calls.push({ path: new URL(url).pathname, headers: o.headers, body: o.body && JSON.parse(o.body) });
+    s.calls.push({ path: new URL(url).pathname, query: new URL(url).search, headers: o.headers, body: o.body && JSON.parse(o.body) });
     if (s.down) throw new Error('ECONNREFUSED');
     const [status, body] = s.reply;
     return new Response(status === 204 ? null : JSON.stringify(body), { status });
@@ -153,4 +153,52 @@ test('the cache survives a restart and is unreadable without the hub token', asy
   } finally {
     await rm(dir, { recursive: true });
   }
+});
+
+// ---------- the proven tunnel address (NetPort-Tunnel-IP, written by our FreeRADIUS only)
+
+const proven = (attrs, ip, claimed = ip) => ({ ...attrs, 'NAS-IP-Address': { type: 'ipaddr', value: [claimed] }, 'NetPort-Tunnel-IP': { type: 'ipaddr', value: [ip] } });
+
+test('the proven address reaches NetPort on every path: login, usage, batch, kept usage and secret lookup', async () => {
+  const { s, p } = setup();
+  const sent = (body) => body['NetPort-Tunnel-IP']?.value?.[0] ?? body['NetPort-Tunnel-IP'];
+  await p.authorize(proven(login, '10.64.0.11'));
+  await p.accounting(proven(acct('Start', 0), '10.64.0.11'));
+  assert.deepEqual(s.calls.map((c) => sent(c.body)), ['10.64.0.11', '10.64.0.11']);
+  await p.accounting(proven(acct('Interim-Update', 5), '10.64.0.11'));
+  s.calls.length = 0;
+  s.reply = [200, {}];
+  await p.flush();
+  assert.equal(sent(s.calls[0].body.events[0].attrs), '10.64.0.11');
+  s.down = true;
+  await p.accounting(proven(acct('Stop', 9), '10.64.0.11'));
+  Object.assign(s, { down: false, reply: [204, null] });
+  s.calls.length = 0;
+  await p.flush();
+  assert.equal(sent(s.calls[0].body), '10.64.0.11');
+
+  s.reply = [200, { 'control:FreeRADIUS-Client-Secret': v('abc') }];
+  await p.client('10.64.0.11', '10.64.0.11');
+  assert.equal(s.calls.at(-1).query, '?ip=10.64.0.11&proven=10.64.0.11');
+  await p.client('10.64.0.11'); // FreeRADIUS not updated yet
+  assert.equal(s.calls.at(-1).query, '?ip=10.64.0.11');
+});
+
+test('what the hub remembers belongs to the proven router, not to the address a router gives', async () => {
+  const { s, p } = setup();
+  await p.authorize(proven(login, '10.64.0.11'));
+  s.reply = [200, {}];
+  await p.accounting(proven(acct('Interim-Update', 50), '10.64.0.11'));
+  // Another router names the first one: neither its usage nor its cached login is touched.
+  await p.accounting(proven(acct('Interim-Update', 1), '10.64.0.12', '10.64.0.11'));
+  await p.accounting(proven(acct('Stop', 1), '10.64.0.12', '10.64.0.11'));
+  s.down = true;
+  assert.equal((await p.authorize(proven(login, '10.64.0.12', '10.64.0.11')))[0], 503);
+  assert.equal((await p.authorize(proven(login, '10.64.0.11')))[0], 200);
+  Object.assign(s, { down: false });
+  s.clock += 10_000;
+  s.calls.length = 0;
+  await p.flush();
+  assert.deepEqual(s.calls[0].body.events.map((e) => [e.attrs['NetPort-Tunnel-IP'], e.attrs['Acct-Input-Octets']]), [['10.64.0.11', '50']]);
+  assert.equal(p.forget('10.64.0.11', 'alice'), true, 'a suspend finds the login by the tunnel address NetPort knows');
 });

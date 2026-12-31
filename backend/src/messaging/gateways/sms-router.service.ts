@@ -12,6 +12,7 @@ import {
   type MessageLedgerReason,
   type SmsRouteClass,
 } from '../../database/schema';
+import { agreedToMarketing } from '../marketing-consent';
 import { MessagingCreditsService } from '../messaging-credits.service';
 import { SmsSender } from '../senders';
 import { countSmsSegments } from '../sms-segments';
@@ -42,7 +43,7 @@ export interface SmsResult {
   /** Gateway name or the platform provider. */
   via: string | null;
   providerMessageId?: string;
-  reason?: 'insufficient_credits' | 'delivery_failed' | 'duplicate';
+  reason?: 'insufficient_credits' | 'delivery_failed' | 'duplicate' | 'no_consent';
   /** True when the message key was already sent earlier (nothing sent now). */
   duplicate?: boolean;
 }
@@ -125,6 +126,12 @@ export class SmsRouter {
     const key = msg.key ?? randomUUID();
     const segments = countSmsSegments(msg.message);
     if (msg.tenantId && (await this.alreadySent(msg.tenantId, key))) return { sent: true, segments, via: null, duplicate: true, reason: 'duplicate' };
+    // Asked again at the last moment: a promotion may have waited in the queue while the customer opted out.
+    if (msg.messageClass === 'marketing') {
+      const { tenantId, to } = msg;
+      const agreed = !!tenantId && (await this.db.withTenant(tenantId, (tx) => agreedToMarketing(tx, tenantId, { phone: to })));
+      if (!agreed) return { sent: false, segments, via: null, reason: 'no_consent' };
+    }
 
     const route = msg.tenantId && !msg.platformPaid ? await this.route(msg.tenantId) : null;
     const cls = routeClassOf(msg.messageClass);

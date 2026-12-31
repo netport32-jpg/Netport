@@ -73,6 +73,8 @@ VITE_TENANT_BASE_DOMAIN=netport.co.ke
 # VITE_CAPTCHA_SITE_KEY=...
 ```
 
+`VITE_APP_ENV` and `APP_ENV` belong only on the test copy ([STAGING.md](./STAGING.md)). Never set them on the live services.
+
 No secrets in `VITE_*`. See [WHITELABEL.md](./WHITELABEL.md) for apex vs tenant subdomain vs custom domains on Vercel.
 
 ## Backend env
@@ -85,7 +87,7 @@ See `backend/.env.example`. Required in production:
 - `SMS_PROVIDER=africastalking`, `EMAIL_PROVIDER=smtp`, `MPESA_DRIVER=daraja`
 - `VPN_RELAY_URL` (+ token) for live router control
 - `RUN_WORKERS_IN_WEB=false` on the web service
-- **Recommended:** `MPESA_CALLBACK_IP_ALLOWLIST`, `ALERT_EMAIL_TO`, `CAPTCHA_PROVIDER=turnstile` (+ keys)
+- **Recommended:** `MPESA_CALLBACK_IP_ALLOWLIST`, `ALERT_EMAIL_TO`, `ALERT_SMS_TO`, `ALERT_SECOND_EMAIL_TO`, `ALERT_SECOND_SMS_TO` ([ALERTS.md](./ALERTS.md)), `CAPTCHA_PROVIDER=turnstile` (+ keys)
 
 ### Email (SMTP) vs SMS (Africa’s Talking)
 

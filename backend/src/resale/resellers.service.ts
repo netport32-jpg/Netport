@@ -383,7 +383,7 @@ export class ResellersService {
    * A paybill payment whose account is a reseller's R-xxxx: credit their wallet. Called by the
    * C2B confirmation handler inside its transaction; returns false when the ref is no reseller.
    */
-  async creditFromC2B(tx: Tx, p: { tenantId: string; ref: string; amount: number; receipt: string; collectionAccountId: string; phone: string | null; payerName: string | null; paidAt: Date; raw: Record<string, unknown> }): Promise<boolean> {
+  async creditFromC2B(tx: Tx, p: { tenantId: string; ref: string; amount: number; cents: number; receipt: string; collectionAccountId: string; phone: string | null; payerName: string | null; paidAt: Date; raw: Record<string, unknown> }): Promise<boolean> {
     const ref = p.ref.replace(/-/g, '');
     if (!/^R\d{4,}$/.test(ref)) return false;
     const [r] = await tx.select().from(resellers).where(eq(resellers.accountRef, ref)).for('update');
@@ -400,6 +400,7 @@ export class ResellersService {
         status: 'success',
         amount: p.amount,
         amountReceived: p.amount,
+        amountReceivedCents: p.cents,
         providerReceipt: p.receipt,
         phone: p.phone,
         payerName: p.payerName,

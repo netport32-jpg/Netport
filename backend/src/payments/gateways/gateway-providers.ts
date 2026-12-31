@@ -149,7 +149,8 @@ export interface StartResult {
 }
 
 export interface VerifyResult {
-  state: 'paid' | 'failed' | 'pending';
+  /** `reversed`: paid, then all of it sent back. */
+  state: 'paid' | 'failed' | 'pending' | 'reversed';
   receipt?: string | null;
   currency?: string;
   /** In `currency`, major units. */
@@ -210,7 +211,8 @@ const paystack = {
     const status = str(d.status);
     const base = { currency: str(d.currency), amount: Number(str(d.amount) || 0) / 100, receipt: str(d.id) ? `PSK${str(d.id)}` : null, message: str(d.gateway_response) || null, paidAt: date(d.paid_at) };
     if (status === 'success') return { state: 'paid', ...base };
-    if (status === 'failed' || status === 'reversed') return { state: 'failed', ...base };
+    if (status === 'reversed') return { state: 'reversed', ...base };
+    if (status === 'failed') return { state: 'failed', ...base };
     return { state: 'pending' };
   },
   async test(s: Secrets) {
@@ -315,7 +317,8 @@ const pesapal = {
     const code = Number(d.status_code);
     const base = { currency: str(d.currency), amount: Number(str(d.amount) || 0), receipt: str(d.confirmation_code) || null, message: str(d.payment_status_description) || null, paidAt: date(d.created_date) };
     if (code === 1) return { state: 'paid', ...base };
-    if (code === 2 || code === 3) return { state: 'failed', ...base };
+    if (code === 3) return { state: 'reversed', ...base };
+    if (code === 2) return { state: 'failed', ...base };
     return { state: 'pending' };
   },
   async test(s: Secrets, c: Config) {
@@ -393,6 +396,7 @@ const paypal = {
       const amt = obj(capture.amount);
       return { state: 'paid', currency: str(amt.currency_code), amount: Number(str(amt.value) || 0), receipt: str(capture.id) ? `PP${str(capture.id)}` : null, paidAt: date(capture.create_time) };
     }
+    if (capture.status === 'REFUNDED') return { state: 'reversed', message: 'Refunded on PayPal' };
     if (capture.status === 'DECLINED' || capture.status === 'FAILED') return { state: 'failed', message: `PayPal: ${str(capture.status).toLowerCase()}` };
     return { state: 'pending' };
   },
@@ -501,6 +505,7 @@ export function refsFromWebhook(body: unknown, query: Record<string, unknown>): 
   const related = obj(obj(resource.supplementary_data).related_ids);
   const out = [
     str(data.reference),
+    str(data.transaction_reference),
     str(data.tx_ref),
     str(b.txRef),
     str(object.id),

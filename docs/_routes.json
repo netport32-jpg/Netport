@@ -67,6 +67,18 @@
   },
   {
     "method": "GET",
+    "path": "/alerts/:token",
+    "controller": "AlertsController",
+    "access": "public"
+  },
+  {
+    "method": "POST",
+    "path": "/alerts/:token",
+    "controller": "AlertsController",
+    "access": "public"
+  },
+  {
+    "method": "GET",
     "path": "/analytics/admin",
     "controller": "AnalyticsController",
     "access": "staff: analytics.view"
@@ -1063,6 +1075,12 @@
   },
   {
     "method": "GET",
+    "path": "/finance/payment-duplicates",
+    "controller": "FinanceController",
+    "access": "staff: finance.view"
+  },
+  {
+    "method": "GET",
     "path": "/finance/tax",
     "controller": "FinanceController",
     "access": "staff: finance.view"
@@ -1915,6 +1933,12 @@
   },
   {
     "method": "GET",
+    "path": "/network/router-identity",
+    "controller": "RouterIdentityController",
+    "access": "staff: network.view"
+  },
+  {
+    "method": "GET",
     "path": "/network/routers",
     "controller": "NetworkController",
     "access": "staff: network.view"
@@ -1922,6 +1946,24 @@
   {
     "method": "POST",
     "path": "/network/routers",
+    "controller": "RouterOnboardingController",
+    "access": "staff: network.manage + settings.manage"
+  },
+  {
+    "method": "POST",
+    "path": "/network/routers/:id/block",
+    "controller": "RouterIdentityController",
+    "access": "staff: network.manage + settings.manage"
+  },
+  {
+    "method": "DELETE",
+    "path": "/network/routers/:id/new-keys",
+    "controller": "RouterIdentityController",
+    "access": "staff: network.manage + settings.manage"
+  },
+  {
+    "method": "POST",
+    "path": "/network/routers/:id/new-keys",
     "controller": "RouterOnboardingController",
     "access": "staff: network.manage + settings.manage"
   },
@@ -2052,6 +2094,18 @@
     "access": "staff: network.updates"
   },
   {
+    "method": "GET",
+    "path": "/network/updates/safe-versions",
+    "controller": "RouterUpdatesController",
+    "access": "platform_owner"
+  },
+  {
+    "method": "PUT",
+    "path": "/network/updates/safe-versions",
+    "controller": "RouterUpdatesController",
+    "access": "platform_owner"
+  },
+  {
     "method": "PUT",
     "path": "/network/updates/settings",
     "controller": "RouterUpdatesController",
@@ -2094,6 +2148,18 @@
     "access": "subscriber, staff"
   },
   {
+    "method": "POST",
+    "path": "/payments/:id/held",
+    "controller": "PaymentsController",
+    "access": "staff: payments.approve"
+  },
+  {
+    "method": "POST",
+    "path": "/payments/:id/move",
+    "controller": "PaymentsController",
+    "access": "staff: payments.approve"
+  },
+  {
     "method": "GET",
     "path": "/payments/:id/receipt.pdf",
     "controller": "CustomerUsageController",
@@ -2128,6 +2194,12 @@
     "path": "/payments/export.csv",
     "controller": "PaymentsController",
     "access": "staff: payments.view + payments.export"
+  },
+  {
+    "method": "GET",
+    "path": "/payments/held",
+    "controller": "PaymentsController",
+    "access": "staff: payments.view"
   },
   {
     "method": "POST",
@@ -2457,6 +2529,30 @@
     "method": "POST",
     "path": "/platform/resale/sms-providers/:id/test",
     "controller": "PlatformResaleController",
+    "access": "platform_owner"
+  },
+  {
+    "method": "GET",
+    "path": "/platform/router-identity",
+    "controller": "PlatformRouterIdentityController",
+    "access": "platform_owner"
+  },
+  {
+    "method": "PUT",
+    "path": "/platform/router-identity/hubs/:name",
+    "controller": "PlatformRouterIdentityController",
+    "access": "platform_owner"
+  },
+  {
+    "method": "POST",
+    "path": "/platform/router-identity/hubs/:name/confirm-removal",
+    "controller": "PlatformRouterIdentityController",
+    "access": "platform_owner"
+  },
+  {
+    "method": "PUT",
+    "path": "/platform/router-identity/isps/:tenantId",
+    "controller": "PlatformRouterIdentityController",
     "access": "platform_owner"
   },
   {
@@ -2894,6 +2990,12 @@
   {
     "method": "GET",
     "path": "/radius/client",
+    "controller": "RadiusController",
+    "access": "public"
+  },
+  {
+    "method": "GET",
+    "path": "/radius/peers",
     "controller": "RadiusController",
     "access": "public"
   },

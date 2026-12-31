@@ -19,6 +19,7 @@ import type {
   OnboardingCommand,
   OnboardingStatus,
   RouterCommand,
+  RouterIdentity,
   RouterSetupInfo,
   RouterSetupInput,
   RouterStatus,
@@ -54,6 +55,13 @@ export const routerApi = {
   reissueSetupCommand: (nasId: UUID) => api.post<OnboardingCommand>(`/network/routers/${nasId}/onboarding-token`),
   onboardingStatus: (nasId: UUID) => api.get<OnboardingStatus>(`/network/routers/${nasId}/onboarding`),
   removalScript: (nasId: UUID) => api.get<{ script: string }>(`/network/routers/${nasId}/removal-script`),
+
+  // Router keys
+  identity: () => api.get<{ mode: "watch" | "enforce"; routers: RouterIdentity[] }>("/network/router-identity"),
+  /** The old keys stay in use until the router connected with the new ones. */
+  newKeys: (nasId: UUID) => api.post<OnboardingCommand>(`/network/routers/${nasId}/new-keys`),
+  cancelNewKeys: (nasId: UUID) => api.del(`/network/routers/${nasId}/new-keys`),
+  blockRouter: (nasId: UUID) => api.post(`/network/routers/${nasId}/block`),
 
   // Service accounts
   listServiceAccounts: (customerId: UUID) => api.list<ServiceAccount>(`/customers/${customerId}/service-accounts`),

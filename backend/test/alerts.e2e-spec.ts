@@ -31,6 +31,8 @@ describe('Alerts to NetPort (e2e)', () => {
     expect(kinds()).not.toContain('security.burst');
     await record('security.login_failed', 12);
     await record('security.mfa_failed', 8);
+    // Counting goes on after the audit row is written.
+    await new Promise((done) => setTimeout(done, 100));
     expect(kinds().filter((k) => k === 'security.burst')).toHaveLength(1);
   });
 

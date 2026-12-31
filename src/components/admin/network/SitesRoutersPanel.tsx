@@ -12,11 +12,12 @@ import { routerApi } from "@/lib/router-api";
 import { errorMessage } from "@/lib/api";
 import { relativeTime } from "@/lib/format";
 import { toast } from "@/hooks/use-toast";
-import type { NasDevice, NasRole, Site } from "@/lib/router-types";
+import type { NasDevice, NasRole, RouterIdentity, Site } from "@/lib/router-types";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { RemoveRouterDialog } from "./RemoveRouterDialog";
+import { BlockRouterDialog, NewKeysDialog, RouterIdentityLine, useRouterIdentity } from "./RouterIdentity";
 
 const ROLE_LABEL: Record<NasRole, string> = { pppoe: "PPPoE", hotspot: "Hotspot", both: "PPPoE + hotspot", core: "Core" };
 
@@ -38,6 +39,9 @@ export function SitesRoutersPanel({ routers, loading, canManage, canSetup, onSet
   const qc = useQueryClient();
   const sites = useQuery({ queryKey: ["admin", "sites"], queryFn: routerApi.listSites });
   const [removing, setRemoving] = useState<NasDevice | null>(null);
+  const [rekeying, setRekeying] = useState<NasDevice | null>(null);
+  const [blocking, setBlocking] = useState<NasDevice | null>(null);
+  const identity = useRouterIdentity(routers.length > 0);
   const [siteToRemove, setSiteToRemove] = useState<Site | null>(null);
 
   const removeSite = useMutation({
@@ -100,13 +104,15 @@ export function SitesRoutersPanel({ routers, loading, canManage, canSetup, onSet
           ) : (
             <ul className="divide-y divide-border">
               {list.map((n) => (
-                <RouterRow key={n.id} nas={n} canManage={canManage} canSetup={canSetup} onResume={onResume} onTest={onTest} testing={testing} onRemove={setRemoving} />
+                <RouterRow key={n.id} nas={n} canManage={canManage} canSetup={canSetup} onResume={onResume} onTest={onTest} testing={testing} onRemove={setRemoving} identity={identity.get(n.id)} onNewKeys={setRekeying} onBlock={setBlocking} />
               ))}
             </ul>
           )}
         </section>
       ))}
       <RemoveRouterDialog nas={removing} routers={routers} onClose={() => setRemoving(null)} />
+      <NewKeysDialog nas={rekeying} changing={!!rekeying && !!identity.get(rekeying.id)?.change} onClose={() => setRekeying(null)} />
+      <BlockRouterDialog nas={blocking} onClose={() => setBlocking(null)} />
       <AlertDialog open={!!siteToRemove} onOpenChange={(o) => !o && setSiteToRemove(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -131,7 +137,7 @@ export function SitesRoutersPanel({ routers, loading, canManage, canSetup, onSet
 }
 
 function RouterRow({
-  nas, canManage, canSetup, onResume, onTest, testing, onRemove,
+  nas, canManage, canSetup, onResume, onTest, testing, onRemove, identity, onNewKeys, onBlock,
 }: {
   nas: NasDevice;
   canManage: boolean;
@@ -140,6 +146,9 @@ function RouterRow({
   onTest: (id: string) => void;
   testing: boolean;
   onRemove: (n: NasDevice) => void;
+  identity?: RouterIdentity;
+  onNewKeys: (n: NasDevice) => void;
+  onBlock: (n: NasDevice) => void;
 }) {
   const setup = needsSetup(nas);
   const seen = nas.lastHeartbeatAt ?? nas.lastSeenAt;
@@ -159,6 +168,7 @@ function RouterRow({
           {seen && ` · seen ${relativeTime(seen)}`}
         </p>
         {nas.lastError && <p className="mt-0.5 text-xs text-danger">{nas.lastError}</p>}
+        <RouterIdentityLine identity={identity} />
         {nas.mode === "radius" && !setup && (
           <p className="mt-0.5 text-xs text-muted-foreground">
             {nas.survival
@@ -187,6 +197,12 @@ function RouterRow({
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
               {!setup && nas.onboarding !== "manual" && <DropdownMenuItem onClick={() => onResume(nas)}>Re-run setup command</DropdownMenuItem>}
+              {!setup && identity && identity.state !== "no_key" && !identity.blocked && (
+                <>
+                  <DropdownMenuItem onClick={() => onNewKeys(nas)}>New keys…</DropdownMenuItem>
+                  <DropdownMenuItem className="text-danger focus:text-danger" onClick={() => onBlock(nas)}>Block this router…</DropdownMenuItem>
+                </>
+              )}
               <DropdownMenuItem className="text-danger focus:text-danger" onClick={() => onRemove(nas)}>
                 <Trash2 className="mr-2 h-4 w-4" aria-hidden /> Remove router…
               </DropdownMenuItem>

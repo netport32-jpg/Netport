@@ -18,6 +18,8 @@ export const SCRIPT_VERSION = 4;
 
 /** Saved customer list; on flash so it survives a power cut during the outage. */
 export const GRACE_FILE = 'flash/np-grace.rsc';
+const HOTSPOT_DIR = 'flash/np-hotspot';
+const LOGIN_FILE = `${HOTSPOT_DIR}/login.html`;
 
 export interface HubEndpoint {
   name: string;
@@ -42,6 +44,19 @@ export interface ScriptInput {
   apiBase: string;
   /** Captive portal / pay page origin, e.g. https://pay.example.com */
   portalBase: string;
+  /** The router's old tunnel key may not be used again: drop it, so the script makes a new one. */
+  newKey?: boolean;
+}
+
+export interface KeyChangeInput {
+  name: string;
+  tunnel: { ip: string; cidr: string };
+  hubs: HubEndpoint[];
+  /** Null on routers that don't use RADIUS. */
+  radiusSecret: string | null;
+  onboardingToken: string;
+  agentToken: string;
+  apiBase: string;
 }
 
 /** RouterOS string literal: escapes the characters the script parser treats specially. */
@@ -98,6 +113,7 @@ export function generateOnboardingScript(input: ScriptInput): string {
   // 1. Tunnel to the hubs. Created once: recreating would rotate the key the hub trusts.
   out.push(
     section('Secure tunnel to NetPort hubs (WireGuard)', [
+      ...(input.newKey ? [`:do { /interface wireguard peers remove ${findTagged('wg-peer')} } on-error={}`, `/interface wireguard remove ${findTagged('wg')}`] : []),
       `:if ([:len [/interface wireguard find where name="np-wg"]] = 0) do={ /interface wireguard add name="np-wg" listen-port=13231 mtu=1420 comment=${tag('wg')} }`,
       ...replaceAll(
         '/interface wireguard peers',
@@ -212,7 +228,7 @@ export function generateOnboardingScript(input: ScriptInput): string {
           {
             'hotspot-address': pool.gateway,
             'dns-name': h.dnsName,
-            'html-directory': 'flash/np-hotspot',
+            'html-directory': HOTSPOT_DIR,
             'login-by': 'mac,cookie,http-chap,http-pap',
             'http-cookie-lifetime': '7d',
             'use-radius': radius,
@@ -228,7 +244,7 @@ export function generateOnboardingScript(input: ScriptInput): string {
         // their downstream packets leave with TTL 1, so a hotspot the phone shares gets nothing.
         ...replaceAll('/ip firewall mangle', 'no-tether', [{ chain: 'postrouting', 'out-interface': h.interface, 'dst-address-list': 'np-no-tether', action: 'change-ttl', 'new-ttl': 'set:1', passthrough: 'yes' }]),
         // Login page: a tiny redirect to the hosted portal (branding, packages, STK, vouchers).
-        `:do { /tool fetch url=${ros(`${input.apiBase}/r/portal/${nas.id}/login.html`)} dst-path="flash/np-hotspot/login.html" check-certificate=yes } on-error={ :log warning "NetPort: portal page download failed; retrying on next heartbeat" }`,
+        `:do { /tool fetch url=${ros(`${input.apiBase}/r/portal/${nas.id}/login.html`)} dst-path=${ros(LOGIN_FILE)} check-certificate=yes } on-error={ :log warning "NetPort: portal page download failed; retrying on next heartbeat" }`,
       ]),
     );
   }
@@ -308,11 +324,67 @@ export function generateOnboardingScript(input: ScriptInput): string {
   return out.join('\n');
 }
 
+/**
+ * Moves a working router to new keys: a second tunnel interface makes the new key, NetPort's settings
+ * move to it, and if no hub answers there within a minute everything goes back to the old one. Online
+ * customers are not touched: only the router's own connection to NetPort changes.
+ */
+export function generateKeyChangeScript(input: KeyChangeInput): string {
+  const { tunnel, hubs } = input;
+  const address = `${tunnel.ip}/${parseCidr(tunnel.cidr)!.prefix}`;
+  const move = (to: string, ip: string, radius: string) => [
+    `/interface wireguard peers set ${findTagged('wg-peer')} interface=${ros(to)}`,
+    `/ip address set ${findTagged('wg-addr')} address=${ip} interface=${ros(to)}`,
+    `/ip firewall filter set ${findTagged('fw-in')} in-interface=${ros(to)}`,
+    ...(input.radiusSecret === null ? [] : [`/radius set ${findTagged('radius')} ${radius}`]),
+  ];
+  const swapToken = (from: string, to: string) =>
+    `:foreach s in=[/system script find where comment~"^np:"] do={ :local t [/system script get $s source]; :local p [:find $t ${from}]; :if ([:typeof $p] = "num") do={ /system script set $s source=([:pick $t 0 $p] . ${to} . [:pick $t ($p + [:len ${from}]) [:len $t]]) } }`;
+  return [
+    `# NetPort: new keys for "${input.name.replace(/[\r\n]/g, ' ')}". Safe to stop: the old keys work until the new ones are proven.`,
+    '{',
+    `:if ([:len [/interface wireguard find where name="np-wg"]] = 0) do={ :error "NetPort: this router has no NetPort tunnel. Use the setup command instead." }`,
+    `/interface wireguard remove [find where name="np-wg-new"]`,
+    `/interface wireguard add name="np-wg-new" listen-port=13232 mtu=1420 comment=${tag('wg')}`,
+    ':local npPk [/interface wireguard get [find where name="np-wg-new"] public-key]',
+    ':local npSerial ""',
+    ':do { :set npSerial [/system routerboard get serial-number] } on-error={}',
+    ':local npBody ("{\\"publicKey\\":\\"" . $npPk . "\\",\\"version\\":\\"" . [/system resource get version] . "\\",\\"board\\":\\"" . [/system resource get board-name] . "\\",\\"serial\\":\\"" . $npSerial . "\\",\\"scriptVersion\\":' + SCRIPT_VERSION + '}")',
+    `/tool fetch url=${ros(`${input.apiBase}/r/register`)} http-method=post http-header-field=${ros(`Authorization: Bearer ${input.onboardingToken},Content-Type: application/json`)} http-data=$npBody check-certificate=yes output=none`,
+    `:local npOldAddr [/ip address get [:pick ${findTagged('wg-addr').replace('[find', '[/ip address find')} 0] address]`,
+    ...(input.radiusSecret === null
+      ? []
+      : [`:local npRad [:pick ${findTagged('radius').replace('[find', '[/radius find')} 0]`, ':local npOldSrc [/radius get $npRad src-address]', ':local npOldSecret [/radius get $npRad secret]']),
+    ...move('np-wg-new', ros(address), `src-address=${tunnel.ip} secret=${ros(input.radiusSecret ?? '')}`),
+    ':local npUp 0',
+    `:for i from=1 to=12 do={ :if ($npUp = 0) do={ :delay 5s; :foreach h in={${hubs.map((h) => h.tunnelIp).join(';')}} do={ :if ($npUp = 0) do={ :do { :set npUp [/ping address=$h count=1] } on-error={} } } } }`,
+    ':if ($npUp = 0) do={',
+    ...move('np-wg', '$npOldAddr', 'src-address=$npOldSrc secret=$npOldSecret'),
+    '/interface wireguard remove [find where name="np-wg-new"]',
+    ':error "NetPort: no hub answered on the new keys, so this router is back on its old ones. Nothing changed for customers."',
+    '}',
+    '/interface wireguard remove [find where name="np-wg"]',
+    '/interface wireguard set [find where name="np-wg-new"] name="np-wg" listen-port=13231',
+    // The check-in token belongs to the keys. Each stored script holds it once.
+    `:local npNew ${ros(input.agentToken)}`,
+    ':local npOld ""',
+    ':do { :local t [/system script get [find where name="np-heartbeat"] source]; :local a ([:find $t "Authorization: Bearer "] + 22); :set npOld [:pick $t $a [:find $t "," $a]] } on-error={}',
+    `:if ([:len $npOld] >= 16) do={ ${swapToken('$npOld', '$npNew')} }`,
+    ':do { /system script run np-heartbeat } on-error={}',
+    '}',
+    ':log info "NetPort: this router now uses its new keys"',
+    ':put "NetPort: done. The old keys stop working by themselves after 24 hours."',
+  ].join('\n');
+}
+
 function formatNetwork(c: { network: number; prefix: number }) {
   return `${[c.network >>> 24, (c.network >>> 16) & 255, (c.network >>> 8) & 255, c.network & 255].join('.')}/${c.prefix}`;
 }
 
-/** Removes exactly what the onboarding script created (by comment), leaving the router otherwise untouched. */
+/**
+ * Removes exactly what the onboarding script created (by comment) and puts the single settings it
+ * changed back to RouterOS's own defaults, leaving the router otherwise untouched.
+ */
 export function generateRemovalScript(): string {
   const menus = [
     '/system scheduler',
@@ -343,9 +415,12 @@ export function generateRemovalScript(): string {
   ];
   return [
     '# Removes everything NetPort added (objects whose comment starts with np:).',
+    // First, while the firewall rule that guards it is still there: the web proxy on port 8099.
+    ':do { /ip proxy set enabled=no port=8080 } on-error={ :log warning "NetPort removal: turn off /ip proxy by hand" }',
     ...menus.map((m) => `:do { ${m} remove [find where comment~"^np:"] } on-error={ :log warning "NetPort removal: ${m} skipped" }`),
-    `:do { /file remove [find where name=${ros(GRACE_FILE)}] } on-error={}`,
-    '/ppp aaa set use-radius=no',
+    ...[GRACE_FILE, LOGIN_FILE, HOTSPOT_DIR].map((f) => `:do { /file remove [find where name=${ros(f)}] } on-error={}`),
+    '/ppp aaa set use-radius=no accounting=yes interim-update=0s',
+    ':do { /radius incoming set accept=no port=3799 } on-error={}',
     ':put "NetPort configuration removed."',
   ].join('\n');
 }

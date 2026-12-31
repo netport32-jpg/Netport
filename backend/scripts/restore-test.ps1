@@ -1,13 +1,16 @@
 # Proves that a downloaded backup can be restored, on this computer. See docs/BACKUP_AND_RESTORE.md.
 #
-#   powershell -File backend\scripts\restore-test.ps1 [-Copies <folder with the two .gpg files>]
+#   powershell -File backend\scripts\restore-test.ps1 [-Copies <folder with the two .gpg files>] [-ReleaseTest]
+#
+# -ReleaseTest: also runs the database changes of the next release on the restored copy and checks them.
 #
 # - The temporary database lives in memory only, has no internet and no open port, and is always removed.
 # - The keys are typed into a hidden box. They are not saved, not printed and not part of any command line.
 # - It never connects to the live database.
 param(
   [string]$Copies = (Join-Path $env:USERPROFILE 'Downloads'),
-  [string]$Image = 'netport-backup:dev'
+  [string]$Image = 'netport-backup:dev',
+  [switch]$ReleaseTest
 )
 $ErrorActionPreference = 'Stop'
 
@@ -70,17 +73,26 @@ try {
   if (-not $ready) { throw 'The temporary database did not become ready.' }
 
   # An owner without special rights, like the one the hosting company gives.
-  docker exec $name psql -q -v ON_ERROR_STOP=1 -U postgres -c "create role keeper login password '$($env:POSTGRES_PASSWORD)' nosuperuser nobypassrls" -c 'create database copy owner keeper'
+  docker exec $name psql -q -v ON_ERROR_STOP=1 -U postgres -c "create role keeper login password '$($env:POSTGRES_PASSWORD)' nosuperuser nobypassrls$(if ($ReleaseTest) { ' createrole' })" -c 'create database copy owner keeper'
   if ($LASTEXITCODE) { throw 'The empty database could not be created.' }
 
   Write-Host 'Restoring and checking...'
   $env:RESTORE_DATABASE_URL = "postgres://keeper:$($env:POSTGRES_PASSWORD)@${name}:5432/copy"
   docker run --rm --name "$name-tool" --network $name --tmpfs '/tmp:mode=1777' -v "$($dump.FullName):/copies/$base.dump.gpg:ro" -v "${json}:/copies/$base.json.gpg:ro" -e RESTORE_DATABASE_URL -e BACKUP_ENCRYPTION_KEY -e DATA_ENCRYPTION_KEY $Image node scripts/restore-db.mjs "/copies/$base"
   $code = $LASTEXITCODE
+  if ($code -eq 0 -and $ReleaseTest) {
+    # The keys are no longer needed: this step does not get them.
+    Remove-Item Env:BACKUP_ENCRYPTION_KEY, Env:DATA_ENCRYPTION_KEY
+    Write-Host 'Testing the database changes on the copy...'
+    $env:RELEASE_TEST_DATABASE_URL = $env:RESTORE_DATABASE_URL
+    $backend = Split-Path $PSScriptRoot
+    docker run --rm --name "$name-tool" --network $name -v "${backend}\scripts:/app/scripts:ro" -v "${backend}\drizzle:/app/drizzle:ro" -e RELEASE_TEST_DATABASE_URL $Image node scripts/release-test.mjs
+    $code = $LASTEXITCODE
+  }
 } catch {
   Write-Host "STOPPED: $($_.Exception.Message)" -ForegroundColor Red
 } finally {
-  Remove-Item Env:BACKUP_ENCRYPTION_KEY, Env:DATA_ENCRYPTION_KEY, Env:POSTGRES_PASSWORD, Env:RESTORE_DATABASE_URL -ErrorAction SilentlyContinue
+  Remove-Item Env:BACKUP_ENCRYPTION_KEY, Env:DATA_ENCRYPTION_KEY, Env:POSTGRES_PASSWORD, Env:RESTORE_DATABASE_URL, Env:RELEASE_TEST_DATABASE_URL -ErrorAction SilentlyContinue
   if ($started) {
     # Exact names made by this run only.
     foreach ($c in "$name-tool", $name) { if (docker ps -aq --filter "name=^$c$") { docker rm -f -v $c | Out-Null } }

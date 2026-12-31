@@ -442,7 +442,7 @@ export function PaymentSheet({ plan, onClose }: Props) {
                 <span className="text-sm text-muted-foreground">{changeLabel(change)}</span>
                 <Money
                   amount={basePrice}
-                  className={cn("text-base font-semibold", (quote || credit > 0) && "text-muted-foreground line-through")}
+                  className={cn("text-base font-semibold", (quote || credit !== 0) && "text-muted-foreground line-through")}
                 />
               </div>
               {quote && voucher && (
@@ -457,7 +457,13 @@ export function PaymentSheet({ plan, onClose }: Props) {
                   <span className="text-sm font-semibold num">−{formatKesPlain(Math.min(credit, priceAfterVoucher))}</span>
                 </div>
               )}
-              {(quote || credit > 0) && (
+              {credit < 0 && (
+                <div className="flex items-baseline justify-between text-warning">
+                  <span className="text-xs">Older unpaid amount</span>
+                  <span className="text-sm font-semibold num">+{formatKesPlain(-credit)}</span>
+                </div>
+              )}
+              {(quote || credit !== 0) && (
                 <div className="flex items-baseline justify-between border-t border-border pt-2">
                   <span className="text-sm font-semibold">You pay</span>
                   <Money amount={payable} className="text-xl font-bold text-primary" />
@@ -792,9 +798,9 @@ export function PaymentSheet({ plan, onClose }: Props) {
                 <p className="mt-1 text-base text-muted-foreground">
                   We'll match your reference. Your account updates only after approval.
                 </p>
-                {finalPayment?.providerRef && (
+                {(finalPayment?.providerRef ?? finalPayment?.claimedRef) && (
                   <div className="mt-5 rounded-xl border border-border bg-surface-sunken p-4 text-left text-sm">
-                    <Row label="Reference" value={finalPayment.providerRef} mono />
+                    <Row label="Reference" value={finalPayment.providerRef ?? finalPayment.claimedRef ?? ""} mono />
                     <Row label="Amount" value={<Money amount={finalPayment.amount} className="font-semibold" />} />
                   </div>
                 )}

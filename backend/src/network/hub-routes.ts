@@ -16,6 +16,11 @@ export function hubUrls(): string[] {
   return [...new Set([env.VPN_RELAY_URL, ...env.ROUTER_HUBS.map((h) => h.controlUrl)].filter((u): u is string => !!u).map(clean))];
 }
 
+/** The hub's name in ROUTER_HUBS; a control address that is not listed there belongs to the first one. */
+export function hubName(url: string): string {
+  return env.ROUTER_HUBS.find((h) => h.controlUrl && clean(h.controlUrl) === url)?.name ?? env.ROUTER_HUBS[0]?.name ?? 'hub';
+}
+
 export function hubsFor(router: string, now = Date.now()): string[] {
   const good = lastGood.get(router);
   const rank = (u: string) => ((downUntil.get(u) ?? 0) > now ? 2 : 0) + (u === good ? 0 : 1);

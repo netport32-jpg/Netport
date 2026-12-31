@@ -79,6 +79,10 @@ export const nasDevices = pgTable(
     boardName: text('board_name'),
     serialNumber: text('serial_number'),
     lastHeartbeatAt: ts('last_heartbeat_at'),
+    /** Staff blocked this router: it is refused everywhere until it is set up again with a new key. */
+    blockedAt: ts('blocked_at'),
+    /** The next setup script must make a new tunnel key (the old one was cancelled or belongs to another router). */
+    needsNewKey: boolean('needs_new_key').notNull().default(false),
     facts: jsonb('facts').$type<RouterFacts>().notNull().default({}),
     /** Payment account this router's customers pay into (null = tenant default). */
     collectionAccountId: uuid('collection_account_id').references(() => tenantCollectionAccounts.id, { onDelete: 'set null' }),
@@ -102,6 +106,104 @@ export const nasDevices = pgTable(
   ],
 );
 
+export type RouterCredentialStatus = 'waiting' | 'pending' | 'active' | 'retiring' | 'cancelled';
+
+/**
+ * Every tunnel key a router ever registered, so one key can belong to one router only (unique across
+ * all ISPs) and a cancelled key never works again. The set in use is also on `nas_devices`; the
+ * secret and token here are only for a set that is being introduced (`waiting`: no key yet, `pending`:
+ * key not proven yet) or phased out (`retiring`, until `ends_at`). `nas_id` null = router removed.
+ */
+export const routerCredentials = pgTable(
+  'router_credentials',
+  {
+    id: pk(),
+    tenantId: tenantRef(),
+    nasId: uuid('nas_id').references(() => nasDevices.id, { onDelete: 'set null' }),
+    status: text('status').$type<RouterCredentialStatus>().notNull(),
+    publicKey: text('public_key'),
+    /** Null while `pending` when the new key will take over the router's present address. */
+    tunnelIp: text('tunnel_ip'),
+    radiusSecretEnc: text('radius_secret_enc'),
+    agentTokenHash: text('agent_token_hash'),
+    createdById: uuid('created_by_id'),
+    registeredAt: ts('registered_at'),
+    /** When a hub saw a completed WireGuard connection with this key. */
+    provenAt: ts('proven_at'),
+    endsAt: ts('ends_at'),
+    cancelledAt: ts('cancelled_at'),
+    cancelReason: text('cancel_reason'),
+    /** Hubs that no longer hold the cancelled key. */
+    hubsConfirmed: text('hubs_confirmed').array().notNull().default(sql`'{}'::text[]`),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex('router_credentials_key_uq').on(t.publicKey).where(sql`${t.publicKey} is not null`),
+    uniqueIndex('router_credentials_active_uq').on(t.nasId).where(sql`${t.status} = 'active'`),
+    uniqueIndex('router_credentials_next_uq').on(t.nasId).where(sql`${t.status} in ('waiting','pending')`),
+    index('router_credentials_tenant_idx').on(t.tenantId, t.nasId),
+    index('router_credentials_nas_id_fk_idx').on(t.nasId),
+    index('router_credentials_tunnel_idx').on(t.tunnelIp).where(sql`${t.status} in ('waiting','pending','retiring')`),
+    index('router_credentials_agent_idx').on(t.agentTokenHash).where(sql`${t.agentTokenHash} is not null`),
+  ],
+);
+
+export type RouterIdentityMode = 'watch' | 'enforce';
+
+/** Per ISP: only record what the hub proves (`watch`, also when there is no row) or act on it (`enforce`). */
+export const routerIdentitySettings = pgTable('router_identity_settings', {
+  tenantId: uuid('tenant_id')
+    .primaryKey()
+    .references(() => tenants.id, { onDelete: 'cascade' }),
+  mode: text('mode').$type<RouterIdentityMode>().notNull().default('watch'),
+  changedAt: ts('changed_at').notNull().defaultNow(),
+  changedById: uuid('changed_by_id'),
+  /** Set when enforcement was switched off again: it should be back on by then. */
+  watchUntil: ts('watch_until'),
+});
+
+/** What each router's requests looked like, per day (the watch report). */
+export const routerIdentityDaily = pgTable(
+  'router_identity_daily',
+  {
+    nasId: uuid('nas_id')
+      .notNull()
+      .references(() => nasDevices.id, { onDelete: 'cascade' }),
+    day: date('day').notNull(),
+    tenantId: tenantRef(),
+    matched: bigint('matched', { mode: 'number' }).notNull().default(0),
+    unknownAddress: bigint('unknown_address', { mode: 'number' }).notNull().default(0),
+    otherRouter: bigint('other_router', { mode: 'number' }).notNull().default(0),
+    missing: bigint('missing', { mode: 'number' }).notNull().default(0),
+    refused: bigint('refused', { mode: 'number' }).notNull().default(0),
+    /** The last address the router gave that was not its own. */
+    lastClaimed: text('last_claimed'),
+    updatedAt: ts('updated_at').notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.nasId, t.day] }), index('router_identity_daily_tenant_idx').on(t.tenantId, t.day)],
+);
+
+export interface HubKey {
+  publicKey: string;
+  tunnelIp: string | null;
+}
+
+/** One row per hub (NetPort's own, not an ISP's): its last peer report and what happened to unknown keys. */
+export const routerHubs = pgTable('router_hubs', {
+  name: text('name').primaryKey(),
+  reportedAt: ts('reported_at'),
+  report: jsonb('report').$type<(HubKey & { handshakeAt: string | null })[]>(),
+  listVersion: bigint('list_version', { mode: 'number' }),
+  listAppliedAt: ts('list_applied_at'),
+  /** Unknown keys may be removed. Off until a NetPort owner has seen the list. */
+  cleanup: boolean('cleanup').notNull().default(false),
+  unknownKeys: jsonb('unknown_keys').$type<HubKey[]>().notNull().default([]),
+  confirmedKeys: jsonb('confirmed_keys').$type<string[]>().notNull().default([]),
+  /** Kept 30 days, so a key removed by mistake can be put back. */
+  removedKeys: jsonb('removed_keys').$type<(HubKey & { at: string })[]>().notNull().default([]),
+  updatedAt: updatedAt(),
+});
+
 /** One-time, short-lived tokens behind the "paste one line" router onboarding script. */
 export const routerOnboardingTokens = pgTable(
   'router_onboarding_tokens',
@@ -116,9 +218,12 @@ export const routerOnboardingTokens = pgTable(
     fetchedAt: ts('fetched_at'),
     usedAt: ts('used_at'),
     createdById: uuid('created_by_id'),
+    /** Set when the link introduces new keys for a router that already works. */
+    credentialId: uuid('credential_id').references(() => routerCredentials.id, { onDelete: 'cascade' }),
     createdAt: createdAt(),
   },
   (t) => [
+    index('router_onboarding_tokens_credential_fk_idx').on(t.credentialId).where(sql`${t.credentialId} is not null`),
     index('router_onboarding_tokens_nas_id_fk_idx').on(t.nasId),uniqueIndex('router_onboarding_tokens_hash_uq').on(t.tokenHash), index('router_onboarding_tokens_nas_idx').on(t.tenantId, t.nasId)],
 );
 
@@ -182,6 +287,7 @@ export const serviceAccounts = pgTable(
     // so a username is unique per tenant (MASTER_PLAN §24).
     uniqueIndex('service_accounts_tenant_user_uq').on(t.tenantId, t.username),
     index('service_accounts_customer_idx').on(t.customerId),
+    index('service_accounts_suspended_idx').on(t.customerId).where(sql`${t.status} = 'suspended'`),
   ],
 );
 
@@ -250,6 +356,7 @@ export const accessCommands = pgTable(
     uniqueIndex('access_commands_idem_uq').on(t.tenantId, t.idempotencyKey),
     index('access_commands_target_idx').on(t.tenantId, t.targetType, t.targetId, t.createdAt),
     index('access_commands_status_idx').on(t.status, t.createdAt),
+    index('access_commands_failed_paid_idx').on(t.updatedAt).where(sql`${t.status} = 'failed' and ${t.action} in ('restore', 'set_profile')`),
   ],
 );
 

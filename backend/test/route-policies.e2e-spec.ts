@@ -19,6 +19,9 @@ const PUBLIC_ROUTES = new Set([
   'POST /auth/reseller/login',
   'GET /health',
   'GET /ready',
+  // Confirms one open alert; the random token in the emailed link is the key (src/alerts).
+  'GET /alerts/:token',
+  'POST /alerts/:token',
   'GET /public/tenant',
   'GET /public/plans',
   'GET /onboarding/slug-availability',
@@ -116,6 +119,7 @@ const PUBLIC_ROUTES = new Set([
   'GET /public/pricing',
   // Hub-only (FreeRADIUS rlm_rest), authenticated by HUB_API_TOKEN.
   'GET /radius/client',
+  'GET /radius/peers',
   'POST /radius/authorize',
   'POST /radius/accounting',
   'POST /radius/accounting/batch',

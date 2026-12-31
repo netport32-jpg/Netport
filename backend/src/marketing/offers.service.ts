@@ -25,6 +25,11 @@ export type EligibleOffer = OfferQuote & { title: string; description: string };
  */
 /** Customers read at a time; every page is read, however many customers the ISP has. */
 const PAGE = 1_000;
+/** Start of today in Kenya. */
+const TODAY = sql`(date_trunc('day', now() at time zone 'Africa/Nairobi') at time zone 'Africa/Nairobi')`;
+
+/** The offer in words, before a price is known: quoted against its own value, or "KES 200 off" would read "KES 0 off". */
+const offerLabel = (rules: CampaignOfferRules, campaignId: string) => quoteOffer(rules.offerValue, rules, campaignId).label;
 
 @Injectable()
 export class OffersService {
@@ -78,7 +83,7 @@ export class OffersService {
       if (!isValidOfferRules(rules)) continue;
       if (!matchesOfferAudience(rules, ctx)) continue;
       const q = quoteOffer(0, rules, row.id); // discount recalculated with subtotal by caller
-      return { ...q, title: row.title, description: row.description, offerValue: rules.offerValue, offerType: rules.offerType };
+      return { ...q, label: offerLabel(rules, row.id), title: row.title, description: row.description, offerValue: rules.offerValue, offerType: rules.offerType };
     }
     return null;
   }
@@ -127,7 +132,7 @@ export class OffersService {
   }
 
   /**
-   * Daily: notify eligible customers once per offer campaign (idempotent).
+   * Tells eligible customers who agreed to marketing, once per offer and at most one offer a day.
    * Call inside tenant context from the billing-cycle worker.
    */
   async notifyEligible(tenantId: string): Promise<number> {
@@ -151,85 +156,72 @@ export class OffersService {
     for (const camp of live) {
       if (!isValidOfferRules(camp.offerRules)) continue;
       for (let after = '00000000-0000-0000-0000-000000000000'; ; ) {
-      const recipients = await this.db.withTenant(tenantId, (tx) =>
-        tx
-          .select({
-            id: customers.id,
-            phone: customers.phone,
-            fullName: customers.fullName,
-            status: customers.status,
-            updatedAt: customers.updatedAt,
-            lastLoginAt: customers.lastLoginAt,
-            subscriptionStatus: subscriptions.status,
-            expiresAt: subscriptions.expiresAt,
-          })
-          .from(customers)
-          .leftJoin(subscriptions, eq(subscriptions.customerId, customers.id))
-          .where(
-            and(
-              isNull(customers.deletedAt),
-              gt(customers.id, after),
-              sql`not exists (select 1 from ${campaignEvents} e where e.campaign_id = ${camp.id} and e.customer_id = ${customers.id} and e.event = 'offer_notified')`,
-            ),
-          )
-          .orderBy(asc(customers.id))
-          .limit(PAGE),
-      );
-
-      for (const r of recipients) {
-        if (
-          !matchesOfferAudience(camp.offerRules, {
-            status: r.status,
-            subscriptionStatus: r.subscriptionStatus,
-            expiresAt: r.expiresAt,
-            inactiveSince: r.lastLoginAt ?? r.updatedAt,
-          })
-        ) {
-          continue;
-        }
-        const q = quoteOffer(0, camp.offerRules, camp.id);
-        const claimed = await this.db.withTenant(tenantId, async (tx) => {
-          const [seen] = await tx
-            .select({ id: campaignEvents.id })
-            .from(campaignEvents)
+        const recipients = await this.db.withTenant(tenantId, (tx) =>
+          tx
+            .select({
+              id: customers.id,
+              phone: customers.phone,
+              status: customers.status,
+              updatedAt: customers.updatedAt,
+              lastLoginAt: customers.lastLoginAt,
+              subscriptionStatus: subscriptions.status,
+              expiresAt: subscriptions.expiresAt,
+            })
+            .from(customers)
+            .leftJoin(subscriptions, eq(subscriptions.customerId, customers.id))
             .where(
               and(
-                eq(campaignEvents.campaignId, camp.id),
-                eq(campaignEvents.customerId, r.id),
-                eq(campaignEvents.event, 'offer_notified'),
+                isNull(customers.deletedAt),
+                eq(customers.marketingConsent, true),
+                gt(customers.id, after),
+                sql`not exists (select 1 from ${campaignEvents} e where e.campaign_id = ${camp.id} and e.customer_id = ${customers.id} and e.event = 'offer_notified')`,
+                sql`${customers.id} not in (select e.customer_id from ${campaignEvents} e where e.tenant_id = ${tenantId} and e.customer_id is not null and e.event = 'offer_notified' and e.created_at >= ${TODAY})`,
               ),
             )
-            .limit(1);
-          if (seen) return false;
-          await tx.insert(campaignEvents).values({
-            tenantId,
-            campaignId: camp.id,
-            customerId: r.id,
-            event: 'offer_notified',
-          });
-          return true;
-        });
-        if (!claimed) continue;
+            .orderBy(asc(customers.id))
+            .limit(PAGE),
+        );
 
-        const body = `${camp.title}: ${camp.description} (${q.label}). Open the app to renew.`;
-        await this.messaging
-          .notifyCustomer({
-            tenantId,
-            customerId: r.id,
-            type: 'promo',
-            title: camp.title,
-            body,
-            href: '/app/subscription',
-            dedupeKey: `offer:${camp.id}:${r.id}`,
-            smsTo: r.phone,
-          })
-          .catch((err) => this.logger.error({ err, campaignId: camp.id, customerId: r.id }, 'Offer notify failed'));
-        sent++;
-      }
-      if (recipients.length < PAGE) break;
-      after = recipients[recipients.length - 1].id;
+        for (const r of recipients) {
+          const audience = { status: r.status, subscriptionStatus: r.subscriptionStatus, expiresAt: r.expiresAt, inactiveSince: r.lastLoginAt ?? r.updatedAt };
+          if (!matchesOfferAudience(camp.offerRules, audience)) continue;
+          if (!(await this.claim(tenantId, camp.id, r.id))) continue;
+          const told = await this.messaging
+            .notifyCustomer({
+              tenantId,
+              customerId: r.id,
+              type: 'promo',
+              title: camp.title,
+              body: `${camp.description.trim().replace(/[.!\s]+$/, '')} (${offerLabel(camp.offerRules, camp.id)}). Open the app to renew.`,
+              href: '/app/subscription',
+              dedupeKey: `offer:${camp.id}:${r.id}`,
+              smsTo: r.phone,
+            })
+            .catch((err) => {
+              this.logger.error({ err, campaignId: camp.id, customerId: r.id }, 'Offer notify failed');
+              return false;
+            });
+          if (told) sent++;
+        }
+        if (recipients.length < PAGE) break;
+        after = recipients[recipients.length - 1].id;
       }
     }
     return sent;
+  }
+
+  /** Books one offer message for this customer: once per campaign, one a day, also with two workers. */
+  private claim(tenantId: string, campaignId: string, customerId: string): Promise<boolean> {
+    return this.db.withTenant(tenantId, async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`offer-notify:${customerId}`}))`);
+      const [today] = await tx
+        .select({ id: campaignEvents.id })
+        .from(campaignEvents)
+        .where(and(eq(campaignEvents.tenantId, tenantId), eq(campaignEvents.customerId, customerId), eq(campaignEvents.event, 'offer_notified'), sql`${campaignEvents.createdAt} >= ${TODAY}`))
+        .limit(1);
+      if (today) return false;
+      const rows = await tx.insert(campaignEvents).values({ tenantId, campaignId, customerId, event: 'offer_notified' }).onConflictDoNothing().returning({ id: campaignEvents.id });
+      return rows.length > 0;
+    });
   }
 }

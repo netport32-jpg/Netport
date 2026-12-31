@@ -59,11 +59,15 @@ Lost and failed callbacks recover by themselves (see [MPESA.md](./MPESA.md#when-
 
 ## Deploy
 
+Full steps, who approves, and how to undo it: [RELEASE_AND_ROLLBACK.md](./RELEASE_AND_ROLLBACK.md).
+
 1. Merge → Render builds web + worker; web runs `db:migrate:prod` preDeploy
 2. Vercel builds frontend
 3. Smoke: `/health`, platform login, one STK sandbox on a trial tenant
 
 ## Incidents
+
+Alerts and first steps: [ALERTS.md](./ALERTS.md). Somebody got in, or data left: [SECURITY_INCIDENT.md](./SECURITY_INCIDENT.md).
 
 | Symptom | Check |
 | --- | --- |

@@ -351,6 +351,8 @@ export interface ReferralKpis {
   conversionRate: number;
   revenueFromReferrals: number;
   rewardCost: number;
+  /** Earned but never given. */
+  rewardsOwed: number;
   topReferrers: { customerId: UUID; name: string; count: number; qualified: number; revenue: number }[];
 }
 

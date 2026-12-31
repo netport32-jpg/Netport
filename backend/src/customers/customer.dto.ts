@@ -16,6 +16,8 @@ export function toCustomerDto(c: CustomerRow) {
     accountNumber: c.accountNumber,
     avatarUrl: c.avatarUrl ?? undefined,
     status: c.status,
+    /** Only while suspended; a null reason means it was never recorded. */
+    suspension: c.status === 'suspended' ? { reason: c.suspensionReason, note: c.suspensionNote, at: c.suspendedAt?.toISOString() ?? null } : null,
     address: c.address,
     area: c.area,
     notes: c.notes,
@@ -52,7 +54,7 @@ export function toCustomerDto(c: CustomerRow) {
  * references, which are the ISP's internal records.
  */
 export function toSelfDto(c: CustomerRow) {
-  const { notes: _notes, tags: _tags, customFields: _custom, externalRef: _ref, sourceSystem: _source, mapNodeId: _node, ...self } = toCustomerDto(c);
+  const { notes: _notes, tags: _tags, customFields: _custom, externalRef: _ref, sourceSystem: _source, mapNodeId: _node, suspension: _suspension, ...self } = toCustomerDto(c);
   return self;
 }
 

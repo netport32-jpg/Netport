@@ -92,7 +92,7 @@ export class BillingCycleProcessor {
 
   /** `now` is injectable so time-dependent rules (grace, quiet hours) are testable. */
   async runTenant(tenantId: string, now = new Date()) {
-    const summary = { planChanges: 0, invoices: 0, autoRenewed: 0, reminders: 0, expired: 0, offersNotified: 0, pausesEnded: 0 };
+    const summary = { planChanges: 0, invoices: 0, autoRenewed: 0, reminders: 0, expired: 0, offersNotified: 0, pausesEnded: 0, upgradesRepriced: 0 };
     const [settings] = await this.db.withTenant(tenantId, (tx) => tx.select().from(tenantSettings).where(eq(tenantSettings.tenantId, tenantId)));
     if (!settings) return summary;
     const leadMs = settings.invoiceLeadDays * DAY;
@@ -113,6 +113,25 @@ export class BillingCycleProcessor {
     );
     for (const { id } of dueChanges) {
       if (await this.db.withTenant(tenantId, (tx) => this.billing.applyDueScheduledChange(tx, id, now))) summary.planChanges++;
+    }
+
+    // Upgrades not paid before the period ended: from now on the customer is asked for the whole price.
+    const lapsedUpgrades = await this.db.withTenant(tenantId, (tx) =>
+      tx
+        .select({ inv: invoices })
+        .from(invoices)
+        .innerJoin(subscriptions, eq(subscriptions.id, invoices.subscriptionId))
+        .innerJoin(plans, eq(plans.id, invoices.planId))
+        .where(and(eq(invoices.status, 'open'), eq(invoices.changeMode, 'upgrade_now'), lte(subscriptions.expiresAt, now), inArray(subscriptions.status, ['active', 'expired', 'suspended']), eq(plans.isActive, true), isNull(plans.deletedAt)))
+        .limit(2000),
+    );
+    for (const { inv } of lapsedUpgrades) {
+      const done = await this.db.withTenant(tenantId, async (tx) => {
+        await tx.execute(sql`select id from ${customers} where ${customers.id} = ${inv.customerId} for no key update`);
+        const [open] = await tx.select().from(invoices).where(and(eq(invoices.id, inv.id), eq(invoices.status, 'open')));
+        return open ? this.billing.repriceLapsedUpgrade(tx, open, now) : null;
+      });
+      if (done) summary.upgradesRepriced++;
     }
 
     // 1. Renewal invoices, settled immediately when the customer has enough credit.
@@ -255,8 +274,6 @@ export class BillingCycleProcessor {
         eventKey: 'service_suspended',
         vars: {
           name: c?.fullName?.split(/\s+/)[0] ?? 'there',
-          plan: 'your plan',
-          amount: '0',
           account: c?.accountNumber ?? '',
           paybill: paybillCode,
           due_date: nairobiHuman(sub.expiresAt!),

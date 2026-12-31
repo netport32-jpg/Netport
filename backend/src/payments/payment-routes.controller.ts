@@ -8,6 +8,7 @@ import { DatabaseService } from '../database/database.service';
 import { customers, payments } from '../database/schema/billing';
 import { nasDevices, sites } from '../database/schema/network';
 import { tenantCollectionAccounts } from '../database/schema/tenancy';
+import { incomeAmount, isIncome } from './income';
 
 const routeSchema = z
   .object({
@@ -93,16 +94,16 @@ export class PaymentRoutesController {
 
   /**
    * Money received in a date range (Nairobi days, inclusive), split by account, router or site:
-   * what co-owned towers and partners need to settle up. Successful payments only.
+   * what co-owned towers and partners need to settle up. Counted as in every income report.
    */
   @RequirePermissions('payments.view')
   @Get('collections')
   collections(@Query(zBody(collectionsSchema)) q: z.infer<typeof collectionsSchema>) {
     const from = new Date(`${q.from}T00:00:00+03:00`);
     const to = new Date(new Date(`${q.to}T00:00:00+03:00`).getTime() + 86_400_000);
-    const received = sql<number>`coalesce(sum(coalesce(${payments.amountReceived}, ${payments.amount})), 0)::int`;
+    const received = sql<number>`coalesce(sum(${incomeAmount('payments')}), 0)::int`;
     const count = sql<number>`count(*)::int`;
-    const window = and(eq(payments.status, 'success'), gte(payments.paidAt, from), lt(payments.paidAt, to));
+    const window = and(isIncome('payments'), gte(payments.paidAt, from), lt(payments.paidAt, to));
 
     return this.db.tx(async (tx) => {
       const rows =

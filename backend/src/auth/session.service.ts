@@ -3,7 +3,7 @@ import { Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { and, desc, eq, gt, isNull, ne, sql } from 'drizzle-orm';
 import { env } from '../config/env';
-import { DatabaseService } from '../database/database.service';
+import { DatabaseService, type Tx } from '../database/database.service';
 import {
   customers,
   platformUsers,
@@ -97,8 +97,14 @@ export interface IssuedSession {
   sessionId: string;
 }
 
-/** If an already-rotated token is presented within this window we assume a benign multi-tab race. */
-const ROTATION_GRACE_MS = 20_000;
+/** The same token twice within this time is two tabs renewing together, not a copied token. */
+const ROTATION_GRACE = sql`interval '20 seconds'`;
+
+/**
+ * Renewing and ending the sessions of one person take turns. Without this, a renewal under way while
+ * they sign out (or are suspended) could add a session just after the others were ended.
+ */
+const takeTurn = (tx: Tx, principalId: string) => tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`session:${principalId}`}, 0))`);
 
 @Injectable()
 export class SessionService {
@@ -114,33 +120,39 @@ export class SessionService {
     familyId: string = randomUUID(),
     proof: SessionProof = {},
   ): Promise<IssuedSession> {
+    const made = await this.db.asSystem((tx) => this.insert(tx, type, principalId, tenantId, familyId, proof));
+    return { ...made, payload: await this.buildPayload(type, principalId, tenantId, made.sessionId) };
+  }
+
+  private async insert(tx: Tx, type: PrincipalType, principalId: string, tenantId: string | null, familyId: string, proof: SessionProof): Promise<Omit<IssuedSession, 'payload'>> {
     const refreshToken = randomToken(32);
     const refreshExpiresAt = new Date(Date.now() + env.REFRESH_TOKEN_TTL_DAYS * 86_400_000);
     const store = currentStore();
-    const [row] = await this.db.asSystem((tx) =>
-      tx
-        .insert(sessions)
-        .values({
-          principalType: type,
-          principalId,
-          tenantId,
-          familyId,
-          tokenHash: hashToken(refreshToken),
-          expiresAt: refreshExpiresAt,
-          userAgent: store?.userAgent?.slice(0, 255) ?? null,
-          ip: store?.ip ?? null,
-          mfaAt: proof.mfaAt ?? null,
-          stepUpAt: proof.stepUpAt ?? null,
-          authMethods: proof.methods ?? [],
-        })
-        .returning({ id: sessions.id }),
-    );
-    const payload = await this.buildPayload(type, principalId, tenantId, row.id);
-    return { payload, refreshToken, refreshExpiresAt, sessionId: row.id };
+    const [row] = await tx
+      .insert(sessions)
+      .values({
+        principalType: type,
+        principalId,
+        tenantId,
+        familyId,
+        tokenHash: hashToken(refreshToken),
+        expiresAt: refreshExpiresAt,
+        userAgent: store?.userAgent?.slice(0, 255) ?? null,
+        ip: store?.ip ?? null,
+        mfaAt: proof.mfaAt ?? null,
+        stepUpAt: proof.stepUpAt ?? null,
+        authMethods: proof.methods ?? [],
+      })
+      .returning({ id: sessions.id });
+    return { refreshToken, refreshExpiresAt, sessionId: row.id };
   }
 
   /**
-   * Rotates a refresh token. Reuse of a rotated token revokes the whole family.
+   * Rotates a refresh token. A token that was already rotated is accepted again only when
+   *  - it was rotated seconds ago: two tabs renewed together, and both get a session; or
+   *  - nothing issued since was ever used: the answer was lost on the way (dropped connection,
+   *    phone asleep). What was issued then is cancelled.
+   * Any other reuse means two holders of one sign-in, and ends all of it.
    * `site`: set when the page asking is on an ISP's own address. The cookie belongs to the API, so
    * without this check a page on one ISP's address could pick up a session of another ISP.
    */
@@ -150,25 +162,60 @@ export class SessionService {
     const [s] = await this.db.asSystem((tx) => tx.select().from(sessions).where(eq(sessions.tokenHash, tokenHash)).limit(1));
     if (!s) throw unauthorized('Session not found', 'INVALID_REFRESH_TOKEN');
     if (site && !(await this.belongsTo(s.tenantId, site.slug))) throw unauthorized('Sign in on this address', 'WRONG_SITE');
-    if (s.revokedAt) {
-      const recentRotation =
-        s.revokedReason === 'rotated' && Date.now() - s.revokedAt.getTime() < ROTATION_GRACE_MS;
-      if (!recentRotation) await this.revokeFamily(s.familyId, 'reuse_detected');
-      throw unauthorized('Session expired', recentRotation ? 'REFRESH_RACE' : 'SESSION_REVOKED');
-    }
-    if (s.expiresAt < new Date()) throw unauthorized('Session expired', 'SESSION_EXPIRED');
-    if (s.supportGrantId) throw unauthorized('Support sessions cannot be renewed', 'SESSION_EXPIRED');
 
-    // Claim the rotation atomically so two concurrent refreshes can't both mint a successor.
-    const claimed = await this.db.asSystem((tx) =>
-      tx
-        .update(sessions)
-        .set({ revokedAt: new Date(), revokedReason: 'rotated', lastUsedAt: new Date() })
-        .where(and(eq(sessions.id, s.id), isNull(sessions.revokedAt)))
-        .returning({ id: sessions.id }),
-    );
-    if (claimed.length === 0) throw unauthorized('Session expired', 'REFRESH_RACE');
-    return this.issue(s.principalType, s.principalId, s.tenantId, s.familyId, { mfaAt: s.mfaAt, stepUpAt: s.stepUpAt, methods: s.authMethods });
+    // The refusal is returned, not thrown, so that sessions ended here stay ended.
+    const made = await this.db.asSystem(async (tx) => {
+      await takeTurn(tx, s.principalId);
+      const [now] = await tx
+        .select({
+          revokedAt: sessions.revokedAt,
+          reason: sessions.revokedReason,
+          mfaAt: sessions.mfaAt,
+          stepUpAt: sessions.stepUpAt,
+          justNow: sql<boolean>`coalesce(${sessions.revokedAt} > now() - ${ROTATION_GRACE}, false)`,
+          familyLive: sql<boolean>`exists (select 1 from sessions f where f.family_id = ${s.familyId} and f.revoked_at is null and f.expires_at > now())`,
+          usedSince: sql<boolean>`exists (select 1 from sessions f where f.family_id = ${s.familyId} and f.id <> ${s.id} and f.last_used_at is not null and f.created_at >= (select t.revoked_at from sessions t where t.id = ${s.id}) - interval '1 second')`,
+        })
+        .from(sessions)
+        .where(eq(sessions.id, s.id));
+      const refuse = (message: string, code: string) => ({ refused: unauthorized(message, code) });
+      if (!now) return refuse('Session not found', 'INVALID_REFRESH_TOKEN');
+      const expired = s.expiresAt < new Date();
+      if (now.revokedAt) {
+        // Replaced a moment ago by another tab: the browser already has the newer cookie, so asking again works.
+        if (now.reason === 'superseded' && now.justNow) return refuse('Session renewed elsewhere', 'REFRESH_RACE');
+        const again = now.reason === 'rotated' && !expired && now.familyLive && (now.justNow || !now.usedSince);
+        if (!again) {
+          await this.endFamily(tx, s.familyId, 'reuse_detected');
+          return refuse('Session expired', 'SESSION_REVOKED');
+        }
+      } else {
+        if (expired) return refuse('Session expired', 'SESSION_EXPIRED');
+        if (s.supportGrantId) return refuse('Support sessions cannot be renewed', 'SESSION_EXPIRED');
+      }
+      if (!(await this.accountOpen(tx, s.principalType, s.principalId))) {
+        await this.endFamily(tx, s.familyId, 'account_disabled');
+        return refuse('Account disabled', 'ACCOUNT_DISABLED');
+      }
+
+      if (!now.revokedAt) await tx.update(sessions).set({ revokedAt: sql`now()`, revokedReason: 'rotated', lastUsedAt: sql`now()` }).where(eq(sessions.id, s.id));
+      // One live session per sign-in, except while two tabs renew together.
+      if (!now.justNow) await this.endFamily(tx, s.familyId, 'superseded');
+      return this.insert(tx, s.principalType, s.principalId, s.tenantId, s.familyId, { mfaAt: now.mfaAt, stepUpAt: now.stepUpAt, methods: s.authMethods });
+    });
+    if ('refused' in made) throw made.refused;
+    return { ...made, payload: await this.buildPayload(s.principalType, s.principalId, s.tenantId, made.sessionId) };
+  }
+
+  /** Whether this person may still have a session at all. */
+  private async accountOpen(tx: Tx, type: PrincipalType, id: string): Promise<boolean> {
+    if (type === 'subscriber') {
+      const [c] = await tx.select({ id: customers.id }).from(customers).where(and(eq(customers.id, id), isNull(customers.deletedAt)));
+      return !!c;
+    }
+    const table = type === 'staff' ? staffUsers : type === 'reseller' ? resellers : platformUsers;
+    const [u] = await tx.select({ status: table.status }).from(table).where(eq(table.id, id));
+    return u?.status === 'active';
   }
 
   private async belongsTo(tenantId: string | null, slug: string | null): Promise<boolean> {
@@ -196,35 +243,41 @@ export class SessionService {
         .orderBy(desc(sessions.createdAt))
         .limit(50),
     );
-    return rows.map((r) => ({
+    // Two tabs that renewed together hold two links of one sign-in for a while: show it once.
+    const current = rows.find((r) => r.id === currentSessionId)?.familyId;
+    const seen = new Set<string>();
+    const devices = rows.filter((r) => !seen.has(r.familyId) && seen.add(r.familyId));
+    return devices.map((r) => ({
       id: r.familyId,
       userAgent: r.userAgent,
       ip: r.ip,
       signedInAt: new Date(r.signedInAt).toISOString(),
       // The live link was minted at the last refresh: that is when the device was last active.
       lastUsedAt: r.createdAt.toISOString(),
-      current: r.id === currentSessionId,
+      current: r.familyId === current,
       methods: r.methods,
     }));
   }
 
   /** Ends one sign-in of this principal (by family id, as listActive returns it). */
   async revokeOwnFamily(type: PrincipalType, principalId: string, familyId: string, reason: string): Promise<boolean> {
-    const rows = await this.db.asSystem((tx) =>
-      tx
+    const rows = await this.db.asSystem(async (tx) => {
+      await takeTurn(tx, principalId);
+      return tx
         .update(sessions)
         .set({ revokedAt: new Date(), revokedReason: reason })
         .where(and(eq(sessions.familyId, familyId), eq(sessions.principalType, type), eq(sessions.principalId, principalId), isNull(sessions.revokedAt)))
-        .returning({ id: sessions.id }),
-    );
+        .returning({ id: sessions.id });
+    });
     return rows.length > 0;
   }
 
   /** "Sign out everywhere else". */
   async revokeOthers(type: PrincipalType, principalId: string, currentSessionId: string, reason = 'signed_out_elsewhere'): Promise<number> {
     const [cur] = await this.db.asSystem((tx) => tx.select({ familyId: sessions.familyId }).from(sessions).where(eq(sessions.id, currentSessionId)).limit(1));
-    const rows = await this.db.asSystem((tx) =>
-      tx
+    const rows = await this.db.asSystem(async (tx) => {
+      await takeTurn(tx, principalId);
+      return tx
         .update(sessions)
         .set({ revokedAt: new Date(), revokedReason: reason })
         .where(
@@ -235,8 +288,8 @@ export class SessionService {
             cur ? ne(sessions.familyId, cur.familyId) : undefined,
           ),
         )
-        .returning({ familyId: sessions.familyId }),
-    );
+        .returning({ familyId: sessions.familyId });
+    });
     return new Set(rows.map((r) => r.familyId)).size;
   }
 
@@ -302,21 +355,30 @@ export class SessionService {
   }
 
   async revokeFamily(familyId: string, reason: string): Promise<void> {
-    await this.db.asSystem((tx) =>
-      tx
-        .update(sessions)
-        .set({ revokedAt: new Date(), revokedReason: reason })
-        .where(and(eq(sessions.familyId, familyId), isNull(sessions.revokedAt))),
-    );
+    await this.db.asSystem(async (tx) => {
+      const [s] = await tx.select({ principalId: sessions.principalId }).from(sessions).where(eq(sessions.familyId, familyId)).limit(1);
+      if (!s) return;
+      await takeTurn(tx, s.principalId);
+      await this.endFamily(tx, familyId, reason);
+    });
+  }
+
+  /** Call inside a turn (`takeTurn`). */
+  private async endFamily(tx: Tx, familyId: string, reason: string): Promise<void> {
+    await tx
+      .update(sessions)
+      .set({ revokedAt: sql`now()`, revokedReason: reason })
+      .where(and(eq(sessions.familyId, familyId), isNull(sessions.revokedAt)));
   }
 
   async revokeAllFor(type: PrincipalType, principalId: string, reason: string): Promise<void> {
-    await this.db.asSystem((tx) =>
-      tx
+    await this.db.asSystem(async (tx) => {
+      await takeTurn(tx, principalId);
+      await tx
         .update(sessions)
         .set({ revokedAt: new Date(), revokedReason: reason })
-        .where(and(eq(sessions.principalType, type), eq(sessions.principalId, principalId), isNull(sessions.revokedAt))),
-    );
+        .where(and(eq(sessions.principalType, type), eq(sessions.principalId, principalId), isNull(sessions.revokedAt)));
+    });
   }
 
   /** Session payload without minting a new token (GET /auth/me). */

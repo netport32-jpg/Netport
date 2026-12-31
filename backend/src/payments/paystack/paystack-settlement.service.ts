@@ -3,7 +3,8 @@ import { eq } from 'drizzle-orm';
 import { DatabaseService, type Tx } from '../../database/database.service';
 import { payments, tenantCollectionAccounts } from '../../database/schema';
 import { decryptSecret } from '../../common/crypto';
-import { PaymentLedger, type ConfirmOutcome, type PaymentRow } from '../payment-ledger.service';
+import { PaymentLedger, noNotices, splitAmount, type PaymentNotices, type PaymentRow } from '../payment-ledger.service';
+import { ReversalsService } from '../reversals.service';
 import { verifyPaystackSignature } from './paystack-signature';
 import { toTransaction, type PaystackTransaction } from './paystack.client';
 
@@ -24,31 +25,41 @@ export class PaystackSettlement {
   constructor(
     private readonly db: DatabaseService,
     private readonly ledger: PaymentLedger,
+    private readonly reversals: ReversalsService,
   ) {}
 
   /** Applies a verified transaction to its payment. Caller holds the tenant transaction. */
-  async apply(tx: Tx, payment: PaymentRow, t: PaystackTransaction): Promise<{ result: PaystackEventResult; notify: ConfirmOutcome | null }> {
-    if (t.reference !== payment.checkoutRequestId) return { result: 'rejected', notify: null };
+  async apply(tx: Tx, payment: PaymentRow, t: PaystackTransaction, n: PaymentNotices): Promise<PaystackEventResult> {
+    if (t.reference !== payment.checkoutRequestId) return 'rejected';
     if (t.status === 'success') {
       if (t.currency !== 'KES') {
         await this.ledger.event(tx, payment, 'paystack_currency_mismatch', payment.status, { currency: t.currency });
-        return { result: 'rejected', notify: null };
+        return 'rejected';
       }
+      const { amount, cents } = splitAmount(t.amount);
       const r = await this.ledger.confirm(tx, payment.id, {
-        amountReceived: Math.round(t.amount),
+        amountReceived: amount,
+        amountCents: cents,
         receipt: t.id ? `PSK${t.id}` : null,
         phone: t.phone?.replace(/^\+/, '') ?? undefined,
         paidAt: t.paidAt ?? new Date(),
         raw: { paystackTransactionId: t.id, gatewayResponse: t.message },
       });
-      if (r.outcome === 'credited') return { result: 'accepted', notify: r };
-      return { result: r.outcome === 'duplicate' ? 'duplicate' : 'rejected', notify: null };
+      if (r.outcome === 'credited') {
+        n.credited.push(r);
+        return 'accepted';
+      }
+      return r.outcome === 'duplicate' ? 'duplicate' : 'rejected';
+    }
+    if (t.status === 'reversed' && payment.creditedAt) {
+      const applied = await this.reversals.applyProviderReversal(tx, payment.id, { reference: `reversed:${t.reference}`, amount: null, reason: 'Reversed by Paystack' }, n);
+      return applied ? 'accepted' : 'duplicate';
     }
     if (t.status === 'failed' || t.status === 'abandoned' || t.status === 'reversed') {
       const updated = await this.ledger.fail(tx, payment.id, 'failed', t.message ?? `Paystack: ${t.status}`, { paystackStatus: t.status });
-      return { result: updated?.status === 'failed' ? 'accepted' : 'duplicate', notify: null };
+      return updated?.status === 'failed' ? 'accepted' : 'duplicate';
     }
-    return { result: 'ignored', notify: null };
+    return 'ignored';
   }
 
   /**
@@ -86,20 +97,36 @@ export class PaystackSettlement {
     } catch {
       return 'rejected';
     }
-    if (!event.data || !['charge.success', 'charge.failed'].includes(event.event ?? '')) return 'ignored';
+    if (event.data && event.event === 'refund.processed') return this.applyRefund(account, event.data);
+    if (!event.data || !['charge.success', 'charge.failed', 'charge.reversed'].includes(event.event ?? '')) return 'ignored';
     const t = toTransaction(event.data);
     if (event.event === 'charge.failed' && t.status === 'success') return 'rejected';
 
-    let notify: ConfirmOutcome | null = null;
+    const notices = noNotices();
     const result = await this.db.withTenant(account.tenantId, async (tx) => {
       const [p] = await tx.select().from(payments).where(eq(payments.checkoutRequestId, t.reference)).for('update');
       // RLS scopes the lookup; the payment must also belong to this exact account.
       if (!p || p.collectionAccountId !== account.id) return 'ignored' as const;
-      const r = await this.apply(tx, p, t);
-      notify = r.notify;
-      return r.result;
+      return this.apply(tx, p, t, notices);
     });
-    if (notify) await this.ledger.notifyCredited(notify);
+    await this.ledger.deliver(account.tenantId, notices);
     return result;
+  }
+
+  /** Money Paystack has sent back to the payer, in full or in part (signed event, checked by the caller). */
+  private async applyRefund(account: typeof tenantCollectionAccounts.$inferSelect, d: Record<string, unknown>): Promise<PaystackEventResult> {
+    const text = (v: unknown) => (typeof v === 'string' || typeof v === 'number' ? String(v) : '');
+    const charge = text(d.transaction_reference);
+    const reference = text(d.refund_reference) || text(d.id);
+    const amount = Math.ceil(Number(text(d.amount)) / 100);
+    if (!charge || !reference || !(amount > 0) || text(d.currency) !== 'KES') return 'ignored';
+    const notices = noNotices();
+    const applied = await this.db.withTenant(account.tenantId, async (tx) => {
+      const [p] = await tx.select().from(payments).where(eq(payments.checkoutRequestId, charge));
+      if (!p || p.collectionAccountId !== account.id) return null;
+      return this.reversals.applyProviderReversal(tx, p.id, { reference, amount, reason: 'Refunded by Paystack' }, notices);
+    });
+    await this.ledger.deliver(account.tenantId, notices);
+    return applied === null ? 'ignored' : applied ? 'accepted' : 'duplicate';
   }
 }

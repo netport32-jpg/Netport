@@ -1,0 +1,3 @@
+# NetPort's own attribute, for use inside this server only: numbers above 255 don't fit in a RADIUS
+# packet, so a router can never send it.
+ATTRIBUTE	NetPort-Tunnel-IP	3000	ipaddr

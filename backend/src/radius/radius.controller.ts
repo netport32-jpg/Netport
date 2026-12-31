@@ -7,6 +7,7 @@ import { Public } from '../common/decorators';
 import { AppError, unauthorized } from '../common/errors';
 import { zBody } from '../common/zod.pipe';
 import { env } from '../config/env';
+import { RouterKeysService } from '../network/router-keys.service';
 import { RadiusService, type RadiusAttrs } from './radius.service';
 
 const attrsSchema = z.record(z.string().max(64), z.unknown()).refine((o) => Object.keys(o).length <= 200, 'Too many attributes');
@@ -28,7 +29,10 @@ export function eventAt(header: string | undefined, now = new Date()): Date {
 @SkipThrottle()
 @Controller('radius')
 export class RadiusController {
-  constructor(private readonly radius: RadiusService) {}
+  constructor(
+    private readonly radius: RadiusService,
+    private readonly keys: RouterKeysService,
+  ) {}
 
   private assertHub(authz: string | undefined) {
     if (!env.HUB_API_TOKEN) throw new AppError(HttpStatus.SERVICE_UNAVAILABLE, 'RADIUS_DISABLED', 'RADIUS API is not configured');
@@ -38,14 +42,21 @@ export class RadiusController {
   }
 
   @Get('client')
-  async client(@Headers('authorization') authz: string | undefined, @Query('ip') ip: string, @Res() res: Response) {
+  async client(@Headers('authorization') authz: string | undefined, @Query('ip') ip: string, @Query('proven') proven: string | undefined, @Res() res: Response) {
     this.assertHub(authz);
-    const reply = /^\d{1,3}(\.\d{1,3}){3}$/.test(ip ?? '') ? await this.radius.client(ip) : null;
+    const reply = /^\d{1,3}(\.\d{1,3}){3}$/.test(ip ?? '') ? await this.radius.client(ip, typeof proven === 'string' ? proven : undefined) : null;
     if (!reply) {
       res.status(404).json({});
       return;
     }
     res.status(200).json(reply);
+  }
+
+  /** A hub that starts loads every router before it answers any: also the ones cancelled while it was off. */
+  @Get('peers')
+  peers(@Headers('authorization') authz: string | undefined) {
+    this.assertHub(authz);
+    return this.keys.listForHub();
   }
 
   @Post('authorize')

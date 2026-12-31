@@ -6,32 +6,36 @@ import type { Role, Session } from "@/lib/types";
  * `bootstrapSession()` (src/lib/api.ts), which exchanges the httpOnly refresh cookie
  * for a fresh access token.
  */
-export type SessionStatus = "unknown" | "loading" | "authenticated" | "anonymous";
+/** `unreachable`: the server could not be asked whether there is a session; the app keeps trying. */
+export type SessionStatus = "unknown" | "loading" | "unreachable" | "authenticated" | "anonymous";
 
 interface AuthState {
   session: Session | null;
   status: SessionStatus;
   /** Phone/email typed on the subscriber login screen, carried to the OTP screen. */
   pendingIdentifier: string | null;
+  /** Signed out on this device, but the server could not be told yet. */
+  signOutPending: boolean;
   setPendingIdentifier: (v: string | null) => void;
   setStatus: (s: SessionStatus) => void;
   login: (s: Session) => void;
-  /** Clears local state only. Use `logout()` from src/lib/api.ts to also revoke the refresh cookie. */
+  /** Forgets the session in this tab only. To sign someone out, use `logout()` from src/lib/api.ts. */
   clear: () => void;
-  /** @deprecated alias of `clear`; prefer `logout()` from src/lib/api.ts. */
-  logout: () => void;
 }
 
 export const useAuth = create<AuthState>()((set) => ({
   session: null,
   status: "unknown",
   pendingIdentifier: null,
+  signOutPending: false,
   setPendingIdentifier: (v) => set({ pendingIdentifier: v }),
   setStatus: (status) => set({ status }),
   login: (session) => set({ session, status: "authenticated", pendingIdentifier: null }),
-  clear: () => set({ session: null, status: "anonymous" }),
-  logout: () => set({ session: null, status: "anonymous", pendingIdentifier: null }),
+  clear: () => set({ session: null, status: "anonymous", pendingIdentifier: null }),
 }));
+
+/** Who is signed in, for telling one person (or one support visit) from another. */
+export const personOf = (s: Session | null): string | null => (s ? `${s.role}:${s.user.id}:${s.support?.grantId ?? ""}` : null);
 
 /** Where each principal lands after sign-in. */
 export function homePathFor(role: Role | undefined | null): string {

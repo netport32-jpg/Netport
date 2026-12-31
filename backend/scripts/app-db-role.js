@@ -54,6 +54,10 @@ async function ensure() {
     ]) {
       await client.query(sql);
     }
+    // Decisions about payments are facts: the app may only add them (a trigger refuses changes too).
+    if ((await client.query(`select to_regclass('public.payment_decisions') as t`)).rows[0].t) {
+      await client.query(`REVOKE UPDATE, DELETE ON payment_decisions FROM ${ROLE}`);
+    }
     console.log(`${verb === 'CREATE' ? 'Created' : 'Refreshed'} role ${ROLE}.`);
   } finally {
     await client.end();

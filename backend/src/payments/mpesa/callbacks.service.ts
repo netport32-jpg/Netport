@@ -1,10 +1,11 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { and, desc, eq, gte, inArray, isNotNull, isNull, lt, ne, sql } from 'drizzle-orm';
 import { DatabaseService, type Tx } from '../../database/database.service';
-import { customers, mpesaCallbacks, payments, tenantCollectionAccounts } from '../../database/schema';
+import { mpesaCallbacks, payments, tenantCollectionAccounts } from '../../database/schema';
 import { AlertsService } from '../../alerts/alerts.service';
 import { AuditService } from '../../audit/audit.service';
-import { PaymentLedger, type ConfirmOutcome } from '../payment-ledger.service';
+import { PaymentLedger, noNotices, splitAmount, type PaymentNotices, type PaymentRow } from '../payment-ledger.service';
+import { PaymentMatching, normalizeAccountRef, type ReportedPayment } from '../payment-matching.service';
 import { ResellersService } from '../../resale/resellers.service';
 
 type CallbackResult = 'accepted' | 'duplicate' | 'rejected' | 'error';
@@ -49,8 +50,6 @@ export function parseDarajaTime(v: string | number | undefined): Date | undefine
   return new Date(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}+03:00`);
 }
 
-export const normalizeAccountRef = (s: string | undefined) => (s ?? '').replace(/\s+/g, '').toUpperCase();
-
 /**
  * Processes inbound Daraja callbacks. Every callback is persisted to mpesa_callbacks
  * first; the tenant is bound by the per-account webhook token in the URL, and all
@@ -67,6 +66,7 @@ export class MpesaCallbacksService {
     private readonly audit: AuditService,
     private readonly resellers: ResellersService,
     private readonly alerts: AlertsService,
+    private readonly matching: PaymentMatching,
   ) {}
 
   private anomalies = { since: 0, count: 0 };
@@ -144,7 +144,7 @@ export class MpesaCallbacksService {
   private async applyStk(account: AccountRow, body: StkCallbackBody, logId: string): Promise<CallbackResult> {
     const cb = body.Body!.stkCallback!;
     try {
-      let notify: ConfirmOutcome | null = null;
+      const notices = noNotices();
       const result = await this.db.withTenant(account.tenantId, async (tx): Promise<CallbackResult> => {
         const [p] = await tx.select().from(payments).where(eq(payments.checkoutRequestId, cb.CheckoutRequestID!)).for('update');
         // RLS scopes the lookup to this tenant: a CheckoutRequestID from another tenant is invisible here.
@@ -152,22 +152,24 @@ export class MpesaCallbacksService {
         const code = String(cb.ResultCode ?? '');
         if (code === '0') {
           const meta = Object.fromEntries((cb.CallbackMetadata?.Item ?? []).map((i) => [i.Name, i.Value]));
-          const amount = Math.round(Number(meta.Amount));
+          const { amount, cents } = splitAmount(meta.Amount);
           const receipt = meta.MpesaReceiptNumber ? String(meta.MpesaReceiptNumber).toUpperCase() : null;
           const r = await this.ledger.confirm(tx, p.id, {
             amountReceived: amount,
+            amountCents: cents,
             receipt,
             phone: meta.PhoneNumber ? String(meta.PhoneNumber) : undefined,
             paidAt: parseDarajaTime(meta.TransactionDate),
             raw: { stkResultDesc: cb.ResultDesc },
           });
           if (r.outcome === 'credited') {
-            notify = r;
+            notices.credited.push(r);
             return 'accepted';
           }
-          // Credited earlier from a status query, which carries no receipt: add it now.
-          if (r.outcome === 'duplicate' && receipt && r.payment.creditedAt && !r.payment.providerReceipt) {
-            await this.attachReceipt(tx, r.payment.id, account.tenantId, receipt);
+          if (r.outcome === 'duplicate' && receipt && r.payment.creditedAt && r.payment.providerReceipt !== receipt) {
+            // Credited earlier from a status query, which carries no code: add it now.
+            if (!r.payment.providerReceipt) await this.matching.addCode(tx, r.payment, receipt, cents, notices);
+            else if (await this.creditSeparately(tx, r.payment, { code: receipt, amount, cents, paidAt: parseDarajaTime(meta.TransactionDate) }, notices)) return 'accepted';
           }
           return r.outcome === 'duplicate' ? 'duplicate' : 'rejected';
         }
@@ -175,7 +177,7 @@ export class MpesaCallbacksService {
         const updated = await this.ledger.fail(tx, p.id, status, cb.ResultDesc ?? `Result ${code}`, { stkResultCode: code });
         return updated && updated.status === status ? 'accepted' : 'duplicate';
       });
-      if (notify) await this.ledger.notifyCredited(notify);
+      await this.ledger.deliver(account.tenantId, notices);
       return this.done(logId, result, result === 'rejected' ? 'Payment not found for this account' : undefined);
     } catch (err) {
       this.logger.error({ err, logId }, 'STK callback processing failed');
@@ -219,22 +221,45 @@ export class MpesaCallbacksService {
     if (shortcode !== account.shortcode && shortcode !== account.tillNumber) {
       return this.done(logId, 'rejected', `Shortcode ${shortcode} does not belong to this account`);
     }
-    const amount = Math.round(Number(body.TransAmount));
-    if (!transId || !Number.isFinite(amount) || amount <= 0) return this.done(logId, 'rejected', 'Invalid TransID or amount');
+    const { amount, cents } = splitAmount(body.TransAmount);
+    if (!transId || !Number.isFinite(cents) || cents <= 0) return this.done(logId, 'rejected', 'Invalid TransID or amount');
 
     try {
-      let notify: ConfirmOutcome | null = null;
+      const notices = noNotices();
       const result = await this.db.withTenant(account.tenantId, async (tx): Promise<CallbackResult> => {
-        const [dup] = await tx
-          .select({ id: payments.id })
-          .from(payments)
-          .where(and(eq(payments.tenantId, account.tenantId), eq(payments.provider, 'mpesa'), eq(payments.providerReceipt, transId)));
-        if (dup) return 'duplicate';
-
         const ref = normalizeAccountRef(body.BillRefNumber);
         const paidAt = parseDarajaTime(body.TransTime) ?? new Date();
         const payerName = [body.FirstName, body.MiddleName, body.LastName].filter(Boolean).join(' ') || null;
         const msisdn = body.MSISDN ? String(body.MSISDN) : null;
+        const reported: ReportedPayment = { tenantId: account.tenantId, provider: 'mpesa', code: transId, amount, cents, paidAt, collectionAccountId: account.id };
+        const customerId = await this.matching.customerByRef(tx, ref);
+
+        const known = await this.ledger.byCode(tx, account.tenantId, 'mpesa', transId);
+        if (known) {
+          await this.matching.heardAgain(tx, known, reported, customerId, notices);
+          return 'duplicate';
+        }
+
+        // The account number names the payer; without one, a single customer who claimed this code does.
+        const claims = await this.ledger.waitingClaims(tx, account.tenantId, 'mpesa', transId);
+        const claim = customerId ? (claims.find((c) => c.customerId === customerId) ?? null) : this.matching.soleClaim(claims);
+        const payerId = customerId ?? claim?.customerId ?? null;
+
+        const details = {
+          method: 'c2b' as const,
+          phone: msisdn,
+          payerName,
+          accountReference: body.BillRefNumber?.slice(0, 40) ?? null,
+          submittedByType: 'system' as const,
+          raw: { c2b: body },
+        };
+        const rule = payerId && amount > 0 ? await this.matching.repeatCheck(tx, account.tenantId) : 'off';
+        const first = rule !== 'off' ? await this.matching.codelessTwin(tx, payerId!, reported) : undefined;
+        if (first && rule === 'on') {
+          const held = await this.matching.hold(tx, first, reported, { ...details, description: 'M-Pesa payment, may be a repeat' });
+          return held ? 'accepted' : 'duplicate';
+        }
+        if (first) await this.ledger.event(tx, first, 'would_hold', null, { code: transId, amount });
 
         // An STK payment on a paybill with C2B URLs also produces a confirmation.
         // Attach the receipt to that STK payment instead of creating a second credit.
@@ -246,6 +271,7 @@ export class MpesaCallbacksService {
               and(
                 eq(payments.collectionAccountId, account.id),
                 eq(payments.method, 'stk'),
+                ne(payments.status, 'duplicate'),
                 isNull(payments.providerReceipt),
                 eq(payments.amount, amount),
                 sql`upper(${payments.accountReference}) = ${ref}`,
@@ -255,63 +281,61 @@ export class MpesaCallbacksService {
             .orderBy(desc(payments.createdAt))
             .limit(1)
             .for('update');
+          if (stk?.creditedAt) {
+            await this.matching.addCode(tx, stk, transId, cents, notices);
+            return 'duplicate';
+          }
           if (stk) {
-            if (stk.creditedAt) {
-              await tx.update(payments).set({ providerReceipt: transId }).where(eq(payments.id, stk.id));
-              return 'duplicate';
-            }
-            const r = await this.ledger.confirm(tx, stk.id, { amountReceived: amount, receipt: transId, payerName, paidAt, raw: { c2b: true } });
-            if (r.outcome === 'credited') notify = r;
+            const r = await this.ledger.confirm(tx, stk.id, { amountReceived: amount, amountCents: cents, receipt: transId, payerName, paidAt, raw: { c2b: true } });
+            if (r.outcome === 'credited') notices.credited.push(r);
             return r.outcome === 'credited' ? 'accepted' : 'duplicate';
           }
         }
 
-        const [customer] = ref
-          ? await tx
-              .select({ id: customers.id })
-              .from(customers)
-              .where(and(sql`upper(${customers.accountNumber}) = ${ref}`, isNull(customers.deletedAt)))
-              .limit(1)
-          : [];
+        if (claim && amount > 0) {
+          // The real payment confirms the claim, with its real amount.
+          await tx.update(payments).set({ collectionAccountId: account.id }).where(eq(payments.id, claim.id));
+          const r = await this.ledger.confirm(tx, claim.id, { amountReceived: amount, amountCents: cents, receipt: transId, phone: msisdn, payerName, paidAt, raw: { c2b: body } });
+          if (r.outcome === 'credited') notices.credited.push(r);
+          return r.outcome === 'credited' ? 'accepted' : 'duplicate';
+        }
+
         // Till confirmations carry no reliable account reference, so they always wait for staff allocation.
         const paybillAuto = account.type === 'paybill' && account.collectionMode !== 'instructions_only';
         // R-0001 style refs are reseller wallet top-ups (§5.5).
-        if (!customer && ref && paybillAuto) {
-          const topup = await this.resellers.creditFromC2B(tx, { tenantId: account.tenantId, ref, amount, receipt: transId, collectionAccountId: account.id, phone: msisdn, payerName, paidAt, raw: { c2b: body } });
+        if (!customerId && ref && paybillAuto && amount > 0) {
+          const topup = await this.resellers.creditFromC2B(tx, { tenantId: account.tenantId, ref, amount, cents, receipt: transId, collectionAccountId: account.id, phone: msisdn, payerName, paidAt, raw: { c2b: body } });
           if (topup) return 'accepted';
         }
-        const autoCredit = !!customer && paybillAuto;
+        const autoCredit = !!customerId && paybillAuto;
+        if (customerId) await this.ledger.lockCustomer(tx, customerId);
         const [p] = await tx
           .insert(payments)
           .values({
+            ...details,
             tenantId: account.tenantId,
-            customerId: customer?.id ?? null,
+            customerId,
             collectionAccountId: account.id,
             provider: 'mpesa',
-            method: 'c2b',
             status: 'pending_approval',
             amount,
             amountReceived: amount,
+            amountReceivedCents: cents,
             providerReceipt: transId,
-            phone: msisdn,
-            payerName,
-            accountReference: body.BillRefNumber?.slice(0, 40) ?? null,
-            description: customer ? 'M-Pesa Paybill/Till payment' : `Unmatched M-Pesa payment (ref "${(body.BillRefNumber ?? '').slice(0, 30)}")`,
+            description: customerId ? 'M-Pesa Paybill/Till payment' : `Unmatched M-Pesa payment (ref "${(body.BillRefNumber ?? '').slice(0, 30)}")`,
             paidAt,
-            submittedByType: 'system',
-            raw: { c2b: body },
           })
           .onConflictDoNothing()
           .returning();
         if (!p) return 'duplicate';
-        await this.ledger.event(tx, p, 'c2b_received', 'pending_approval', { matched: !!customer });
+        await this.ledger.event(tx, p, 'c2b_received', 'pending_approval', { matched: !!customerId });
         if (autoCredit) {
           const r = await this.ledger.confirm(tx, p.id, { amountReceived: amount, receipt: transId });
-          if (r.outcome === 'credited') notify = r;
+          if (r.outcome === 'credited') notices.credited.push(r);
         }
         return 'accepted';
       });
-      if (notify) await this.ledger.notifyCredited(notify);
+      await this.ledger.deliver(account.tenantId, notices);
       return this.done(logId, result);
     } catch (err) {
       this.logger.error({ err, logId }, 'C2B confirmation processing failed');
@@ -319,13 +343,42 @@ export class MpesaCallbacksService {
     }
   }
 
-  /** Records the M-Pesa code on a payment that was credited without one, unless it is already taken. */
-  private async attachReceipt(tx: Tx, paymentId: string, tenantId: string, receipt: string) {
-    const [other] = await tx
-      .select({ id: payments.id })
-      .from(payments)
-      .where(and(eq(payments.tenantId, tenantId), eq(payments.provider, 'mpesa'), eq(payments.providerReceipt, receipt), ne(payments.id, paymentId)));
-    if (!other) await tx.update(payments).set({ providerReceipt: receipt }).where(eq(payments.id, paymentId));
+  /**
+   * The message for a prompt names a code that its payment does not have: an equal Paybill payment
+   * was matched to that prompt before. Both are real, so this one is credited too.
+   */
+  private async creditSeparately(tx: Tx, prompt: PaymentRow, m: { code: string; amount: number; cents: number; paidAt?: Date }, n: PaymentNotices): Promise<boolean> {
+    if (!prompt.customerId || m.amount <= 0) return false;
+    let p = await this.ledger.byCode(tx, prompt.tenantId, 'mpesa', m.code);
+    if (p?.creditedAt) return false;
+    if (!p) {
+      await this.ledger.lockCustomer(tx, prompt.customerId);
+      [p] = await tx
+        .insert(payments)
+        .values({
+          tenantId: prompt.tenantId,
+          customerId: prompt.customerId,
+          collectionAccountId: prompt.collectionAccountId,
+          provider: 'mpesa',
+          method: 'c2b',
+          status: 'pending_approval',
+          amount: m.amount,
+          amountReceived: m.amount,
+          amountReceivedCents: m.cents,
+          providerReceipt: m.code,
+          phone: prompt.phone,
+          accountReference: prompt.accountReference,
+          description: 'M-Pesa payment',
+          paidAt: m.paidAt ?? new Date(),
+          submittedByType: 'system',
+          raw: { separateFrom: prompt.id },
+        })
+        .returning();
+      await this.ledger.event(tx, p, 'separate_payment', 'pending_approval', { prompt: prompt.id, code: m.code });
+    }
+    const r = await this.ledger.confirm(tx, p.id, { amountReceived: m.amount, amountCents: m.cents, receipt: m.code, customerId: prompt.customerId });
+    if (r.outcome === 'credited') n.credited.push(r);
+    return r.outcome === 'credited';
   }
 
   // ---------------------------------------------------------------- Recovery

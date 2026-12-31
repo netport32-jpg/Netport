@@ -1,19 +1,28 @@
 import { WaTemplatesService } from '../whatsapp/wa-templates.service';
 import { randomUUID } from 'node:crypto';
 import { Injectable, Logger } from '@nestjs/common';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, isNull, sql } from 'drizzle-orm';
 import { DatabaseService } from '../database/database.service';
 import {
+  customerCredits,
+  customers,
   DEFAULT_NOTIFICATION_PREFS,
+  invoices,
   messageTemplates,
   notifications,
+  plans,
+  subscriptions,
   tenantSettings,
+  whatsappTemplates,
   type DeliveryMessageClass,
   type MessageEventKey,
   type NotificationPrefs,
   type NotificationType,
 } from '../database/schema';
 import { QUEUES, QueueService } from '../queues/queue.service';
+import { ConsentService } from './consent.service';
+import { agreedToMarketing } from './marketing-consent';
+import { knownVars } from './default-message-templates';
 import { MessagingCreditsService } from './messaging-credits.service';
 import { SmsRouter } from './gateways/sms-router.service';
 import { EmailSender, type EmailMessage } from './senders';
@@ -89,6 +98,13 @@ export interface AuthSmsResult {
   providerMessageId?: string;
 }
 
+/** Notices that ask the customer to pay. */
+const ASKS_TO_PAY = new Set<MessageEventKey>(['renewal_reminder_3d', 'renewal_reminder_1d', 'expiry_today', 'service_suspended']);
+/** Notices that say until when service is on: only true when that day is still to come. */
+const SAYS_ACTIVE_UNTIL = new Set<MessageEventKey>(['payment_success', 'service_restored']);
+
+const shortDate = (d: Date) => new Intl.DateTimeFormat('en-KE', { timeZone: 'Africa/Nairobi', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(d);
+
 @Injectable()
 export class MessagingService {
   private readonly logger = new Logger(MessagingService.name);
@@ -101,6 +117,7 @@ export class MessagingService {
     private readonly templates: TemplatesService,
     private readonly credits: MessagingCreditsService,
     private readonly waTemplates: WaTemplatesService,
+    private readonly consent: ConsentService,
   ) {}
 
   /**
@@ -190,16 +207,26 @@ export class MessagingService {
     return s?.prefs ?? DEFAULT_NOTIFICATION_PREFS;
   }
 
-  /** In-app notification (deduplicated by dedupeKey) + optional SMS. Must run in the tenant's context. */
+  /**
+   * In-app notification + optional SMS or WhatsApp. Must run in the tenant's context.
+   * A notice with a dedupeKey goes out once: its row is written first, whatever the channel, so a
+   * later run, a second worker or a failed send never repeats it.
+   * Marketing (type promo, or class marketing) goes only to customers who agreed to it.
+   */
   async notifyCustomer(n: CustomerNotice): Promise<boolean> {
     const respect = n.respectPrefs !== false;
     const prefs = respect ? await this.loadPrefs(n.tenantId) : DEFAULT_NOTIFICATION_PREFS;
     const wantInApp = n.inApp !== false && (!respect || prefs.enableInApp);
     const wantSms = !!n.smsTo && (!respect || prefs.enableSmsRenewals);
-    const messageClass: DeliveryMessageClass = n.messageClass ?? 'lifecycle';
+    const wantWhatsapp = !!n.whatsapp && !!n.smsTo && !!(respect ? prefs : await this.loadPrefs(n.tenantId)).whatsappFirst;
+    const marketing = n.type === 'promo' || n.messageClass === 'marketing';
+    const messageClass: DeliveryMessageClass = marketing ? 'marketing' : (n.messageClass ?? 'lifecycle');
+    if (!wantInApp && !wantSms && !wantWhatsapp) return false;
+    if (marketing && !(await this.db.withTenant(n.tenantId, (tx) => agreedToMarketing(tx, n.tenantId, { customerId: n.customerId })))) return false;
 
-    let inserted = false;
-    if (wantInApp) {
+    let marker: string | null = null;
+    if (wantInApp || n.dedupeKey) {
+      const now = new Date();
       const rows = await this.db.withTenant(n.tenantId, (tx) =>
         tx
           .insert(notifications)
@@ -211,50 +238,98 @@ export class MessagingService {
             body: n.body,
             href: n.href,
             dedupeKey: n.dedupeKey,
+            ...(wantInApp ? {} : { inApp: false, readAt: now, pushedAt: now }),
           })
           .onConflictDoNothing()
           .returning({ id: notifications.id }),
       );
-      inserted = rows.length > 0;
-      if (!inserted && n.dedupeKey) {
-        return false;
-      }
-    } else if (n.dedupeKey) {
-      const [existing] = await this.db.withTenant(n.tenantId, (tx) =>
-        tx
-          .select({ id: notifications.id })
-          .from(notifications)
-          .where(and(eq(notifications.tenantId, n.tenantId), eq(notifications.dedupeKey, n.dedupeKey!)))
-          .limit(1),
-      );
-      if (existing) return false;
+      if (!rows.length) return false;
+      if (!wantInApp) marker = rows[0].id;
     }
 
     // WhatsApp first (the ISP's own number, approved template); SMS stays the fallback.
-    if (n.whatsapp && n.smsTo) {
-      const p = respect ? prefs : await this.loadPrefs(n.tenantId);
-      if (p.whatsappFirst) {
-        const sent = await this.waTemplates
-          .sendNotice(n.tenantId, n.whatsapp.eventKey, n.smsTo, n.whatsapp.vars)
-          .catch((err: Error) => {
-            this.logger.warn({ tenantId: n.tenantId, eventKey: n.whatsapp?.eventKey, err: err.message }, 'WhatsApp notice failed; falling back to SMS');
-            return null;
-          });
-        if (sent) return wantInApp ? inserted || !n.dedupeKey : true;
-      }
+    let maybeSent = false;
+    if (wantWhatsapp && n.whatsapp && n.smsTo && (await this.whatsappValuesKnown(n.tenantId, n.whatsapp))) {
+      const sent = await this.waTemplates.sendNotice(n.tenantId, n.whatsapp.eventKey, n.smsTo, n.whatsapp.vars).catch((err: Error) => {
+        this.logger.warn({ tenantId: n.tenantId, eventKey: n.whatsapp?.eventKey, err: err.message }, 'WhatsApp notice failed; falling back to SMS');
+        maybeSent = true;
+        return null;
+      });
+      if (sent) return true;
     }
 
+    let queued = false;
     if (wantSms && n.smsTo) {
-      await this.queueSms(n.smsTo, n.smsBody ?? `${n.title}: ${n.body}`, {
+      let text = n.smsBody ?? `${n.title}: ${n.body}`;
+      if (marketing) text += `\n${await this.db.withTenant(n.tenantId, (tx) => this.consent.optOutFooter(tx, n.tenantId))}`;
+      queued = await this.queueSms(n.smsTo, text, {
         jobId: n.dedupeKey ? `sms:${n.dedupeKey}` : undefined,
         tenantId: n.tenantId,
         messageClass,
         relatedType: 'customer',
         relatedId: n.customerId,
-      }).catch((err) => this.logger.error({ err }, 'Failed to queue SMS notification'));
+      }).then(
+        () => true,
+        (err: unknown) => {
+          this.logger.error({ err }, 'Failed to queue SMS notification');
+          return false;
+        },
+      );
     }
 
-    return wantInApp ? inserted || !n.dedupeKey : wantSms;
+    // Nothing left this server on any channel: forget the marker, so the next run tries again.
+    if (marker && !queued && !maybeSent) {
+      const id = marker;
+      await this.db.withTenant(n.tenantId, (tx) => tx.delete(notifications).where(eq(notifications.id, id)));
+    }
+    return wantInApp || queued;
+  }
+
+  /** WhatsApp prints "-" for a missing value: use SMS instead, which can leave the words out. */
+  private async whatsappValuesKnown(tenantId: string, w: { eventKey: string; vars: TemplateVars }): Promise<boolean> {
+    const rows = await this.db.withTenant(tenantId, (tx) =>
+      tx
+        .select({ params: whatsappTemplates.params })
+        .from(whatsappTemplates)
+        .where(and(eq(whatsappTemplates.tenantId, tenantId), eq(whatsappTemplates.eventKey, w.eventKey), eq(whatsappTemplates.status, 'approved'))),
+    );
+    const known: Record<string, string | undefined> = knownVars(w.vars);
+    return rows.every((r) => r.params.every((p) => !!known[p]));
+  }
+
+  /** Fills in what the caller did not know from the customer's own records. */
+  private async completeVars(n: TemplatedNotice): Promise<TemplateVars> {
+    const known = knownVars(n.vars);
+    const needsAmount = ASKS_TO_PAY.has(n.eventKey);
+    const needsDate = needsAmount || SAYS_ACTIVE_UNTIL.has(n.eventKey);
+    // Most callers know everything: a run over many customers then needs no extra query.
+    if (known.name !== 'there' && known.plan !== 'your plan' && known.account && (known.amount || !needsAmount) && (known.due_date || !needsDate)) return known;
+    const [c] = await this.db.withTenant(n.tenantId, (tx) =>
+      tx
+        .select({
+          fullName: customers.fullName,
+          account: customers.accountNumber,
+          plan: plans.name,
+          price: plans.price,
+          status: subscriptions.status,
+          expiresAt: subscriptions.expiresAt,
+          open: sql<number>`(select coalesce(sum(i.amount), 0)::int from ${invoices} i where i.customer_id = ${customers.id} and i.status = 'open')`,
+          credit: sql<number>`(select coalesce(sum(cc.amount), 0)::int from ${customerCredits} cc where cc.customer_id = ${customers.id})`,
+        })
+        .from(customers)
+        .leftJoin(subscriptions, eq(subscriptions.customerId, customers.id))
+        .leftJoin(plans, eq(plans.id, subscriptions.planId))
+        .where(and(eq(customers.id, n.customerId), isNull(customers.deletedAt))),
+    );
+    if (!c) return known;
+    const found: TemplateVars = { name: c.fullName.trim().split(/\s+/)[0], account: c.account, plan: c.plan ?? '' };
+    // Without an open invoice, coming back costs one period of the plan.
+    if (needsAmount) found.amount = Math.max(0, (c.open || (c.price ?? 0)) - c.credit).toLocaleString('en-KE');
+    const until = SAYS_ACTIVE_UNTIL.has(n.eventKey) && c.status === 'active' && !!c.expiresAt && c.expiresAt > new Date();
+    if (c.expiresAt && (until || needsAmount)) found.due_date = shortDate(c.expiresAt);
+    // "there" and "your plan" are what callers write when they don't know: the real words are better.
+    const given = Object.fromEntries(Object.entries(known).filter(([k, v]) => !(k === 'name' && v === 'there') && !(k === 'plan' && v === 'your plan')));
+    return knownVars({ ...found, ...given });
   }
 
   /** Load templates + render + notify via channel prefs. */
@@ -265,7 +340,8 @@ export class MessagingService {
         .from(messageTemplates)
         .where(and(eq(messageTemplates.tenantId, n.tenantId), eq(messageTemplates.eventKey, n.eventKey), eq(messageTemplates.active, true))),
     );
-    const rendered = this.templates.resolveBodies(n.eventKey, n.vars, rows);
+    const vars = await this.completeVars(n);
+    const rendered = this.templates.resolveBodies(n.eventKey, vars, rows);
     return this.notifyCustomer({
       tenantId: n.tenantId,
       customerId: n.customerId,
@@ -278,7 +354,7 @@ export class MessagingService {
       smsTo: n.smsTo,
       respectPrefs: n.respectPrefs,
       messageClass: n.messageClass ?? 'lifecycle',
-      whatsapp: { eventKey: n.eventKey, vars: n.vars },
+      whatsapp: { eventKey: n.eventKey, vars },
     });
   }
 
@@ -310,6 +386,11 @@ export class MessagingService {
     opts?: { tenantId?: string | null; messageClass?: DeliveryMessageClass },
   ) {
     const messageClass = opts?.messageClass ?? 'other';
+    if (messageClass === 'marketing') {
+      const tenantId = opts?.tenantId;
+      const agreed = !!tenantId && (await this.db.withTenant(tenantId, (tx) => agreedToMarketing(tx, tenantId, { email: msg.to })));
+      if (!agreed) return;
+    }
     try {
       await this.email.send(msg);
       await this.credits.logDelivery({

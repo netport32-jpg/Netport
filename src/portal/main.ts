@@ -1,6 +1,7 @@
 import "./portal.css";
 import { OfflineError, PortalApiError, portalApi } from "./api";
 import { normalizePhone, t } from "./i18n";
+import { markStaging } from "../lib/staging";
 import { renderPortal } from "./render";
 import { confirmLoginHost, loginHref, readRouterParams } from "./router";
 import type { Lang, PortalPackage, PortalState, RouterParams, Screen, SessionView } from "./types";
@@ -317,5 +318,7 @@ window.addEventListener("online", () => {
   if (state.screen.name === "offline") void load();
 });
 
-render();
-void load();
+if (markStaging()) {
+  render();
+  void load();
+}

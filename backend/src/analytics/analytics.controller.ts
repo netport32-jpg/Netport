@@ -6,6 +6,7 @@ import { CurrentStaff, RequireAnyPermission, RequirePermissions } from '../commo
 import type { StaffPrincipal } from '../common/principal';
 import { zBody } from '../common/zod.pipe';
 import { DatabaseService } from '../database/database.service';
+import { incomeAmount, isIncome } from '../payments/income';
 import { ReportsService } from './reports.service';
 
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD');
@@ -75,9 +76,9 @@ export class AnalyticsController {
 
       const money = await one<{ revenue30: number; failed30: number }>(sql`
         select
-          coalesce(sum(amount_received) filter (where status in ('success','reversed') and credited_at > now() - interval '30 days' and provider in ('mpesa','bank','manual')), 0)::int as revenue30,
-          count(*) filter (where status in ('failed','cancelled','expired') and created_at > now() - interval '30 days')::int as failed30
-        from payments
+          coalesce(sum(${incomeAmount()}) filter (where ${isIncome()} and p.credited_at > now() - interval '30 days'), 0)::int as revenue30,
+          count(*) filter (where p.status in ('failed','cancelled','expired') and p.created_at > now() - interval '30 days')::int as failed30
+        from payments p
       `);
 
       const revenueSeries = await many<{ month: string; revenue: number; customers: number }>(sql`
@@ -91,8 +92,8 @@ export class AnalyticsController {
         select
           to_char(m, 'Mon YYYY') as month,
           coalesce((
-            select sum(p.amount_received) from payments p
-            where p.status in ('success','reversed') and p.provider in ('mpesa','bank','manual')
+            select sum(${incomeAmount()}) from payments p
+            where ${isIncome()}
               and (p.credited_at at time zone 'Africa/Nairobi') >= m
               and (p.credited_at at time zone 'Africa/Nairobi') < m + interval '1 month'
           ), 0)::int as revenue,

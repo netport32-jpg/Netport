@@ -330,7 +330,7 @@ export const ISP_DOC_GUIDES: DocGuide[] = [
         heading: "Keep it safe",
         points: [
           "The router holds the usernames and passwords of its own customers. Give its admin password only to people you trust.",
-          "If a router is stolen, remove it under Routers & sites, then change the passwords of the customers who used it.",
+          "If a router is stolen, choose Block this router from its menu under Routers & sites, then change the passwords of the customers who used it.",
         ],
       },
     ],
@@ -661,7 +661,9 @@ export const ISP_DOC_GUIDES: DocGuide[] = [
       {
         heading: "Built-in protection",
         points: [
-          "The reward is only given after the friend pays, so a sign-up alone earns nothing.",
+          "The reward is only given after the friend pays, so a sign-up alone earns nothing. Reversed and repeated payments don't count.",
+          "Only the customer who invites gets a reward, once per friend. Their own plan must be active when the friend pays.",
+          "Credit goes to their balance and free days to their plan. A discount or voucher becomes a personal code that works once, shown under Refer a friend in the app.",
           "A friend whose phone or email already belongs to a customer can't be referred, and nobody can refer themselves.",
         ],
       },

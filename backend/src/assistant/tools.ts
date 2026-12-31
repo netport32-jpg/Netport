@@ -1,7 +1,7 @@
 import { createHash, randomInt, timingSafeEqual } from 'node:crypto';
 import type Anthropic from '@anthropic-ai/sdk';
 import { Injectable, Logger } from '@nestjs/common';
-import { and, desc, eq, gte, inArray, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { AuditService } from '../audit/audit.service';
 import { decryptSecret } from '../common/crypto';
@@ -709,7 +709,15 @@ export class AssistantTools {
     }
 
     const code = input.mpesa_code;
-    const [p] = await this.db.withTenant(ctx.tenantId, (tx) => tx.select().from(payments).where(and(eq(payments.tenantId, ctx.tenantId), eq(payments.providerReceipt, code))).limit(1));
+    // The provider's record of the code first; else this customer's own claim of it. What others typed is not looked at.
+    const [p] = await this.db.withTenant(ctx.tenantId, (tx) =>
+      tx
+        .select()
+        .from(payments)
+        .where(and(eq(payments.tenantId, ctx.tenantId), or(eq(payments.providerReceipt, code), and(eq(payments.claimedReference, code), eq(payments.customerId, ctx.customerId!), ne(payments.status, 'duplicate')))))
+        .orderBy(sql`${payments.providerReceipt} is null`, desc(payments.createdAt))
+        .limit(1),
+    );
     if (p && p.customerId === ctx.customerId) {
       if (p.status === 'success') {
         return ok({ result: 'already_credited', amount_kes: p.amountReceived ?? p.amount, credited_at: fmtDateTime(p.paidAt ?? p.createdAt), tell_customer: 'This payment is already on their account. If the internet is still off, run diagnostics.' }, `Payment ${code} already credited`);

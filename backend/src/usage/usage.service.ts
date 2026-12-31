@@ -5,6 +5,7 @@ import { offsetOf, paged, type PageQuery } from '../common/pagination';
 import { env } from '../config/env';
 import { DatabaseService, type Tx } from '../database/database.service';
 import { customers, customerUsageMonthly, nasDevices, payments, plans, radiusSessions, sites, subscriptions, tenantBranding, tenants } from '../database/schema';
+import { incomeAmount, paymentHolder } from '../payments/income';
 import { disconnectReason } from './disconnect-reasons';
 import { renderReceiptPdf, renderStatementPdf, type StatementData } from './documents';
 
@@ -262,12 +263,15 @@ export class UsageService {
         .orderBy(asc(radiusSessions.startedAt))
         .limit(STATEMENT_MAX_SESSIONS);
       const pay = await tx
-        .select()
+        .select({ p: payments, kept: sql<number>`${incomeAmount('payments')}::int` })
         .from(payments)
         .where(
           and(
-            eq(payments.customerId, customerId),
+            // Also the ones staff moved here, and not the ones moved away.
+            sql`(${payments.customerId} = ${customerId} or ${payments.id} in (select d.payment_id from payment_decisions d where d.to_customer_id = ${customerId}))`,
+            sql`${paymentHolder('payments')} = ${customerId}`,
             inArray(payments.status, ['success', 'reversed']),
+            sql`not coalesce(${payments.raw} ? 'duplicateOf', false)`,
             gte(sql`coalesce(${payments.paidAt}, ${payments.createdAt})`, from),
             lt(sql`coalesce(${payments.paidAt}, ${payments.createdAt})`, to),
           ),
@@ -280,13 +284,17 @@ export class UsageService {
         from,
         to,
         sessions: sessionRows.map(toSessionDto),
-        payments: pay.map((p) => ({
-          at: (p.paidAt ?? p.createdAt).toISOString(),
-          amount: p.amountReceived ?? p.amount,
-          method: paymentMethodLabel(p.provider, p.method),
-          reference: p.providerReceipt ?? p.id.slice(0, 8).toUpperCase(),
-          status: p.status,
-        })),
+        payments: pay.map(({ p, kept }) => {
+          const received = p.amountReceived ?? p.amount;
+          const refunded = p.status === 'success' ? received - kept : 0;
+          return {
+            at: (p.paidAt ?? p.createdAt).toISOString(),
+            amount: received - refunded,
+            method: paymentMethodLabel(p.provider, p.method) + (refunded ? ` (KES ${refunded} refunded)` : ''),
+            reference: p.providerReceipt ?? p.id.slice(0, 8).toUpperCase(),
+            status: p.status,
+          };
+        }),
         truncated: sessionRows.length === STATEMENT_MAX_SESSIONS,
       };
     });

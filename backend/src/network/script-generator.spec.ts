@@ -1,6 +1,6 @@
 import { checkNetworkConfig, defaultNetworkConfig, nasNetworkConfigSchema, parseCidr, poolOf } from './network-config';
 import { generateGraceList } from './grace';
-import { generateOnboardingScript, generateRemovalScript, ros, SCRIPT_VERSION, type ScriptInput } from './script-generator';
+import { generateKeyChangeScript, generateOnboardingScript, generateRemovalScript, ros, SCRIPT_VERSION, type ScriptInput } from './script-generator';
 
 const base = (over: Partial<ScriptInput['nas']> = {}): ScriptInput => ({
   nas: { id: '11111111-1111-4111-8111-111111111111', name: 'Kasarani POP', role: 'both', mode: 'radius', config: defaultNetworkConfig('both'), ...over },
@@ -101,10 +101,100 @@ describe('survival mode', () => {
 describe('generateRemovalScript', () => {
   it('only removes NetPort-tagged objects', () => {
     const s = generateRemovalScript();
-    const removals = s.split('\n').filter((l) => l.includes(' remove ') && !l.includes('/file remove [find where name="flash/np-grace.rsc"]'));
+    const removals = s.split('\n').filter((l) => l.includes(' remove ') && !l.includes('/file remove [find where name="flash/np-'));
     expect(removals.every((l) => l.includes('comment~"^np:"'))).toBe(true);
     // The saved customer list holds passwords: it must go too.
     expect(s).toContain('/file remove [find where name="flash/np-grace.rsc"]');
+  });
+});
+
+const keyChange = (radiusSecret: string | null = 'new-secret') =>
+  generateKeyChangeScript({ name: 'Kasarani POP', tunnel: { ip: '10.64.0.99', cidr: '10.64.0.0/16' }, hubs: base().hubs, radiusSecret, onboardingToken: 'onb_tok', agentToken: 'next_agent', apiBase: 'https://api.example.com' });
+
+describe('new keys', () => {
+  it('a router whose key was refused drops it before it makes a new one; others keep theirs', () => {
+    const s = generateOnboardingScript({ ...base(), newKey: true });
+    const at = (text: string) => s.indexOf(text);
+    expect(at('/interface wireguard remove [find where comment~"^np:wg:"]')).toBeGreaterThan(-1);
+    expect(at('/interface wireguard remove [find where comment~"^np:wg:"]')).toBeLessThan(at('/interface wireguard add name="np-wg"'));
+    expect(generateOnboardingScript({ ...base(), newKey: false })).toBe(generateOnboardingScript(base()));
+  });
+
+  it('moves the router, and puts every setting back when no hub answers', () => {
+    const s = keyChange();
+    const [move, rest] = s.split(':if ($npUp = 0) do={\n');
+    const [back, done] = rest.split('\n}\n');
+    for (const what of ['/interface wireguard peers set', '/ip address set', '/ip firewall filter set', '/radius set']) {
+      expect(move).toContain(what);
+      expect(back).toContain(what);
+    }
+    expect(back).toContain('address=$npOldAddr interface="np-wg"');
+    expect(back).toContain('src-address=$npOldSrc secret=$npOldSecret');
+    // The old interface goes only after a hub answered on the new one.
+    expect(move + back).not.toContain('/interface wireguard remove [find where name="np-wg"]');
+    expect(done).toContain('/interface wireguard remove [find where name="np-wg"]');
+    expect(s).not.toContain('/ppp');
+    expect(s).toMatchSnapshot();
+  });
+
+  it('leaves RADIUS alone on a router that does not use it', () => {
+    expect(keyChange(null)).not.toContain('/radius');
+  });
+});
+
+/**
+ * What a script leaves on a router: objects (menu), single settings (menu + property) and files.
+ * Read from the script text itself, so anything added to the setup later must be undone too.
+ */
+function additions(script: string) {
+  const menus = new Set<string>();
+  const settings = new Map<string, Set<string>>();
+  const files = new Set<string>();
+  // Stored scripts are text inside a value: unescape them so what they do counts as well.
+  const text = `${script}\n${script.replace(/\\n/g, '\n').replace(/\\(["$?\\])/g, '$1')}`;
+  for (const [, menu] of text.matchAll(/(\/[a-z][a-z -]*?) add /g)) menus.add(menu);
+  for (const [, menu, rest] of text.matchAll(/(\/[a-z][a-z -]*?) set (?!\[find|\$)([^}\n]*)/g)) {
+    for (const [, key] of rest.matchAll(/([a-z-]+)=/g)) settings.set(menu, (settings.get(menu) ?? new Set()).add(key));
+  }
+  for (const [, file] of text.matchAll(/dst-path="([^"\\]+)"/g)) files.add(file);
+  return { menus, settings, files };
+}
+
+/** Left on purpose, each with its reason. */
+const LEFT_IN_PLACE = new Map([
+  // Which built-in certificates the router trusts; the factory value differs per RouterOS version and we never read the old one.
+  ['/certificate settings', 'builtin-trust-store'],
+]);
+
+describe('removal undoes everything the setup adds', () => {
+  const removal = generateRemovalScript();
+  const undone = additions(removal);
+  const scripts: [string, string][] = [];
+  for (const role of ['pppoe', 'hotspot', 'both'] as const)
+    for (const mode of ['radius', 'api'] as const) scripts.push([`${role}, ${mode}`, generateOnboardingScript(base({ role, mode, config: defaultNetworkConfig(role) }))]);
+  scripts.push([
+    'saved customer list',
+    generateGraceList([{ kind: 'pppoe', name: 'a', password: 'b', rateLimit: '1M/1M' }, { kind: 'hotspot', name: 'c', password: 'd', rateLimit: '1M/1M' }], defaultNetworkConfig('both'), new Date()),
+  ]);
+
+  scripts.push(['new keys', keyChange()]);
+
+  it.each(scripts)('%s', (_name, script) => {
+    const added = additions(script);
+    expect(added.menus.size).toBeGreaterThan(0);
+    const left = [
+      ...[...added.menus].filter((m) => !removal.includes(`${m} remove [find where comment~"^np:"]`)),
+      ...[...added.settings].flatMap(([menu, keys]) => [...keys].filter((k) => !undone.settings.get(menu)?.has(k) && LEFT_IN_PLACE.get(menu) !== k).map((k) => `${menu} ${k}`)),
+      ...[...added.files].filter((f) => !removal.includes(`/file remove [find where name="${f}"]`)),
+    ];
+    expect(left).toEqual([]);
+  });
+
+  it('closes the web proxy before the rule that guards it goes', () => {
+    const off = removal.indexOf('/ip proxy set enabled=no');
+    expect(off).toBeGreaterThan(-1);
+    expect(off).toBeLessThan(removal.indexOf('/ip firewall filter remove'));
+    expect(removal).not.toContain('port=8099');
   });
 });
 

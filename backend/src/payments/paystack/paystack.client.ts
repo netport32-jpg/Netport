@@ -31,7 +31,7 @@ export interface PaystackTransaction {
   reference: string;
   /** success | failed | abandoned | pending | ongoing | reversed (others possible). */
   status: string;
-  /** KES whole shillings. */
+  /** KES, exact (may have cents). */
   amount: number;
   currency: string;
   id: string;

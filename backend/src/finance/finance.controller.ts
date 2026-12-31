@@ -162,6 +162,13 @@ export class FinanceController {
     return this.finance.deleteDraft(id);
   }
 
+  /** Read only: old repeated payments and what they added to reported income. */
+  @RequirePermissions('finance.view')
+  @Get('payment-duplicates')
+  paymentDuplicates(@Query(zBody(zPageQuery.strict())) q: z.infer<typeof zPageQuery>) {
+    return this.finance.paymentDuplicates(q);
+  }
+
   // ---------------- expenses
 
   @RequirePermissions('finance.view')

@@ -47,7 +47,7 @@ export default function ReferralLandingPage() {
     onSuccess: (r) => {
       if (!r.ok) {
         toast({
-          title: "Couldn't claim",
+          title: "Couldn't save your invite",
           description: "error" in r ? r.error : "Something went wrong",
           variant: "destructive",
         });
@@ -55,12 +55,12 @@ export default function ReferralLandingPage() {
       }
       toast({
         title: "You're in!",
-        description: "We've reserved your bonus. Continue to sign in to activate it.",
+        description: "Your invite is saved. Continue to sign in.",
       });
       navigate("/auth/login", { state: { from: "/app" } });
     },
     onError: (e) =>
-      toast({ title: "Couldn't claim", description: errorMessage(e), variant: "destructive" }),
+      toast({ title: "Couldn't save your invite", description: errorMessage(e), variant: "destructive" }),
   });
 
   if (isLoading) {
@@ -87,7 +87,7 @@ export default function ReferralLandingPage() {
     );
   }
 
-  const rewardCopy = data.rewardDescription?.trim() || "a welcome";
+  const rewardCopy = data.rewardDescription?.trim();
   const referrerName = data.referrerFirstName?.trim() || "A friend";
 
   return (
@@ -106,7 +106,7 @@ export default function ReferralLandingPage() {
               {referrerName.split(" ")[0]} thinks you'd love NetPort.
             </h1>
             <p className="text-base text-primary-foreground/85">
-              Sign up using their code and you both get <strong>{rewardCopy}</strong> when you activate your first plan.
+              Join with their code. After you pay for your plan, they can earn {rewardCopy ? <strong>{rewardCopy}</strong> : "a reward"}.
             </p>
             <ul className="space-y-2 text-sm text-primary-foreground/80">
               <li className="flex items-center gap-2"><Wifi className="h-4 w-4 text-primary-glow" /> Fast, reliable fibre & wireless internet</li>
@@ -135,7 +135,7 @@ export default function ReferralLandingPage() {
                 <Gift className="h-3 w-3" /> Referral
               </span>
               <h2 className="font-display text-3xl font-bold tracking-tight">
-                Claim your <span className="text-primary">{rewardCopy}</span> bonus
+                Join with your friend's invite
               </h2>
               <p className="text-muted-foreground">
                 Invited by <strong className="text-foreground">{referrerName}</strong>. Code{" "}
@@ -150,7 +150,7 @@ export default function ReferralLandingPage() {
                   const cleanPhone = phone.replace(/\s|-/g, "").trim();
                   const cleanEmail = email.trim();
                   if (!cleanPhone && !cleanEmail) {
-                    toast({ title: "Add a phone or email", description: "We need one to send your activation code.", variant: "destructive" });
+                    toast({ title: "Add a phone or email", description: "We need one to link you to your friend.", variant: "destructive" });
                     return;
                   }
                   if (cleanPhone && !/^(?:\+?254|0)[17]\d{8}$/.test(cleanPhone)) {
@@ -180,7 +180,7 @@ export default function ReferralLandingPage() {
                     onChange={(e) => setPhone(e.target.value)}
                     maxLength={20}
                   />
-                  <p className="text-[11px] text-muted-foreground">We'll text your activation code here.</p>
+                  <p className="text-[11px] text-muted-foreground">Use the number you will sign up with, so your friend gets the credit.</p>
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="email">Email <span className="text-xs font-normal text-muted-foreground">(optional)</span></Label>
@@ -197,16 +197,16 @@ export default function ReferralLandingPage() {
 
                 <div className="rounded-xl bg-muted/60 p-3 text-xs text-muted-foreground">
                   <p>
-                    By continuing you agree to our terms. Your bonus unlocks once you activate
-                    your first plan.
+                    By continuing you agree to our terms. The reward goes to the friend who invited you,
+                    after you join and pay.
                   </p>
                 </div>
 
                 <Button type="submit" size="lg" variant="hero" className="w-full" disabled={claim.isPending}>
                   {claim.isPending ? (
-                    <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Reserving your bonus…</>
+                    <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Saving…</>
                   ) : (
-                    <>Claim my {rewardCopy} <ArrowRight className="ml-1 h-4 w-4" /></>
+                    <>Continue <ArrowRight className="ml-1 h-4 w-4" /></>
                   )}
                 </Button>
 

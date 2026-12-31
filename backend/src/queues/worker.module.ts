@@ -1,11 +1,15 @@
 import { Module } from '@nestjs/common';
+import { AlertsController } from '../alerts/alerts.controller';
+import { SignalsService } from '../alerts/signals.service';
+import { WatchService } from '../alerts/watch.service';
 import { PlatformModule } from '../platform/platform.module';
 import { WhatsNewModule } from '../whats-new/whats-new.module';
 import { WorkerHost } from './worker.host';
 
 @Module({
   imports: [PlatformModule, WhatsNewModule],
-  providers: [WorkerHost],
-  exports: [WorkerHost],
+  controllers: [AlertsController],
+  providers: [WorkerHost, WatchService, SignalsService],
+  exports: [WorkerHost, WatchService, SignalsService],
 })
 export class WorkerModule {}

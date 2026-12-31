@@ -8,6 +8,7 @@ import { RenewalRemindersService, type ReminderTarget } from '../billing/renewal
 import { nairobiDate } from '../billing/renewal-reminders.service';
 import { normalizeKePhone } from '../common/zod.pipe';
 import { normalizeMac } from '../hotspot/chap';
+import { incomeAmount, isIncome } from '../payments/income';
 
 /** Raw SQL rows: scalars only (dates arrive as strings or Date, both print fine). */
 type Row = Record<string, string | number | boolean | null>;
@@ -62,18 +63,18 @@ export class TodayService {
       if (can('payments.view')) {
         const m = await one(sql`
           select
-            coalesce(sum(amount_received) filter (where paid_at >= ${day}), 0)::int as today,
-            coalesce(sum(amount_received) filter (where paid_at >= ${day} - interval '7 days' and paid_at < now() - interval '7 days'), 0)::int as last_week,
+            coalesce(sum(${incomeAmount()}) filter (where paid_at >= ${day}), 0)::int as today,
+            coalesce(sum(${incomeAmount()}) filter (where paid_at >= ${day} - interval '7 days' and paid_at < now() - interval '7 days'), 0)::int as last_week,
             count(*) filter (where paid_at >= ${day})::int as count
-          from payments where status = 'success' and paid_at >= ${day} - interval '7 days'`);
+          from payments p where ${isIncome()} and paid_at >= ${day} - interval '7 days'`);
         const rails = await many(sql`
-          select coalesce(nullif(method, ''), provider) as rail, provider, sum(amount_received)::int as amount, count(*)::int as count
-          from payments where status = 'success' and paid_at >= ${day}
+          select coalesce(nullif(method, ''), provider) as rail, provider, sum(${incomeAmount()})::int as amount, count(*)::int as count
+          from payments p where ${isIncome()} and paid_at >= ${day}
           group by 1, 2 order by 3 desc`);
         const recent = await many(sql`
           select p.id, p.amount_received as amount, p.method, p.provider, p.provider_receipt as receipt, p.paid_at, c.full_name as customer, c.id as customer_id
           from payments p left join customers c on c.id = p.customer_id
-          where p.status = 'success' order by p.paid_at desc nulls last limit 5`);
+          where ${isIncome()} order by p.paid_at desc nulls last limit 5`);
         const suspense = await one(sql`
           select count(*)::int as n, coalesce(sum(amount), 0)::int as amount from payments
           where status = 'pending_approval' or (status = 'pending' and method = 'c2b')`);
@@ -122,7 +123,7 @@ export class TodayService {
         const s = await one(sql`
           select
             (select count(*) from payments p join invoices i on i.id = p.invoice_id join plans pl on pl.id = i.plan_id
-              where p.status = 'success' and p.paid_at >= ${day} and pl.kind = 'hotspot')::int as hotspot_sold,
+              where ${isIncome()} and p.paid_at >= ${day} and pl.kind = 'hotspot')::int as hotspot_sold,
             (select count(*) from access_vouchers v where v.first_used_at >= ${day})::int as vouchers,
             (select count(*) from customers c where c.created_at >= ${day} and c.deleted_at is null)::int as new_customers`);
         out.sales = { hotspotSold: num(s.hotspot_sold), vouchersRedeemed: num(s.vouchers), newCustomers: num(s.new_customers) };
@@ -246,9 +247,10 @@ export class TodayService {
 
       if (isReceipt) {
         for (const r of await rows(sql`
-          select p.id, p.customer_id, p.amount_received, p.status, p.provider_receipt, p.paid_at, c.full_name, c.account_number
+          select p.id, p.customer_id, coalesce(p.amount_received, p.amount) as amount_received, p.status, coalesce(p.provider_receipt, p.claimed_reference) as provider_receipt, p.paid_at, c.full_name, c.account_number
           from payments p left join customers c on c.id = p.customer_id
-          where p.provider_receipt = ${term.toUpperCase()} limit 5`)) {
+          where p.provider_receipt = ${term.toUpperCase()} or p.claimed_reference = ${term.toUpperCase()}
+          order by p.provider_receipt is null, p.created_at desc limit 5`)) {
           results.push({
             type: 'payment',
             customerId: (r.customer_id as string) ?? null,
@@ -321,7 +323,7 @@ export class TodayService {
         select c.id, c.full_name, c.account_number, c.phone, p.paid_at, p.amount_received, p.provider_receipt,
                (select max(updated_at) from radius_sessions s where s.customer_id = c.id) as last_seen
         from (select distinct on (customer_id) customer_id, paid_at, amount_received, provider_receipt
-              from payments where status = 'success' and paid_at > now() - interval '24 hours' and customer_id is not null
+              from payments p where ${isIncome()} and paid_at > now() - interval '24 hours' and customer_id is not null
               order by customer_id, paid_at desc) p
         join customers c on c.id = p.customer_id and c.deleted_at is null
         join subscriptions sub on sub.customer_id = c.id and sub.status = 'active' and sub.expires_at > now()

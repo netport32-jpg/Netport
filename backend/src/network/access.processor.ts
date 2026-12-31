@@ -1,17 +1,20 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { and, desc, eq, inArray, lt, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, isNull, lt, sql } from 'drizzle-orm';
 import { AlertsService } from '../alerts/alerts.service';
 import { DatabaseService } from '../database/database.service';
-import { type AccessAction, accessCommands, nasDevices, plans, routerCpes, serviceAccounts, subscriptions } from '../database/schema';
+import { type AccessAction, accessCommands, nasDevices, plans, radiusSessions, routerCpes, serviceAccounts, subscriptions } from '../database/schema';
 import { decryptSecret } from '../common/crypto';
 import { QUEUES, QueueService } from '../queues/queue.service';
 import { RouterAdapterFactory, RouterError } from './adapters';
 import { HubClient } from './hub.client';
 import { RadiusService } from '../radius/radius.service';
+import { MAX_SESSION_SECONDS } from '../radius/radius-policy';
 
 export const MAX_COMMAND_ATTEMPTS = 5;
 const ACS_CHECK_DELAY_MS = 120_000;
 const ACS_MAX_CHECKS = 15;
+/** Routers report sessions every five minutes, so one not heard of for this long has ended. */
+const SESSION_FRESH_MS = 15 * 60_000;
 
 type CommandRow = typeof accessCommands.$inferSelect;
 
@@ -93,12 +96,13 @@ export class AccessProcessor {
         ...(final ? { payloadEnc: null } : {}),
       });
       this.logger.warn({ commandId: cmd.id, action: cmd.action, attempt: cmd.attempts, final, err: e.message }, 'Router command failed');
-      if (final && cmd.action === 'restore') {
+      // Once: after this the five-minute check keeps trying (ReconcilerService.checkPaidAccess).
+      if (final && cmd.action === 'restore' && cmd.attempts <= MAX_COMMAND_ATTEMPTS) {
         // One a quarter of an hour is enough: when a router is down, all its customers fail together.
         await this.alerts.notify({
           kind: 'access.restore_failed',
           title: 'A customer could not be reconnected',
-          body: `NetPort stopped trying to switch a customer back on after ${cmd.attempts} tries: ${e.message.slice(0, 200)}. Others on the same router may be affected; see failed commands on the ISP's Network page.`,
+          body: `NetPort could not switch a customer back on after ${cmd.attempts} tries: ${e.message.slice(0, 200)}. It tries again every few minutes. Others on the same router may be affected; see failed commands on the ISP's Network page.`,
           severity: 'critical',
           tenantId: cmd.tenantId,
           metadata: { commandId: cmd.id, customerId: cmd.customerId, targetType: cmd.targetType },
@@ -144,7 +148,7 @@ export class AccessProcessor {
         if (!nas.tunnelIp || !nas.radiusSecretEnc) throw new RouterError('RADIUS router is missing its tunnel address or secret', true);
         const target = { tunnelIp: nas.tunnelIp, secret: decryptSecret(nas.radiusSecretEnc, cmd.tenantId), username: sa.username };
         let via: 'coa' | 'disconnect' = 'disconnect';
-        let r = { acked: false };
+        let r: { acked: boolean; answered?: boolean } = { acked: false };
         if (cmd.action === 'set_profile') {
           const d = await this.radius.decisionFor(cmd.tenantId, sa.username);
           if (d.result === 'accept') {
@@ -162,6 +166,10 @@ export class AccessProcessor {
             })
             .where(eq(serviceAccounts.id, sa.id)),
         );
+        // NetPort already decides the next login. What is left is a session still running the old way.
+        if (!r.acked && (await this.unanswered(cmd.tenantId, sa.id, nas.id, sa.username, r.answered))) {
+          throw new RouterError('The router did not confirm the change');
+        }
         return { state: 'applied', via: `radius_${via}`, acked: r.acked };
       }
       const core = this.adapters.core({
@@ -232,6 +240,37 @@ export class AccessProcessor {
     }
 
     throw new RouterError(cpe.adapter === 'none' ? 'This router does not support remote management' : `Unsupported action ${cmd.action}`, true);
+  }
+
+  /**
+   * Whether "not acknowledged" means the change did not happen. A router refuses when the customer
+   * has no session there, which is normal: nothing is running, so nothing has to change. A hub that
+   * says whether the router replied is believed; otherwise the session records tell the two apart:
+   * one the router reported lately is still running, and one it stopped reporting has ended, unless
+   * the whole router went quiet.
+   */
+  private async unanswered(tenantId: string, serviceAccountId: string, nasId: string, username: string, answered?: boolean): Promise<boolean> {
+    if (answered !== undefined) return !answered;
+    const fresh = new Date(Date.now() - SESSION_FRESH_MS);
+    const [open] = await this.db.withTenant(tenantId, (tx) =>
+      tx
+        .select({ id: radiusSessions.id })
+        .from(radiusSessions)
+        .where(
+          and(
+            eq(radiusSessions.serviceAccountId, serviceAccountId),
+            eq(radiusSessions.nasId, nasId),
+            eq(radiusSessions.username, username),
+            isNull(radiusSessions.stoppedAt),
+            gt(radiusSessions.updatedAt, new Date(Date.now() - MAX_SESSION_SECONDS * 1000)),
+            sql`(${radiusSessions.updatedAt} > ${fresh} or not exists (
+              select 1 from ${nasDevices} n where n.id = ${nasId} and (n.last_seen_at > ${fresh}
+                or exists (select 1 from ${radiusSessions} o where o.nas_id = n.id and o.updated_at > ${fresh}))))`,
+          ),
+        )
+        .limit(1),
+    );
+    return !!open;
   }
 
   private async markPasswordChanged(tenantId: string, cpeId: string) {

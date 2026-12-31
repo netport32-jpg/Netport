@@ -1,10 +1,13 @@
 import { Injectable, Logger, OnApplicationShutdown } from '@nestjs/common';
+import { AlertsService } from '../alerts/alerts.service';
+import { scrubText } from '../common/scrub';
 import { CorrelatorService } from '../incidents/correlator.service';
 import { CORRELATE_EVERY_MS } from '../incidents/incident-rules';
 import { MfaService } from '../auth/mfa/mfa.service';
 import { Queue, Worker, type Job } from 'bullmq';
 import { closeRedis, createRedis } from '../infra/redis';
 import { runWithStore } from '../common/context';
+import { beat, BEAT_EVERY_MS, jobDone, jobError, watchJob } from './pulse';
 import { QUEUE_PREFIX, QUEUES, type QueueName } from './queue.service';
 import { PaymentsProcessor } from '../payments/payments.processor';
 import { AccessProcessor } from '../network/access.processor';
@@ -31,13 +34,14 @@ import { PushService } from '../notifications/push.service';
 type Handler = (job: Job) => Promise<unknown>;
 
 /** Repeatable jobs (cron-like). Job ids are fixed so restarts don't duplicate schedules. */
-const SCHEDULES: { queue: QueueName; name: string; everyMs: number }[] = [
+export const SCHEDULES: { queue: QueueName; name: string; everyMs: number }[] = [
   { queue: QUEUES.payments, name: 'sweep', everyMs: 5 * 60_000 },
   { queue: QUEUES.payments, name: 'platform-recheck', everyMs: 2 * 60_000 },
   { queue: QUEUES.access, name: 'drain', everyMs: 2 * 60_000 },
   { queue: QUEUES.access, name: 'prune-heartbeats', everyMs: 24 * 60 * 60_000 },
   { queue: QUEUES.access, name: 'purge-discoveries', everyMs: 6 * 60 * 60_000 },
   { queue: QUEUES.access, name: 'reconcile', everyMs: 30 * 60_000 },
+  { queue: QUEUES.access, name: 'check-paid-access', everyMs: 5 * 60_000 },
   { queue: QUEUES.access, name: 'purge-portal-sessions', everyMs: 6 * 60 * 60_000 },
   { queue: QUEUES.access, name: 'purge-auth-challenges', everyMs: 6 * 60 * 60_000 },
   { queue: QUEUES.access, name: 'sweep-vouchers', everyMs: 60 * 60_000 },
@@ -58,12 +62,20 @@ const SCHEDULES: { queue: QueueName; name: string; everyMs: number }[] = [
   { queue: QUEUES.notifications, name: 'webhooks-purge', everyMs: 24 * 60 * 60_000 },
 ];
 
+const TIMED = new Set(SCHEDULES.map((s) => `${s.queue}:${s.name}`));
+/** A customer paid or is owed something: somebody must look now. */
+const MONEY: QueueName[] = [QUEUES.payments, QUEUES.billing];
+/** One wrong phone number is not a fault of NetPort; several failed messages in an hour may be. */
+const SINGLE_MESSAGES = new Set(['sms', 'email']);
+const MESSAGES_AN_HOUR = 5;
+
 @Injectable()
 export class WorkerHost implements OnApplicationShutdown {
   private readonly logger = new Logger(WorkerHost.name);
   private readonly workers: Worker[] = [];
   /** One connection for every worker's normal commands; each worker adds only its own blocking one. */
   private connection: ReturnType<typeof createRedis> | null = null;
+  private beating: NodeJS.Timeout | undefined;
 
   constructor(
     private readonly payments: PaymentsProcessor,
@@ -89,6 +101,7 @@ export class WorkerHost implements OnApplicationShutdown {
     private readonly webhooks: WebhookSender,
     private readonly push: PushService,
     private readonly platformPayments: PlatformPaymentsService,
+    private readonly alerts: AlertsService,
   ) {}
 
   private handlers(): Record<QueueName, Handler> {
@@ -101,6 +114,7 @@ export class WorkerHost implements OnApplicationShutdown {
         if (job.name === 'prune-heartbeats') return this.onboarding.pruneHeartbeats();
         if (job.name === 'purge-discoveries') return this.discovery.purgeRaw();
         if (job.name === 'reconcile') return this.reconciler.reconcileAll();
+        if (job.name === 'check-paid-access') return this.reconciler.checkPaidAccess();
         if (job.name === 'purge-portal-sessions') return this.portal.purgeExpired();
         if (job.name === 'purge-auth-challenges') return this.mfa.purgeExpiredChallenges();
         if (job.name === 'sweep-vouchers') return this.vouchers.sweep();
@@ -155,7 +169,8 @@ export class WorkerHost implements OnApplicationShutdown {
         (job) => runWithStore({ requestId: `job:${queue}:${job.id}` }, () => handler(job)),
         { connection, prefix: QUEUE_PREFIX, concurrency: concurrency[queue] },
       );
-      worker.on('failed', (job, err) => this.logger.warn({ queue, job: job?.name, id: job?.id, attempts: job?.attemptsMade, err: err.message }, 'Job failed'));
+      worker.on('failed', (job, err) => void this.onFailed(queue, job, err));
+      worker.on('completed', (job) => void (TIMED.has(`${queue}:${job.name}`) && jobDone(`${queue}:${job.name}`)));
       worker.on('error', (err) => this.logger.error({ queue, err: err.message }, 'Worker error'));
       this.workers.push(worker);
     }
@@ -164,14 +179,39 @@ export class WorkerHost implements OnApplicationShutdown {
       const q = new Queue(name, { connection, prefix: QUEUE_PREFIX });
       q.on('error', (err) => this.logger.warn({ queue: name, err: err.message }, 'Scheduler queue error'));
       for (const s of SCHEDULES.filter((x) => x.queue === name)) {
+        await watchJob(`${s.queue}:${s.name}`);
         await q.upsertJobScheduler(`${s.queue}:${s.name}`, { every: s.everyMs }, { name: s.name, data: {}, opts: { removeOnComplete: 100, removeOnFail: 100 } });
       }
       await q.close();
     }
+    await beat();
+    this.beating = setInterval(() => void beat(), BEAT_EVERY_MS);
+    this.beating.unref();
     this.logger.log({ queues: Object.keys(this.handlers()) }, 'Workers started');
   }
 
+  /** Every try is logged; people hear of a job only when BullMQ has given it up. */
+  async onFailed(queue: QueueName, job: Job | undefined, err: Error): Promise<void> {
+    this.logger.warn({ queue, job: job?.name, id: job?.id, attempts: job?.attemptsMade, err: err.message }, 'Job failed');
+    // No job: it hung, and BullMQ dropped it after the last try.
+    if (job && !job.finishedOn) return;
+    const name = `${queue}:${job?.name ?? 'unknown'}`;
+    // It runs again by itself; WatchService tells when it stays without a good run.
+    if (TIMED.has(name)) return jobError(name, scrubText(err.message));
+    if (job && SINGLE_MESSAGES.has(job.name) && !(await this.alerts.burst(name, 3600, MESSAGES_AN_HOUR))) return;
+    await this.alerts.notify({
+      kind: 'jobs.failed',
+      key: `jobs.failed:${name}`,
+      title: `Background job ${name} was given up`,
+      body: `NetPort tried ${job?.attemptsMade ?? 'several'} times and stopped: ${err.message.slice(0, 300)}. First step: look for this job id in the worker's logs in Render. More of the same job may fail; they are not reported one by one.`,
+      severity: MONEY.includes(queue) ? 'critical' : 'warning',
+      tenantId: (job?.data as { tenantId?: string } | undefined)?.tenantId,
+      metadata: { jobId: job?.id },
+    });
+  }
+
   async onApplicationShutdown(): Promise<void> {
+    clearInterval(this.beating);
     await Promise.all(this.workers.map((w) => w.close()));
     await this.connection?.quit().catch(() => undefined);
     await closeRedis();

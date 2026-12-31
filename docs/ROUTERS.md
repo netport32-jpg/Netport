@@ -57,6 +57,28 @@ Three layers, each taking over when the one before it fails:
 
 Left out on purpose: vouchers, packages with fixed hours and anyone whose time has ended. Data caps and device limits aren't enforced in survival mode. Routers on script v1 or v2 need the setup command re-run once.
 
+### Which router is speaking
+
+Every RADIUS request carries two addresses: the one the router writes itself (`NAS-IP-Address`) and the one the hub proved (`NetPort-Tunnel-IP`, tied to the router's WireGuard key). `src/radius/router-identity.ts` compares them for sign-in, accounting, accounting batches and the secret lookup.
+
+| Proof | Address the router gives | Watch-only (default) | Enforce |
+| --- | --- | --- | --- |
+| This router | The same, or none | Accepted | Accepted |
+| This router | Belongs to no router | As an unknown router | Accepted as the proven router, with a warning |
+| This router | Belongs to another router | Recorded only | Refused, urgent alert |
+| None, or a cancelled key | Any | Recorded only | Refused |
+
+The setting is per ISP (`router_identity_settings`). Daily counts per router are in `router_identity_daily`; staff see them on the router's row, NetPort owners in `GET /platform/router-identity`. An ISP that goes back from enforce to watch-only raises an alert after 72 hours.
+
+**Keys** (`router_credentials`). A tunnel key belongs to one router on the whole platform.
+
+- *First setup*: the key counts at once. A key that belongs to another router, or was cancelled, is refused; the next setup command makes the router create its own.
+- *Setup again with a different key* (after a factory reset): the hub lets the key connect without an address first. It replaces the old one when the router connected.
+- *New keys…*: a second set (key, address, RADIUS secret, check-in token) beside the first. The command moves the router and goes back by itself when no hub answers within a minute. After the move the old set works 24 more hours. A set that did not connect in 30 minutes is cancelled.
+- *Block this router…*: every set ends at once. The row shows each hub as confirmed or waiting; after 10 minutes of waiting there is an alert. Only a new setup command brings the router back.
+
+Which keys a hub removes, and the safe order for updates: [hub/README.md](../hub/README.md#router-keys).
+
 ### API mode: reconciler
 
 Routers without RADIUS keep their own secrets, so anything that happened while one was unreachable is put right from NetPort's records:

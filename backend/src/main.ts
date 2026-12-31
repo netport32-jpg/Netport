@@ -2,10 +2,13 @@ import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Logger } from 'nestjs-pino';
+import { SignalsService } from './alerts/signals.service';
+import { WatchService } from './alerts/watch.service';
 import { AppModule } from './app.module';
 import { configureApp } from './app.setup';
 import { installProcessGuards } from './common/process-guards';
 import { env, isProd } from './config/env';
+import { assertRightDatabase, guardStaging } from './config/staging-start';
 import { DatabaseService } from './database/database.service';
 import { WorkerHost } from './queues/worker.host';
 
@@ -23,6 +26,7 @@ async function assertRuntimeRole(db: DatabaseService, logger: Logger) {
 }
 
 async function bootstrap() {
+  guardStaging();
   const app = await NestFactory.create<NestExpressApplication>(AppModule, { bufferLogs: true, bodyParser: false });
   const logger = app.get(Logger);
   app.useLogger(logger);
@@ -31,9 +35,12 @@ async function bootstrap() {
   app.enableShutdownHooks();
 
   await assertRuntimeRole(app.get(DatabaseService), logger);
+  await assertRightDatabase(app.get(DatabaseService).pool, logger);
   await app.listen(env.PORT, '0.0.0.0');
   logger.log(`NetPort API listening on :${env.PORT}`);
 
+  app.get(WatchService).start();
+  app.get(SignalsService).start();
   if (env.RUN_WORKERS_IN_WEB) await app.get(WorkerHost).start();
 }
 

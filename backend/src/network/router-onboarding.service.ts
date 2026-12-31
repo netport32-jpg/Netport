@@ -1,13 +1,14 @@
 import { EntitlementsService } from '../entitlements/entitlements.service';
 import { HttpStatus, Injectable, Logger } from '@nestjs/common';
 import { QUEUES, QueueService } from '../queues/queue.service';
-import { and, asc, desc, eq, gt, isNotNull, isNull, lt, ne, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, ne, or, sql } from 'drizzle-orm';
 import { env } from '../config/env';
 import { DatabaseService, type Tx } from '../database/database.service';
 import {
   customers,
   nasDevices,
   plans,
+  routerCredentials,
   routerHeartbeats,
   routerOnboardingTokens,
   serviceAccounts,
@@ -22,8 +23,10 @@ import { AppError, badRequest, notFound, unauthorized, unprocessable } from '../
 import { rateLimit } from '../radius/radius-policy';
 import { generateGraceList, type GraceEntry } from './grace';
 import { HubClient } from './hub.client';
-import { checkNetworkConfig, defaultNetworkConfig, formatIpv4, nasNetworkConfigSchema, parseCidr, type ConfigIssue, type NasNetworkConfig } from './network-config';
-import { generateOnboardingScript, generateRemovalScript, SCRIPT_VERSION } from './script-generator';
+import { checkNetworkConfig, defaultNetworkConfig, nasNetworkConfigSchema, type ConfigIssue, type NasNetworkConfig } from './network-config';
+import { RouterIdentityService } from '../radius/router-identity.service';
+import { RouterKeysService } from './router-keys.service';
+import { generateKeyChangeScript, generateOnboardingScript, generateRemovalScript, SCRIPT_VERSION } from './script-generator';
 
 export interface CreateRouterInput {
   name: string;
@@ -123,16 +126,12 @@ export class RouterOnboardingService {
     private readonly hub: HubClient,
     private readonly queue: QueueService,
     private readonly entitlements: EntitlementsService,
+    private readonly keys: RouterKeysService,
+    private readonly identity: RouterIdentityService,
   ) {}
 
   get available() {
     return env.ROUTER_HUBS.length > 0;
-  }
-
-  private get tunnel() {
-    const c = parseCidr(env.ROUTER_TUNNEL_CIDR);
-    if (!c) throw new Error('ROUTER_TUNNEL_CIDR is invalid');
-    return c;
   }
 
   /** Validates a network design for a role without saving anything. */
@@ -150,16 +149,6 @@ export class RouterOnboardingService {
       reserved: [{ label: 'the NetPort tunnel range', cidr: env.ROUTER_TUNNEL_CIDR }],
     });
     return { config: parsed.data, issues };
-  }
-
-  /** Next free /32 in the shared tunnel range (global sequence: hubs route by tunnel IP across tenants). */
-  private async allocateTunnelIp(tx: Tx): Promise<string> {
-    const t = this.tunnel;
-    const reservedForHubs = 10;
-    const [{ n }] = (await tx.execute(sql`select nextval('router_tunnel_seq')::int as n`)).rows as { n: number }[];
-    const offset = reservedForHubs + n;
-    if (offset >= 2 ** (32 - t.prefix) - 1) throw new Error('Router tunnel address space exhausted: widen ROUTER_TUNNEL_CIDR');
-    return formatIpv4(t.network + offset);
   }
 
   async createRouter(tenantId: string, staffId: string, input: CreateRouterInput) {
@@ -181,7 +170,7 @@ export class RouterOnboardingService {
         const [acc] = await tx.select({ id: tenantCollectionAccounts.id }).from(tenantCollectionAccounts).where(eq(tenantCollectionAccounts.id, input.collectionAccountId));
         if (!acc) throw notFound('Payment account', 'COLLECTION_ACCOUNT_NOT_FOUND');
       }
-      const tunnelIp = await this.allocateTunnelIp(tx);
+      const tunnelIp = await this.keys.allocateTunnelIp(tx);
       const [nas] = await tx
         .insert(nasDevices)
         .values({
@@ -217,7 +206,17 @@ export class RouterOnboardingService {
     });
   }
 
-  private async issueToken(tx: Tx, tenantId: string, nasId: string, staffId: string) {
+  /** New keys for a router that works: a second set beside the first, and the one-time link that moves the router to it. */
+  async changeKeys(tenantId: string, nasId: string, staffId: string) {
+    return this.db.tx(async (tx) => {
+      const [nas] = await tx.select().from(nasDevices).where(eq(nasDevices.id, nasId)).for('update');
+      if (!nas) throw notFound('Router', 'NAS_NOT_FOUND');
+      const credentialId = await this.keys.prepareNewSet(tx, nas, staffId);
+      return this.issueToken(tx, tenantId, nasId, staffId, credentialId);
+    });
+  }
+
+  private async issueToken(tx: Tx, tenantId: string, nasId: string, staffId: string, credentialId: string | null = null) {
     await tx
       .update(routerOnboardingTokens)
       .set({ usedAt: new Date() })
@@ -225,7 +224,7 @@ export class RouterOnboardingService {
     // 128 bits, URL-safe, short enough to read over the phone in groups.
     const token = randomToken(16);
     const expiresAt = new Date(Date.now() + env.ROUTER_ONBOARDING_TTL_MINUTES * 60_000);
-    await tx.insert(routerOnboardingTokens).values({ tenantId, nasId, tokenHash: hashToken(token), expiresAt, createdById: staffId });
+    await tx.insert(routerOnboardingTokens).values({ tenantId, nasId, tokenHash: hashToken(token), expiresAt, createdById: staffId, credentialId });
     const url = `${env.API_PUBLIC_URL.replace(/\/$/, '')}/r/${token}.rsc`;
     return { command: `/tool fetch url="${url}" dst-path=np.rsc; :delay 1s; /import np.rsc; /file remove np.rsc`, expiresAt: expiresAt.toISOString() };
   }
@@ -244,6 +243,7 @@ export class RouterOnboardingService {
     if (!found) throw gone('This setup link has expired or was already used. Generate a new one in NetPort.');
 
     const agentToken = randomToken(32);
+    if (found.credentialId) return this.renderKeyChange(found.tenantId, found.nasId, found.credentialId, token, agentToken);
     const nas = await this.db.withTenant(found.tenantId, async (tx) => {
       const [row] = await tx.update(nasDevices).set({ agentTokenHash: hashToken(agentToken) }).where(eq(nasDevices.id, found.nasId)).returning();
       return row;
@@ -260,6 +260,29 @@ export class RouterOnboardingService {
       agentToken,
       apiBase: env.API_PUBLIC_URL.replace(/\/$/, ''),
       portalBase: (env.PORTAL_PUBLIC_URL ?? env.PUBLIC_APP_URL).replace(/\/$/, ''),
+      newKey: nas.needsNewKey,
+    });
+  }
+
+  private async renderKeyChange(tenantId: string, nasId: string, credentialId: string, token: string, agentToken: string): Promise<string> {
+    const row = await this.db.withTenant(tenantId, async (tx) => {
+      const [set] = await tx
+        .update(routerCredentials)
+        .set({ agentTokenHash: hashToken(agentToken) })
+        .where(and(eq(routerCredentials.id, credentialId), eq(routerCredentials.status, 'waiting')))
+        .returning();
+      const [nas] = await tx.select().from(nasDevices).where(eq(nasDevices.id, nasId));
+      return set && nas ? { set, nas } : null;
+    });
+    if (!row?.set.tunnelIp || !row.nas.tunnelIp) throw gone('This key change was cancelled. Start it again in NetPort.');
+    return generateKeyChangeScript({
+      name: row.nas.name,
+      tunnel: { ip: row.set.tunnelIp, cidr: env.ROUTER_TUNNEL_CIDR },
+      hubs: env.ROUTER_HUBS,
+      radiusSecret: row.set.radiusSecretEnc ? decryptSecret(row.set.radiusSecretEnc, tenantId) : null,
+      onboardingToken: token,
+      agentToken,
+      apiBase: env.API_PUBLIC_URL.replace(/\/$/, ''),
     });
   }
 
@@ -274,24 +297,15 @@ export class RouterOnboardingService {
     });
     if (!t) throw gone('This setup link has expired or was already used.');
 
-    const nas = await this.db.withTenant(t.tenantId, async (tx) => {
-      const [row] = await tx
-        .update(nasDevices)
-        .set({
-          wgPublicKey: input.publicKey,
-          routerOsVersion: input.version?.slice(0, 40) ?? null,
-          boardName: input.board?.slice(0, 80) ?? null,
-          serialNumber: input.serial?.slice(0, 40) || null,
-          onboarding: 'registered',
-          lastError: null,
-        })
-        .where(eq(nasDevices.id, t.nasId))
-        .returning();
-      return row;
+    const { nas, peer } = await this.keys.register(t, input.publicKey, {
+      routerOsVersion: input.version?.slice(0, 40) ?? null,
+      boardName: input.board?.slice(0, 80) ?? null,
+      serialNumber: input.serial?.slice(0, 40) || null,
     });
-    if (!nas?.tunnelIp) throw gone('Router record no longer exists.');
+    // Null: a changed key that a hub must first see connecting; the router's present key stays in use.
+    if (!peer) return { ok: true, scriptVersion: SCRIPT_VERSION };
     try {
-      await this.hub.addPeer({ tenantId: nas.tenantId, nasId: nas.id, publicKey: input.publicKey, tunnelIp: nas.tunnelIp });
+      await this.hub.addPeer({ tenantId: nas.tenantId, nasId: nas.id, ...peer });
     } catch (err) {
       // Registration is recorded; `syncHubs` pushes the peer again within minutes.
       this.logger.error({ nasId: nas.id, err: (err as Error).message }, 'Hub peer registration failed');
@@ -300,17 +314,35 @@ export class RouterOnboardingService {
     return { ok: true, scriptVersion: SCRIPT_VERSION };
   }
 
+  /** By the token of the set in use, or of one being introduced or phased out during a key change. */
+  private byAgentToken(hash: string) {
+    const fields = {
+      id: nasDevices.id,
+      tenantId: nasDevices.tenantId,
+      last: nasDevices.lastHeartbeatAt,
+      onboarding: nasDevices.onboarding,
+      mode: nasDevices.mode,
+      changing: sql<boolean>`exists (select 1 from ${routerCredentials} c where c.nas_id = nas_devices.id and c.status = 'pending')`,
+    };
+    return this.db.asSystem(async (tx) => {
+      const [row] = await tx.select(fields).from(nasDevices).where(and(eq(nasDevices.agentTokenHash, hash), isNull(nasDevices.blockedAt)));
+      if (row) return row;
+      const [set] = await tx
+        .select(fields)
+        .from(routerCredentials)
+        .innerJoin(nasDevices, eq(nasDevices.id, routerCredentials.nasId))
+        .where(and(eq(routerCredentials.agentTokenHash, hash), inArray(routerCredentials.status, ['pending', 'retiring']), isNull(nasDevices.blockedAt)));
+      return set;
+    });
+  }
+
   /** Public: authenticated by the per-router agent token. Cheap: one indexed lookup + one insert. */
   async heartbeat(agentToken: string, input: HeartbeatInput) {
     const hash = hashToken(agentToken);
-    const nas = await this.db.asSystem(async (tx) => {
-      const [row] = await tx
-        .select({ id: nasDevices.id, tenantId: nasDevices.tenantId, last: nasDevices.lastHeartbeatAt, onboarding: nasDevices.onboarding, mode: nasDevices.mode })
-        .from(nasDevices)
-        .where(eq(nasDevices.agentTokenHash, hash));
-      return row;
-    });
+    const nas = await this.byAgentToken(hash);
     if (!nas) throw unauthorized('Unknown router');
+    // A router that just moved to a new key must not wait for the next hub report.
+    if (nas.changing) await this.keys.checkProof(nas.id).catch((err: Error) => this.logger.warn({ nasId: nas.id, err: err.message }, 'Could not check the new key yet'));
     const now = new Date();
     if (nas.last && now.getTime() - nas.last.getTime() < HEARTBEAT_MIN_INTERVAL_MS) return { ok: true, throttled: true };
 
@@ -346,16 +378,12 @@ export class RouterOnboardingService {
     return { ok: true };
   }
 
-  /** Every few minutes: each hub gets every router's key, so one that was down (or is new) catches up. */
+  /** Every few minutes: each hub gets the whole router list, so one that was down (or is new) catches up. */
   async syncHubs(): Promise<{ routers: number; hubs: number }> {
-    if (!this.hub.enabled) return { routers: 0, hubs: 0 };
-    const rows = await this.db.asSystem((tx) =>
-      tx.select({ publicKey: nasDevices.wgPublicKey, tunnelIp: nasDevices.tunnelIp }).from(nasDevices).where(and(isNotNull(nasDevices.wgPublicKey), isNotNull(nasDevices.tunnelIp))),
-    );
-    if (!rows.length) return { routers: 0, hubs: 0 };
-    const hubs = await this.hub.syncPeers(rows as { publicKey: string; tunnelIp: string }[]);
-    if (hubs) await this.db.asSystem((tx) => tx.update(nasDevices).set({ lastError: null }).where(eq(nasDevices.lastError, HUB_PENDING)));
-    return { routers: rows.length, hubs };
+    const done = await this.keys.sync();
+    await this.identity.remindWatchOnly();
+    if (done.hubs) await this.db.asSystem((tx) => tx.update(nasDevices).set({ lastError: null }).where(eq(nasDevices.lastError, HUB_PENDING)));
+    return done;
   }
 
   /**
@@ -363,8 +391,9 @@ export class RouterOnboardingService {
    * when no hub answers. Packages with fixed hours are left out: the router could not enforce them.
    */
   async graceList(agentToken: string): Promise<string> {
-    const [nas] = await this.db.asSystem((tx) => tx.select().from(nasDevices).where(eq(nasDevices.agentTokenHash, hashToken(agentToken))));
-    if (!nas) throw unauthorized('Unknown router');
+    const known = await this.byAgentToken(hashToken(agentToken));
+    if (!known) throw unauthorized('Unknown router');
+    const [nas] = await this.db.asSystem((tx) => tx.select().from(nasDevices).where(eq(nasDevices.id, known.id)));
     if (nas.mode !== 'radius') throw badRequest('NOT_RADIUS', 'This router already keeps its customers locally');
     const now = new Date();
     return this.db.withTenant(nas.tenantId, async (tx) => {

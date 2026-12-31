@@ -11,7 +11,7 @@ import { Money } from "@/components/ui/money";
 import { useAuth } from "@/stores/auth";
 import { useBranding } from "@/hooks/use-branding";
 import { errorMessage, isApiError } from "@/lib/api";
-import { getMyReferralCode, listMyReferralRewards, listMyReferrals } from "@/lib/portal-api";
+import { getMyReferralCode, listMyReferralRewards, listMyReferrals, type MyReferralReward } from "@/lib/portal-api";
 import { copyText } from "@/components/customer/helpers";
 import { relativeTime } from "@/lib/format";
 import { toast } from "@/hooks/use-toast";
@@ -75,7 +75,7 @@ export default function ReferralsPage() {
   const handleShare = async () => {
     if (!code) return;
     const isp = branding?.appName ?? "our internet";
-    const text = `Join ${isp} with my code ${code.code} — ${code.rewardDescription}`;
+    const text = `Join ${isp} with my code ${code.code}`;
     if (navigator.share) {
       try {
         await navigator.share({ title: `Join ${isp}`, text, url: code.shareUrl });
@@ -88,7 +88,7 @@ export default function ReferralsPage() {
   };
 
   const qualified = refs.filter((r) => r.status === "qualified" || r.status === "rewarded").length;
-  const earned = rewards.filter((r) => r.status === "available" || r.status === "consumed").length;
+  const earned = rewards.filter((r) => r.givenAt).length;
 
   if (!referralsEnabled || inactiveProgram) {
     return (
@@ -133,7 +133,7 @@ export default function ReferralsPage() {
       <header>
         <h1 className="text-2xl font-semibold tracking-tight">Refer a friend</h1>
         <p className="text-base text-muted-foreground">
-          {code?.rewardDescription ?? "Share your code when friends sign up."}
+          {code ? `Your reward for each friend who joins and pays: ${code.rewardDescription}.` : "Share your code when friends sign up."}
         </p>
       </header>
 
@@ -180,7 +180,7 @@ export default function ReferralsPage() {
           <EmptyState
             icon={Users}
             title="No referrals yet"
-            description="Share your link — when a friend pays for their first plan, you both earn the reward."
+            description="Share your link — you earn the reward after a friend joins and pays. Your own plan must be active then, and there is a monthly limit."
             className="m-4 border-0"
           />
         ) : (
@@ -222,12 +222,15 @@ export default function ReferralsPage() {
                   {r.rewardType === "credit" && (
                     <Money amount={r.rewardValue} className="text-xs text-muted-foreground" />
                   )}
+                  {r.voucherCode && r.status !== "consumed" && (
+                    <p className="text-xs text-muted-foreground">
+                      Use code <span className="font-mono font-semibold text-foreground">{r.voucherCode}</span> when you renew
+                      {r.expiresAt && `, before ${new Date(r.expiresAt).toLocaleDateString("en-KE", { day: "numeric", month: "short", year: "numeric" })}`}
+                    </p>
+                  )}
                   <p className="text-xs text-muted-foreground">{relativeTime(r.createdAt)}</p>
                 </div>
-                <StatusBadge
-                  status={r.status === "available" ? "active" : r.status === "consumed" ? "success" : "expired"}
-                  label={r.status}
-                />
+                <RewardBadge reward={r} />
               </li>
             ))}
           </ul>
@@ -235,6 +238,13 @@ export default function ReferralsPage() {
       </section>
     </div>
   );
+}
+
+function RewardBadge({ reward: r }: { reward: MyReferralReward }) {
+  if (r.status === "expired" || r.status === "revoked") return <StatusBadge status="expired" label={r.status === "expired" ? "Expired" : "Cancelled"} />;
+  if (!r.givenAt) return <StatusBadge status="pending" label="Not given yet" />;
+  if (!r.voucherCode) return <StatusBadge status="success" label="Given" />;
+  return r.status === "consumed" ? <StatusBadge status="success" label="Used" /> : <StatusBadge status="active" label="Ready to use" />;
 }
 
 function Stat({ icon: Icon, label, value }: { icon: typeof Users; label: string; value: number }) {

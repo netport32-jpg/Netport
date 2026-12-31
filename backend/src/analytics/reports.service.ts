@@ -4,10 +4,10 @@ import { badRequest } from '../common/errors';
 import { DatabaseService, type Tx } from '../database/database.service';
 import { tenantSettings } from '../database/schema';
 import { AssistantService } from '../assistant/assistant.service';
+import { incomeAmount, isIncome } from '../payments/income';
 
-/** Money NetPort can vouch for: confirmed provider payments and staff-recorded cash/bank. */
-const PAID = sql`p.status in ('success', 'reversed') and p.provider in ('mpesa', 'paystack', 'bank', 'manual')`;
-const AMOUNT = sql`coalesce(p.amount_received, p.amount)`;
+const PAID = isIncome();
+const AMOUNT = incomeAmount();
 const MAX_DAYS = 400;
 
 export interface ReportQuery {

@@ -11,7 +11,8 @@
  *   `X-Tenant-Slug` and/or `X-Tenant-Host` (browser hostname for custom domains).
  *   Once signed in, the server uses the tenant inside the JWT and ignores them.
  */
-import { useAuth } from "@/stores/auth";
+import { personOf, useAuth } from "@/stores/auth";
+import { stopDeviceNotifications } from "@/lib/device-notifications";
 import { detectHostContext, syncTenantSlug } from "@/lib/tenant-host";
 import type {
   Customer,
@@ -125,6 +126,8 @@ interface RequestOptions {
   /** Return the body as a Blob (private images behind auth). */
   blob?: boolean;
   signal?: AbortSignal;
+  /** Finish sending even if the page is closed. */
+  keepalive?: boolean;
   /** Don't open the step-up prompt on STEP_UP_REQUIRED (the step-up calls themselves). */
   noStepUp?: boolean;
 }
@@ -184,6 +187,7 @@ async function send(path: string, opts: RequestOptions, token: string | null): P
       body: opts.formData ?? (opts.body !== undefined ? JSON.stringify(opts.body) : undefined),
       credentials: "include",
       signal: opts.signal,
+      keepalive: opts.keepalive,
     });
   } catch (err) {
     if ((err as Error)?.name === "AbortError") throw err;
@@ -192,11 +196,9 @@ async function send(path: string, opts: RequestOptions, token: string | null): P
 }
 
 export async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
-  let res = await send(path, opts, useAuth.getState().session?.accessToken ?? null);
-  if (res.status === 401 && !opts.noRefresh && useAuth.getState().session) {
-    const refreshed = await refreshSession();
-    if (refreshed) res = await send(path, opts, refreshed.accessToken);
-  }
+  // A sign-out still on its way would clear the cookie of the sign-in that follows it.
+  if (opts.noRefresh && opts.method === "POST" && signOutUnfinished()) await finishSignOut();
+  let res = await sendSignedIn(path, opts);
   if (!res.ok) {
     let err = await toApiError(res);
     if (res.status === 403 && err.code === "STEP_UP_REQUIRED" && !opts.noStepUp && (await askStepUp())) {
@@ -204,7 +206,7 @@ export async function request<T>(path: string, opts: RequestOptions = {}): Promi
       if (res.ok) return parse<T>(res, opts);
       err = await toApiError(res);
     }
-    if (res.status === 401 && !opts.noRefresh) useAuth.getState().clear();
+    if (err.code === "ACCOUNT_DISABLED" && !opts.noRefresh) useAuth.getState().clear();
     throw err;
   }
   return parse<T>(res, opts);
@@ -240,11 +242,7 @@ export const api = {
  */
 export async function openStream(path: string, signal: AbortSignal): Promise<Response> {
   const opts: RequestOptions = { signal, headers: { Accept: "text/event-stream" } };
-  let res = await send(path, opts, useAuth.getState().session?.accessToken ?? null);
-  if (res.status === 401 && useAuth.getState().session) {
-    const refreshed = await refreshSession();
-    if (refreshed) res = await send(path, opts, refreshed.accessToken);
-  }
+  const res = await sendSignedIn(path, opts);
   if (!res.ok) throw await toApiError(res);
   return res;
 }
@@ -265,29 +263,115 @@ export function downloadText(filename: string, text: string, type = "text/csv;ch
 
 // ---------------------------------------------------------------- session lifecycle
 
-let refreshing: Promise<Session | null> | null = null;
+/**
+ * How asking for a new access token ended. Only `over` is a sign-out: the server said the session
+ * has ended. With no answer, or a fault, the session is kept and asked for again.
+ */
+type Renewal = { session: Session } | { over: true } | { failed: ApiError };
 
-/** Single-flight refresh using the httpOnly cookie. Resolves null (and clears the session) if it fails. */
-export function refreshSession(): Promise<Session | null> {
-  if (!refreshing) {
-    refreshing = (async () => {
-      try {
-        const res = await send("/auth/refresh", { method: "POST", body: {} }, null);
-        if (!res.ok) {
-          useAuth.getState().clear();
-          return null;
-        }
-        const s = (await res.json()) as Session;
-        useAuth.getState().login(s);
-        return s;
-      } catch {
-        return null;
-      } finally {
-        setTimeout(() => (refreshing = null), 0);
-      }
-    })();
+const RENEWAL_TIMEOUT_MS = 30_000;
+const SIGN_OUT_TIMEOUT_MS = 10_000;
+const RETRY_MS = 30_000;
+const MAX_TIMER_MS = 2 ** 31 - 1;
+
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+const currentSession = () => useAuth.getState().session;
+
+/** Runs `fn` with a signal that ends it after `ms`: a request that never answers must not block the others. */
+async function within<T>(ms: number, fn: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), ms);
+  try {
+    return await fn(ctrl.signal);
+  } finally {
+    clearTimeout(t);
   }
-  return refreshing;
+}
+
+/** One tab at a time (the installed app counts as one), where the browser supports it. */
+const oneTabAtATime = <T>(fn: () => Promise<T>): Promise<T> =>
+  typeof navigator !== "undefined" && navigator.locks ? (navigator.locks.request("netport-session", fn) as Promise<T>) : fn();
+
+/** A tab that renewed gives the others the new session, as the token they hold no longer works. */
+const tabs = typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel("netport-session");
+tabs?.addEventListener("message", (e: MessageEvent<Session>) => {
+  const mine = currentSession();
+  // A support visit exists in its own tab only.
+  if (mine && !mine.support) useAuth.getState().login(e.data);
+});
+
+/** Goes up at every sign-out, so an answer to something asked before it is ignored. */
+let signOuts = 0;
+let renewing: Promise<Renewal> | null = null;
+
+/** Single-flight renewal using the httpOnly cookie. */
+function renew(): Promise<Renewal> {
+  const held = currentSession()?.accessToken;
+  renewing ??= oneTabAtATime(() => askForSession(held, signOuts)).finally(() => {
+    renewing = null;
+  });
+  return renewing;
+}
+
+async function askForSession(held: string | undefined, asOf: number): Promise<Renewal> {
+  for (let attempt = 1; ; attempt++) {
+    // Another tab may have renewed while this one waited for its turn.
+    const now = currentSession();
+    if (now && now.accessToken !== held) return { session: now };
+    if (signOuts !== asOf || signOutUnfinished()) return { over: true };
+    let err: ApiError;
+    try {
+      const answer = await within(RENEWAL_TIMEOUT_MS, async (signal) => {
+        const res = await send("/auth/refresh", { method: "POST", body: {}, signal }, null);
+        return res.ok ? ((await res.json()) as Session) : toApiError(res);
+      });
+      if (signOuts !== asOf) return { over: true };
+      if (!(answer instanceof ApiError)) {
+        useAuth.getState().login(answer);
+        tabs?.postMessage(answer);
+        return { session: answer };
+      }
+      err = answer;
+    } catch (e) {
+      // Timed out, cut off, or answered by something that is not the API (a Wi-Fi login page).
+      return { failed: isApiError(e) ? e : new ApiError(0, "NETWORK_ERROR", "Can't reach the server. Check your connection and try again.") };
+    }
+    // Another tab renewed at the same moment: the browser has the newer cookie by now.
+    if (err.code === "REFRESH_RACE") {
+      if (attempt >= 4) return { failed: err };
+      await sleep(250 * attempt);
+      continue;
+    }
+    if (err.status !== 401) return { failed: err };
+    useAuth.getState().clear();
+    return { over: true };
+  }
+}
+
+/** A new session from the cookie. Null when there is none, or when the server can't be asked now (the session is kept). */
+export async function refreshSession(): Promise<Session | null> {
+  const r = await renew();
+  return "session" in r ? r.session : null;
+}
+
+/** Answers that refuse the access token. Other 401s are about what was sent (a wrong code or password). */
+const TOKEN_REFUSED = new Set(["UNAUTHORIZED", "TOKEN_EXPIRED", "INVALID_TOKEN", "SESSION_REVOKED", "ACCOUNT_DISABLED", "SUPPORT_ACCESS_ENDED", "HTTP_401"]);
+
+/** Sends as the signed-in person; if the access token is refused, renews it and sends once more. */
+async function sendSignedIn(path: string, opts: RequestOptions): Promise<Response> {
+  const before = currentSession();
+  const res = await send(path, opts, before?.accessToken ?? null);
+  if (res.status !== 401 || opts.noRefresh || !before) return res;
+  if (!TOKEN_REFUSED.has((await toApiError(res.clone())).code)) return res;
+  let next = currentSession();
+  if (next?.accessToken === before.accessToken) {
+    const r = await renew();
+    if ("failed" in r) throw r.failed;
+    next = "session" in r ? r.session : null;
+  }
+  // Someone else may have signed in on this browser: never repeat a request as another person.
+  if (!next || personOf(next) !== personOf(before)) return res;
+  return send(path, opts, next.accessToken);
 }
 
 /** Called once on app start: restores the session from the refresh cookie, if any. */
@@ -302,28 +386,139 @@ export async function bootstrapSession(): Promise<void> {
     }
     localStorage.setItem("np_cleared_v1", "1");
   }
-  const s = await refreshSession();
-  if (!s) useAuth.getState().clear();
+  // Signed out before, but the server has not heard: finish that, and don't use the old session.
+  if (signOutUnfinished()) {
+    st.clear();
+    void finishSignOut();
+    return;
+  }
+  await restoreSession();
+}
+
+let restoreTimer: ReturnType<typeof setTimeout> | undefined;
+let restoreWait = 2_000;
+
+/** Asks for the session until the server answers either way. */
+export async function restoreSession(): Promise<void> {
+  clearTimeout(restoreTimer);
+  const r = await renew();
+  if (!("failed" in r)) {
+    // Another tab signed out while this one was asking.
+    if ("over" in r && !currentSession()) useAuth.getState().clear();
+    return;
+  }
+  const { status, setStatus } = useAuth.getState();
+  if (status !== "loading" && status !== "unreachable") return;
+  setStatus("unreachable");
+  clearTimeout(restoreTimer);
+  restoreTimer = setTimeout(() => useAuth.getState().status === "unreachable" && void restoreSession(), restoreWait);
+  restoreWait = Math.min(restoreWait * 2, RETRY_MS);
+}
+
+/** How long a new token lasts. Both times are the server's, so a wrong clock on this device doesn't matter. */
+function lifetimeOf(s: Session): number {
+  try {
+    const { iat, exp } = JSON.parse(atob(s.accessToken.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))) as { iat: number; exp: number };
+    if (exp > iat) return (exp - iat) * 1000;
+  } catch {
+    /* not a token we can read */
+  }
+  return new Date(s.expiresAt).getTime() - Date.now();
 }
 
 /** Proactively refresh shortly before the access token expires. */
-let timer: ReturnType<typeof setTimeout> | null = null;
-useAuth.subscribe((state) => {
-  if (timer) clearTimeout(timer);
-  timer = null;
-  const exp = state.session?.expiresAt ? new Date(state.session.expiresAt).getTime() : 0;
-  if (!exp) return;
-  const wait = Math.max(5_000, exp - Date.now() - 60_000);
-  timer = setTimeout(() => void refreshSession(), wait);
+let timer: ReturnType<typeof setTimeout> | undefined;
+function renewIn(ms: number) {
+  clearTimeout(timer);
+  timer = setTimeout(async () => {
+    const r = await renew();
+    if ("failed" in r && currentSession()) renewIn(RETRY_MS);
+  }, Math.min(Math.max(5_000, ms), MAX_TIMER_MS));
+}
+useAuth.subscribe((state, prev) => {
+  if (state.session === prev.session) return;
+  clearTimeout(timer);
+  if (!state.session) return;
+  // A sign-in replaces the cookie, so there is nothing left to finish.
+  if (signOutUnfinished()) setSignOutUnfinished(false);
+  renewIn(lifetimeOf(state.session) - 60_000);
 });
 
-export async function logout(): Promise<void> {
+// ---------------------------------------------------------------- signing out
+
+/** Kept on the device while a sign-out has not reached the server. Writing it also tells the other tabs. */
+const SIGN_OUT_KEY = "netport-signed-out";
+/** Stands in when the browser cannot store it (blocked or full). */
+let unfinishedHere = false;
+
+function signOutUnfinished(): boolean {
   try {
-    await request("/auth/logout", { method: "POST", body: {}, noRefresh: true });
+    return unfinishedHere || localStorage.getItem(SIGN_OUT_KEY) !== null;
   } catch {
-    /* the local session is cleared regardless */
+    return unfinishedHere;
   }
+}
+function setSignOutUnfinished(on: boolean) {
+  unfinishedHere = false;
+  try {
+    if (on) localStorage.setItem(SIGN_OUT_KEY, String(Date.now()));
+    else localStorage.removeItem(SIGN_OUT_KEY);
+  } catch {
+    unfinishedHere = on;
+  }
+  if (!on) useAuth.setState({ signOutPending: false });
+}
+
+function forgetSession() {
+  signOuts++;
   useAuth.getState().clear();
+}
+
+/**
+ * Signs out on this device at once, in every tab, and then on the server. Without a connection the
+ * server is told as soon as it can be reached, also after the app was closed; until then this
+ * device doesn't use the session (`signOutPending` tells the person).
+ */
+export async function logout(): Promise<void> {
+  const customer = currentSession()?.role === "subscriber";
+  setSignOutUnfinished(true);
+  forgetSession();
+  if (customer) void stopDeviceNotifications();
+  void finishSignOut();
+}
+
+let finishing: Promise<void> | null = null;
+let finishTimer: ReturnType<typeof setTimeout> | undefined;
+
+function finishSignOut(): Promise<void> {
+  finishing ??= oneTabAtATime(async () => {
+    clearTimeout(finishTimer);
+    // Another tab finished it while this one waited; asking again could end a sign-in made since.
+    if (!signOutUnfinished()) return useAuth.setState({ signOutPending: false });
+    try {
+      const res = await within(SIGN_OUT_TIMEOUT_MS, (signal) => send("/auth/logout", { method: "POST", body: {}, keepalive: true, signal }, null));
+      if (!res.ok) throw await toApiError(res);
+      setSignOutUnfinished(false);
+    } catch {
+      useAuth.setState({ signOutPending: true });
+      finishTimer = setTimeout(() => signOutUnfinished() && void finishSignOut(), RETRY_MS);
+    }
+  }).finally(() => {
+    finishing = null;
+  });
+  return finishing;
+}
+
+if (typeof window !== "undefined") {
+  window.addEventListener("online", () => {
+    if (signOutUnfinished()) void finishSignOut();
+    else if (useAuth.getState().status === "unreachable") void restoreSession();
+  });
+  window.addEventListener("storage", (e) => {
+    if (e.key !== SIGN_OUT_KEY) return;
+    if (e.newValue) forgetSession();
+    else useAuth.setState({ signOutPending: false });
+  });
 }
 
 // ---------------------------------------------------------------- auth endpoints

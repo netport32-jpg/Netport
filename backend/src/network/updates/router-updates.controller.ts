@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Put, Query } from '@nestjs/common';
 import { z } from 'zod';
-import { CurrentStaff, RequirePermissions, RequireStepUp } from '../../common/decorators';
-import type { StaffPrincipal } from '../../common/principal';
+import { CurrentOwner, CurrentStaff, PlatformRoles, Principals, RequirePermissions, RequireStepUp } from '../../common/decorators';
+import type { PlatformOwnerPrincipal, StaffPrincipal } from '../../common/principal';
 import { zBody, zPatch } from '../../common/zod.pipe';
 import { ROUTEROS_CHANNELS } from '../../database/schema';
 import { RouterOsReleasesService } from './releases.service';
@@ -26,6 +26,7 @@ const runSchema = z
 
 const prefsSchema = zPatch(z.object({ channel, windowStart: hhmm, windowEnd: hhmm, batchSize: z.number().int().min(1).max(20) })).strict();
 const changelogSchema = z.object({ channel, version: z.string().regex(/^\d+\.\d+(\.\d+)?((beta|rc)\d+)?$/) }).strict();
+const safeSchema = z.object({ versions: z.array(z.string().trim().max(20)).max(50).nullable(), note: z.string().trim().max(300).nullable().optional() }).strict();
 
 /** Network → Router updates (§29.1). Seeing needs network.view; rolling out needs network.updates and a fresh second step. */
 @Controller('network/updates')
@@ -45,6 +46,20 @@ export class RouterUpdatesController {
   @Get('releases')
   list() {
     return this.releases.list();
+  }
+
+  /** NetPort's staff: which RouterOS versions count as safe, for every ISP. */
+  @Principals('platform_owner')
+  @Get('safe-versions')
+  safeVersions() {
+    return this.releases.safeVersions();
+  }
+
+  @Principals('platform_owner')
+  @PlatformRoles('support')
+  @Put('safe-versions')
+  setSafeVersions(@CurrentOwner() o: PlatformOwnerPrincipal, @Body(zBody(safeSchema)) b: z.infer<typeof safeSchema>) {
+    return this.releases.setSafeVersions(o, b);
   }
 
   @RequirePermissions('network.view')

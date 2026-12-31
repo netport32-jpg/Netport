@@ -14,6 +14,14 @@ server netport {
 
 	authorize {
 		preprocess
+		# Which router this really is. WireGuard ties the sending address to the router's key; a router
+		# can't send this attribute itself, and anything already there is dropped.
+		update request {
+			&NetPort-Tunnel-IP !* ANY
+		}
+		update request {
+			&NetPort-Tunnel-IP := "%{Packet-Src-IP-Address}"
+		}
 		update control {
 			&REST-HTTP-Header := "Authorization: Bearer $ENV{NETPORT_HUB_TOKEN}"
 		}
@@ -53,6 +61,14 @@ server netport {
 	}
 
 	accounting {
+		# Which router this really is. WireGuard ties the sending address to the router's key; a router
+		# can't send this attribute itself, and anything already there is dropped.
+		update request {
+			&NetPort-Tunnel-IP !* ANY
+		}
+		update request {
+			&NetPort-Tunnel-IP := "%{Packet-Src-IP-Address}"
+		}
 		update control {
 			&REST-HTTP-Header := "Authorization: Bearer $ENV{NETPORT_HUB_TOKEN}"
 		}

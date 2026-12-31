@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Skeleton } from "@/components/ui/skeleton";
 import { HealthBadge, HealthReasons } from "@/components/platform/TenantOps";
+import { RouterOsVersionsCard } from "@/components/platform/RouterOsVersionsCard";
 import { errorMessage } from "@/lib/api";
 import { relativeTime } from "@/lib/format";
 import { saasOpsApi } from "@/lib/s10-api";
@@ -50,6 +51,7 @@ export default function PlatformHealthPage() {
           ))}
         </ul>
       )}
+      <RouterOsVersionsCard />
     </div>
   );
 }

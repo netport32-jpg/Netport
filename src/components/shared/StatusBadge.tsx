@@ -21,6 +21,7 @@ const styles: Record<string, string> = {
 
 const labels: Record<string, string> = {
   in_progress: "In progress",
+  duplicate: "Repeat",
 };
 
 export function StatusBadge({ status, className }: { status: AnyStatus; className?: string }) {

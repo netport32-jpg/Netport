@@ -25,7 +25,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "22"
-      - run: node --test scripts/docs-freshness.test.mjs
+      - run: node --test scripts/docs-freshness.test.mjs scripts/release-check.test.mjs
       - name: Docs changed with the code they describe
         if: github.event_name == 'pull_request'
         run: node scripts/docs-freshness.mjs "$BASE_SHA"
@@ -131,3 +131,29 @@ jobs:
           RUN_BACKUP_E2E: "1"
       - name: Build
         run: npm run build
+
+  # The one check to require before a release (docs/RELEASE_AND_ROLLBACK.md). It deploys nothing.
+  release-gate:
+    name: Release gate
+    if: always()
+    needs: [docs, frontend, backend]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every check passed
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped')
+        run: |
+          echo "A check did not pass: do not release."
+          exit 1
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+      - name: Database changes are safe to release and to undo
+        run: node scripts/release-check.mjs "$BASE_SHA"
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+      - name: Reminder
+        run: echo "Checks passed. Now follow the checklist in docs/RELEASE_AND_ROLLBACK.md. Nothing was deployed." >> "$GITHUB_STEP_SUMMARY"

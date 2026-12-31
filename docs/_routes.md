@@ -11,6 +11,8 @@
 | POST | `/access-vouchers/sell` | staff: access_codes.manage |
 | GET | `/access-vouchers/stats` | staff: access_codes.view |
 | POST | `/access-vouchers/vouchers/:id/void` | staff: access_codes.manage |
+| GET | `/alerts/:token` | public |
+| POST | `/alerts/:token` | public |
 | GET | `/analytics/admin` | staff: analytics.view |
 | GET | `/analytics/agents` | staff: resellers.view or analytics.view |
 | GET | `/analytics/business` | staff: analytics.view |
@@ -177,6 +179,7 @@
 | POST | `/finance/expenses` | staff: expenses.manage |
 | DELETE | `/finance/expenses/:id` | staff: expenses.manage |
 | PATCH | `/finance/expenses/:id` | staff: expenses.manage |
+| GET | `/finance/payment-duplicates` | staff: finance.view |
 | GET | `/finance/tax` | staff: finance.view |
 | PUT | `/finance/tax` | staff: settings.manage |
 | GET | `/finance/vat-summary` | staff: finance.view |
@@ -319,8 +322,12 @@
 | GET | `/network/nas/:id/removal-check` | staff: network.manage |
 | POST | `/network/nas/:id/test` | staff: network.manage |
 | GET | `/network/outage-areas` | staff: network.view |
+| GET | `/network/router-identity` | staff: network.view |
 | GET | `/network/routers` | staff: network.view |
 | POST | `/network/routers` | staff: network.manage + settings.manage |
+| POST | `/network/routers/:id/block` | staff: network.manage + settings.manage |
+| DELETE | `/network/routers/:id/new-keys` | staff: network.manage + settings.manage |
+| POST | `/network/routers/:id/new-keys` | staff: network.manage + settings.manage |
 | GET | `/network/routers/:id/onboarding` | staff: network.view |
 | POST | `/network/routers/:id/onboarding-token` | staff: network.manage + settings.manage |
 | GET | `/network/routers/:id/removal-script` | staff: network.manage |
@@ -342,6 +349,8 @@
 | GET | `/network/updates/runs/:id` | staff: network.view |
 | POST | `/network/updates/runs/:id/cancel` | staff: network.updates |
 | POST | `/network/updates/runs/:id/resume` | staff: network.updates |
+| GET | `/network/updates/safe-versions` | platform_owner |
+| PUT | `/network/updates/safe-versions` | platform_owner |
 | PUT | `/network/updates/settings` | staff: settings.manage |
 | POST | `/onboarding/signup` | public |
 | GET | `/onboarding/slug-availability` | public |
@@ -349,12 +358,15 @@
 | GET | `/payments/:id` | subscriber, staff |
 | POST | `/payments/:id/approve` | staff: payments.approve |
 | POST | `/payments/:id/dev-simulate` | subscriber, staff |
+| POST | `/payments/:id/held` | staff: payments.approve |
+| POST | `/payments/:id/move` | staff: payments.approve |
 | GET | `/payments/:id/receipt.pdf` | staff: payments.view |
 | POST | `/payments/:id/reject` | staff: payments.approve |
 | POST | `/payments/:id/reversals` | staff: payments.refund |
 | POST | `/payments/checkout` | subscriber |
 | GET | `/payments/collections` | staff: payments.view |
 | GET | `/payments/export.csv` | staff: payments.view + payments.export |
+| GET | `/payments/held` | staff: payments.view |
 | POST | `/payments/initiate` | subscriber, staff |
 | POST | `/payments/manual` | staff: payments.approve |
 | GET | `/payments/reversals` | staff: payments.refund |
@@ -410,6 +422,10 @@
 | DELETE | `/platform/resale/sms-providers/:id` | platform_owner |
 | PUT | `/platform/resale/sms-providers/:id` | platform_owner |
 | POST | `/platform/resale/sms-providers/:id/test` | platform_owner |
+| GET | `/platform/router-identity` | platform_owner |
+| PUT | `/platform/router-identity/hubs/:name` | platform_owner |
+| POST | `/platform/router-identity/hubs/:name/confirm-removal` | platform_owner |
+| PUT | `/platform/router-identity/isps/:tenantId` | platform_owner |
 | GET | `/platform/security` | platform_owner |
 | GET | `/platform/status-posts` | platform_owner |
 | POST | `/platform/status-posts` | platform_owner |
@@ -483,6 +499,7 @@
 | POST | `/radius/accounting/batch` | public |
 | POST | `/radius/authorize` | public |
 | GET | `/radius/client` | public |
+| GET | `/radius/peers` | public |
 | GET | `/ready` | public |
 | GET | `/referrals` | staff: referrals.view |
 | GET | `/referrals/kpis` | staff: referrals.view |

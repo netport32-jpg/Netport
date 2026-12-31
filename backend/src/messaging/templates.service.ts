@@ -16,6 +16,7 @@ import {
   SYSTEM_MESSAGE_EVENT_KEYS,
   eventTitle,
   notificationTypeFor,
+  renderMessage,
   renderTemplate,
   sanitizePlainText,
   type MessageTemplateVar,
@@ -183,11 +184,14 @@ export class TemplatesService {
     const defSms = DEFAULT_MESSAGE_TEMPLATES.find((t) => t.eventKey === eventKey && t.channel === 'sms');
     const inApp = templates.find((t) => t.channel === 'in_app')?.body ?? defIn?.body ?? '';
     const sms = templates.find((t) => t.channel === 'sms')?.body ?? defSms?.body ?? inApp;
+    const title = eventTitle(eventKey);
+    // An ISP's text that needs a value we don't have falls back to the standard one, then to the title.
+    const text = (own: string, standard?: string) => renderMessage(own, vars) || renderMessage(standard ?? '', vars) || `${title}.`;
     return {
-      title: eventTitle(eventKey),
+      title,
       type: notificationTypeFor(eventKey),
-      inAppBody: renderTemplate(inApp, vars),
-      smsBody: renderTemplate(sms, vars),
+      inAppBody: text(inApp, defIn?.body),
+      smsBody: text(sms, defSms?.body),
     };
   }
 }

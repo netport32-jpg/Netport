@@ -1,15 +1,16 @@
 import { routerLoginPage } from '../hotspot/router-login-page';
-import { Body, Controller, Delete, Get, Headers, Param, ParseUUIDPipe, Patch, Post, Res } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Headers, Ip, Param, ParseUUIDPipe, Patch, Post, Res } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import type { Response } from 'express';
 import { z } from 'zod';
-import { Audit, CurrentStaff, Public, RequirePermissions } from '../common/decorators';
+import { Audit, CurrentStaff, Public, RequirePermissions, RequireStepUp } from '../common/decorators';
 import type { StaffPrincipal } from '../common/principal';
 import { listOf } from '../common/pagination';
 import { zBody, zPatch } from '../common/zod.pipe';
 import { env } from '../config/env';
 import { RouterOnboardingService } from './router-onboarding.service';
 import { routerBearer } from './router-bearer';
+import { routerTracker, UnknownRouterCalls } from './router-checkin-limit';
 import { SitesService } from './sites.service';
 import { toNasDto } from './network.service';
 
@@ -69,6 +70,8 @@ const heartbeatSchema = z.object({
 
 @Controller()
 export class RouterOnboardingController {
+  private readonly unknown = new UnknownRouterCalls();
+
   constructor(
     private readonly onboarding: RouterOnboardingService,
     private readonly sites: SitesService,
@@ -143,6 +146,15 @@ export class RouterOnboardingController {
     return this.onboarding.reissueToken(s.tenantId, id, s.id);
   }
 
+  /** New keys for a working router: the old ones stay in use until the router connected with the new ones. */
+  @RequirePermissions('network.manage', 'settings.manage')
+  @RequireStepUp()
+  @Audit('router.keys_change', 'nas_device')
+  @Post('network/routers/:id/new-keys')
+  changeKeys(@CurrentStaff() s: StaffPrincipal, @Param('id', ParseUUIDPipe) id: string) {
+    return this.onboarding.changeKeys(s.tenantId, id, s.id);
+  }
+
   @RequirePermissions('network.view')
   @Get('network/routers/:id/onboarding')
   status(@Param('id', ParseUUIDPipe) id: string) {
@@ -179,10 +191,10 @@ export class RouterOnboardingController {
 
   /** Survival list for this router (§4.1). Holds its customers' passwords: agent token only. */
   @Public()
-  @Throttle({ default: { limit: 6, ttl: 60_000 } })
+  @Throttle({ default: { limit: 6, ttl: 60_000, getTracker: routerTracker } })
   @Get('r/agent/grace.rsc')
-  async grace(@Headers('authorization') authz: string | undefined, @Res() res: Response) {
-    const body = await this.onboarding.graceList(routerBearer(authz));
+  async grace(@Headers('authorization') authz: string | undefined, @Ip() ip: string, @Res() res: Response) {
+    const body = await this.unknown.guard(ip, async () => this.onboarding.graceList(routerBearer(authz)));
     res.setHeader('Cache-Control', 'no-store').type('text/plain; charset=utf-8').send(body);
   }
 
@@ -194,10 +206,10 @@ export class RouterOnboardingController {
   }
 
   @Public()
-  @Throttle({ default: { limit: 12, ttl: 60_000 } })
+  @Throttle({ default: { limit: 12, ttl: 60_000, getTracker: routerTracker } })
   @Post('r/heartbeat')
-  heartbeat(@Headers('authorization') authz: string | undefined, @Body(zBody(heartbeatSchema)) b: z.infer<typeof heartbeatSchema>) {
-    return this.onboarding.heartbeat(routerBearer(authz), b);
+  heartbeat(@Headers('authorization') authz: string | undefined, @Ip() ip: string, @Body(zBody(heartbeatSchema)) b: z.infer<typeof heartbeatSchema>) {
+    return this.unknown.guard(ip, async () => this.onboarding.heartbeat(routerBearer(authz), b));
   }
 
   /**

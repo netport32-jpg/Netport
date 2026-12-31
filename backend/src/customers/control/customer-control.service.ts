@@ -22,6 +22,7 @@ import { AuthService } from '../../auth/auth.service';
 import { AccessQueueService } from '../../network/access-queue.service';
 import { CredentialsService } from '../../network/credentials/credentials.service';
 import { HubClient } from '../../network/hub.client';
+import { ACTIVE_CUSTOMER, staffMustLift } from '../../billing/suspension';
 import { describeDuration, extendLimitSeconds, planExtension, type ExtendInput } from './extensions';
 
 /** Requests above someone's limit wait this long for a second person. */
@@ -152,9 +153,12 @@ export class CustomerControlService {
   ): Promise<{ extensionId: string; reconnected: boolean }> {
     const now = new Date();
     const wasLive = sub.status === 'active' && !!sub.expiresAt && sub.expiresAt > now;
+    // Extra time does not lift a suspension that only staff may lift: it is there when they do.
+    const [customer] = await tx.select().from(customers).where(eq(customers.id, sub.customerId));
+    const held = !!customer && staffMustLift(customer);
     await tx
       .update(subscriptions)
-      .set({ expiresAt: plan.to, status: 'active', startedAt: sub.startedAt ?? now, lastReminderAt: null })
+      .set({ expiresAt: plan.to, status: held ? 'suspended' : 'active', startedAt: sub.startedAt ?? now, lastReminderAt: null })
       .where(eq(subscriptions.id, sub.id));
     const [ext] = await tx
       .insert(serviceExtensions)
@@ -171,12 +175,12 @@ export class CustomerControlService {
         approvalId: o.approvalId ?? null,
       })
       .returning({ id: serviceExtensions.id });
-    if (!wasLive) {
-      await tx.update(customers).set({ status: 'active' }).where(eq(customers.id, sub.customerId));
+    if (!wasLive && !held) {
+      await tx.update(customers).set(ACTIVE_CUSTOMER).where(eq(customers.id, sub.customerId));
       const actor = o.actorId ? { type: 'staff' as const, id: o.actorId } : { type: 'system' as const };
       await this.access.queueCustomerAccess(tx, sub.tenantId, sub.customerId, 'restore', `ext:${ext.id}`, actor);
     }
-    return { extensionId: ext.id, reconnected: !wasLive };
+    return { extensionId: ext.id, reconnected: !wasLive && !held };
   }
 
   // ----------------------------------------------------------------- approvals
@@ -433,11 +437,17 @@ export class CustomerControlService {
       const result = await tx.execute(sql`
         select * from (
           select p.id::text as id, coalesce(p.paid_at, p.created_at) as at, 'payment' as kind,
-                 case when p.status = 'success' then 'Paid KES ' || coalesce(p.amount_received, p.amount)
+                 case when p.status = 'duplicate' or p.raw ? 'duplicateOf' then 'Repeat of another payment (KES ' || p.amount || ')'
+                      when p.status = 'success' then 'Paid KES ' || coalesce(p.amount_received, p.amount)
                       else 'Payment ' || replace(p.status, '_', ' ') || ' (KES ' || p.amount || ')' end as title,
                  concat_ws(' · ', upper(p.method), p.provider_receipt, p.failure_reason) as detail,
                  null::text as actor, p.status as tone
             from payments p where p.customer_id = ${cid}
+          union all
+          select d.id::text, d.created_at, 'payment',
+                 'KES ' || d.amount || case when d.to_customer_id = ${cid} then ' moved here from another customer' else ' moved to another customer' end,
+                 d.reason, null, 'moved'
+            from payment_decisions d where d.kind = 'moved' and (d.from_customer_id = ${cid} or d.to_customer_id = ${cid})
           union all
           select l.id::text, l.paid_at, 'payment',
                  'Paid KES ' || l.amount || ' (before NetPort)', concat_ws(' · ', l.method, l.reference, l.source_system), null, 'success'

@@ -10,6 +10,7 @@ import { BottomNav } from "@/components/customer/BottomNav";
 import { BrandLogo } from "@/components/shared/BrandLogo";
 import { ThemeToggle } from "@/components/theme/ThemeToggle";
 import { Button } from "@/components/ui/button";
+import { logout } from "@/lib/api";
 import { useAuth } from "@/stores/auth";
 import { useBranding } from "@/hooks/use-branding";
 import { cn } from "@/lib/utils";
@@ -27,15 +28,15 @@ const sideItems = [
 ];
 
 export function CustomerLayout() {
-  const { logout, session } = useAuth();
+  const session = useAuth((s) => s.session);
   const { flag, branding, tenant } = useBranding();
   // Customers see their ISP, never NetPort.
   const ispLogo = <BrandLogo tenantName={branding?.appName || tenant?.name || session?.tenant?.name || " "} logoUrl={branding?.logoUrl} />;
   const navigate = useNavigate();
   const visible = sideItems.filter((i) => !i.flag || flag(i.flag));
 
-  const handleLogout = () => {
-    logout();
+  const handleLogout = async () => {
+    await logout();
     navigate("/auth/login", { replace: true });
   };
 

@@ -50,6 +50,9 @@ describe('payment gateways', () => {
     reply(200, { token: 't' });
     reply(200, { status_code: 2, payment_status_description: 'Failed' });
     await expect(ADAPTERS.pesapal.verify({ consumerKey: 'k', consumerSecret: 's' }, { mode: 'live' }, 'trk')).resolves.toMatchObject({ state: 'failed' });
+    reply(200, { token: 't' });
+    reply(200, { status_code: 3, payment_status_description: 'Reversed' });
+    await expect(ADAPTERS.pesapal.verify({ consumerKey: 'k', consumerSecret: 's' }, { mode: 'live' }, 'trk')).resolves.toMatchObject({ state: 'reversed' });
   });
 
   it('captures an approved PayPal order before calling it paid', async () => {

@@ -5,7 +5,8 @@ import { offlinePayMethods, paymentGateways, payments, type GatewayProvider } fr
 import { decryptSecret, encryptSecret, randomAlnum } from '../../common/crypto';
 import { AppError, badRequest, notFound } from '../../common/errors';
 import { env } from '../../config/env';
-import { PaymentLedger, type ConfirmOutcome } from '../payment-ledger.service';
+import { PaymentLedger, noNotices, splitAmount } from '../payment-ledger.service';
+import { ReversalsService } from '../reversals.service';
 import { ADAPTERS, GATEWAYS, GatewayError, OFFLINE_KINDS, gatewayInfo, refsFromWebhook, type Config, type Secrets, type StartResult } from './gateway-providers';
 
 export interface GatewayView {
@@ -45,6 +46,7 @@ export class GatewaysService {
   constructor(
     private readonly db: DatabaseService,
     private readonly ledger: PaymentLedger,
+    private readonly reversals: ReversalsService,
   ) {}
 
   catalog() {
@@ -206,12 +208,14 @@ export class GatewaysService {
 
   /**
    * Asks the provider about one checkout and settles it. 'final' once paid, failed or not ours;
-   * 'pending' while the customer may still be paying.
+   * 'pending' while the customer may still be paying. `told`: the provider sent a message, so a
+   * credited payment is asked about too, because it may have been reversed.
    */
-  async verify(tenantId: string, paymentId: string): Promise<'final' | 'pending'> {
+  async verify(tenantId: string, paymentId: string, told = false): Promise<'final' | 'pending'> {
     const p = await this.db.withTenant(tenantId, async (tx) => (await tx.select().from(payments).where(eq(payments.id, paymentId)))[0]);
-    if (!p || p.method !== 'checkout' || !p.checkoutRequestId || p.creditedAt) return 'final';
-    if (!['pending', 'processing', 'expired'].includes(p.status)) return 'final';
+    if (!p || p.method !== 'checkout' || !p.checkoutRequestId) return 'final';
+    const open = ['pending', 'processing', 'expired'].includes(p.status) && !p.creditedAt;
+    if (!open && !(told && p.creditedAt && p.status === 'success')) return 'final';
     const provider = p.provider as GatewayProvider;
     const r = await this.row(tenantId, provider).catch(() => null);
     if (!r) return 'pending';
@@ -223,11 +227,15 @@ export class GatewaysService {
       return 'pending';
     }
     if (v.state === 'pending') return 'pending';
-    let notify: ConfirmOutcome | null = null;
+    const notices = noNotices();
     await this.db.withTenant(tenantId, async (tx) => {
       const row = await this.ledger.lock(tx, paymentId);
+      if (row?.creditedAt && v.state === 'reversed') {
+        await this.reversals.applyProviderReversal(tx, row.id, { reference: `reversed:${row.checkoutRequestId}`, amount: null, reason: `Reversed by ${gatewayInfo(provider).name}` }, notices);
+        return;
+      }
       if (!row || row.creditedAt) return;
-      if (v.state === 'failed') {
+      if (v.state === 'failed' || v.state === 'reversed') {
         if (row.status !== 'expired') await this.ledger.fail(tx, paymentId, 'failed', v.message ?? 'Not paid');
         return;
       }
@@ -239,15 +247,17 @@ export class GatewaysService {
         await this.ledger.event(tx, row, 'checkout_amount_mismatch', 'pending_approval', { currency, amount: v.amount, expected: charged });
         return;
       }
+      const received = currency === 'KES' ? splitAmount(v.amount ?? row.amount) : { amount: row.amount, cents: null };
       const r2 = await this.ledger.confirm(tx, paymentId, {
-        amountReceived: currency === 'KES' ? Math.round(v.amount ?? row.amount) : row.amount,
+        amountReceived: received.amount,
+        amountCents: received.cents,
         receipt: v.receipt ?? null,
         paidAt: v.paidAt ?? new Date(),
         raw: { gateway: provider, providerAmount: v.amount, providerCurrency: currency },
       });
-      if (r2.outcome === 'credited') notify = r2;
+      if (r2.outcome === 'credited') notices.credited.push(r2);
     });
-    if (notify) await this.ledger.notifyCredited(notify);
+    await this.ledger.deliver(tenantId, notices);
     return 'final';
   }
 
@@ -327,7 +337,7 @@ export class GatewaysService {
       const p = await this.db.withTenant(gw.tenantId, async (tx) =>
         (await tx.select({ id: payments.id }).from(payments).where(and(eq(payments.checkoutRequestId, ref), eq(payments.provider, gw.provider))))[0],
       );
-      if (p) await this.verify(gw.tenantId, p.id);
+      if (p) await this.verify(gw.tenantId, p.id, true);
     }
     return { ok: true };
   }

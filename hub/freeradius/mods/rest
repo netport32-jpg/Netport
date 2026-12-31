@@ -43,7 +43,7 @@ rest rest_client {
 	}
 
 	authorize {
-		uri = "${..connect_uri}/radius/client?ip=%{Packet-Src-IP-Address}"
+		uri = "${..connect_uri}/radius/client?ip=%{Packet-Src-IP-Address}&proven=%{Packet-Src-IP-Address}"
 		method = 'get'
 		timeout = 2.0
 	}

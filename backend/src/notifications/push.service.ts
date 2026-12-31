@@ -50,7 +50,7 @@ export class PushService {
           update notifications n set pushed_at = now()
           where n.id in (
             select id from notifications
-            where pushed_at is null and created_at > now() - interval '10 minutes'
+            where pushed_at is null and in_app and created_at > now() - interval '10 minutes'
             order by created_at limit ${BATCH}
             for update skip locked
           )
@@ -63,7 +63,7 @@ export class PushService {
       const unread = await tx
         .select({ customerId: notifications.customerId, n: count() })
         .from(notifications)
-        .where(and(inArray(notifications.customerId, customerIds), isNull(notifications.readAt)))
+        .where(and(inArray(notifications.customerId, customerIds), isNull(notifications.readAt), eq(notifications.inApp, true)))
         .groupBy(notifications.customerId);
       return rows.map((r) => ({ n: r, subs: subs.filter((s) => s.customerId === r.customer_id), unread: unread.find((u) => u.customerId === r.customer_id)?.n ?? 1 }));
     });

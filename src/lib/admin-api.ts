@@ -21,6 +21,7 @@ import type {
   PaymentStatus,
   Plan,
   Subscription,
+  SuspensionReason,
   Ticket,
   TicketPriority,
   TicketStatus,
@@ -158,6 +159,32 @@ export interface ServicePolicies {
 export interface AdminPayment extends Payment {
   customerName: string | null;
   customerAccountNumber: string | null;
+  /** Staff moved the money: the customer it was first credited to. */
+  movedFrom?: { name: string | null; accountNumber: string | null } | null;
+}
+
+/** Row of GET /payments/held. */
+export interface HeldPayment extends AdminPayment {
+  heldAgainst: Payment;
+}
+
+/** separate: the customer paid twice. same: both records are one payment. */
+export type HeldDecision = "separate" | "same";
+
+/** GET /finance/payment-duplicates */
+export interface PaymentDuplicates extends Page<{
+  paymentId: UUID;
+  firstPaymentId: UUID | null;
+  code: string | null;
+  amount: number;
+  paidAt: string;
+  customerId: UUID | null;
+  customerName: string | null;
+  customerAccountNumber: string | null;
+}> {
+  overstated: number;
+  recordedSince: number;
+  months: { month: string; count: number; overstated: number }[];
 }
 
 export interface PaymentListQuery {
@@ -187,6 +214,8 @@ export interface StatementImportSummary {
   credited: number;
   duplicates: number;
   unmatched: number;
+  /** Possible repeats, waiting for staff. */
+  held: number;
   skipped: number;
   errors: { line: number; message: string }[];
 }
@@ -199,7 +228,10 @@ export interface ReversalRequest {
   amount: number;
   reason: string;
   status: ReversalStatus;
-  requestedById: UUID;
+  requestedById: UUID | null;
+  source: "staff" | "provider";
+  /** The only person at this ISP approved their own request. */
+  selfApproved: boolean;
   decidedById: UUID | null;
   decidedAt: string | null;
   decisionNote: string | null;
@@ -410,8 +442,13 @@ export const adminApi = {
   createCustomer: (input: CustomerInput) => api.post<Customer & { invoice: Invoice | null }>("/customers", input),
   getCustomer: (id: UUID) => api.get<CustomerDetail>(`/customers/${id}`),
   updateCustomer: (id: UUID, patch: Partial<Omit<CustomerInput, "planId">>) => api.patch<Customer>(`/customers/${id}`, patch),
-  setCustomerStatus: (id: UUID, status: "active" | "suspended", reason?: string) =>
-    api.patch<Customer>(`/customers/${id}/status`, { status, ...(reason ? { reason } : {}) }),
+  /** `suspensionReason` is required to suspend; `reason` is a free note for staff. */
+  setCustomerStatus: (id: UUID, status: "active" | "suspended", reason?: string, suspensionReason?: SuspensionReason) =>
+    api.patch<Customer>(`/customers/${id}/status`, {
+      status,
+      ...(reason ? { reason } : {}),
+      ...(suspensionReason ? { suspensionReason } : {}),
+    }),
   deleteCustomer: (id: UUID) => api.del(`/customers/${id}`),
   adjustCredit: (id: UUID, amount: number, note: string) =>
     api.post<{ balance: number; settledInvoices: UUID[] }>(`/customers/${id}/credit`, { amount, note }),
@@ -459,6 +496,11 @@ export const adminApi = {
   approvePayment: (id: UUID, input: { customerId?: UUID; amount?: number; note?: string } = {}) =>
     api.post<Payment>(`/payments/${id}/approve`, input),
   rejectPayment: (id: UUID, reason: string) => api.post<Payment>(`/payments/${id}/reject`, { reason }),
+
+  pageHeldPayments: (q: { page?: number; limit?: number } = {}) => api.page<HeldPayment>("/payments/held", { ...q }),
+  decideHeldPayment: (id: UUID, input: { decision: HeldDecision; note?: string }) => api.post<Payment>(`/payments/${id}/held`, input),
+  movePayment: (id: UUID, input: { customerId: UUID; reason: string; fromCustomerId?: UUID }) => api.post<Payment>(`/payments/${id}/move`, input),
+  paymentDuplicates: (q: { page?: number; limit?: number } = {}) => api.get<PaymentDuplicates>("/finance/payment-duplicates", { ...q }),
 
   // Reversals (maker-checker: a different staff member must approve/reject)
   requestReversal: (paymentId: UUID, input: { amount?: number; reason: string }) =>

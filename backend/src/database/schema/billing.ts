@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import {
+  bigint,
   boolean,
   check,
   doublePrecision,
@@ -11,6 +12,7 @@ import {
   text,
   uniqueIndex,
   uuid,
+  type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
 import { createdAt, pk, ts, updatedAt } from './_common';
 import { tenants } from './platform';
@@ -26,6 +28,9 @@ const tenantRef = () =>
     .references(() => tenants.id, { onDelete: 'cascade' });
 
 export type CustomerStatus = 'pending' | 'active' | 'suspended' | 'expired';
+/** Why staff suspended a customer. Only a debt is lifted by paying. */
+export const SUSPENSION_REASONS = ['non_payment', 'abuse', 'other'] as const;
+export type SuspensionReason = (typeof SUSPENSION_REASONS)[number];
 export type PaymentRouteSource = 'customer' | 'router' | 'site' | 'default';
 
 export type CustomerIdType = 'national_id' | 'passport' | 'alien_id' | 'company_reg' | 'other';
@@ -41,6 +46,10 @@ export const customers = pgTable(
     /** E.164 without "+", e.g. 254712345678. */
     phone: text('phone').notNull(),
     status: text('status').$type<CustomerStatus>().notNull().default('pending'),
+    /** Set while suspended by staff; null on suspensions made before reasons were recorded. */
+    suspensionReason: text('suspension_reason').$type<SuspensionReason>(),
+    suspensionNote: text('suspension_note'),
+    suspendedAt: ts('suspended_at'),
     address: text('address'),
     area: text('area'),
     /**
@@ -368,7 +377,9 @@ export type PaymentStatus =
   | 'failed'
   | 'cancelled'
   | 'expired'
-  | 'reversed';
+  | 'reversed'
+  /** The same money as another payment (duplicate_of_id): never credited, never income. */
+  | 'duplicate';
 
 export const payments = pgTable(
   'payments',
@@ -392,12 +403,22 @@ export const payments = pgTable(
     status: text('status').$type<PaymentStatus>().notNull().default('pending'),
     /** Amount requested from the customer (KES, integer shillings). */
     amount: integer('amount').notNull(),
-    /** Amount actually confirmed by the provider. */
+    /** Amount confirmed by the provider in whole shillings: what the customer is credited. */
     amountReceived: integer('amount_received'),
+    /** The same amount exactly as the provider sent it. Null when it came from a person or another currency. */
+    amountReceivedCents: bigint('amount_received_cents', { mode: 'number' }),
     currency: text('currency').notNull().default('KES'),
     phone: text('phone'),
     accountReference: text('account_reference'),
+    /** The provider's code, or a typed one that staff approved. Identifies the payment. */
     providerReceipt: text('provider_receipt'),
+    /** A code typed by a customer, staff or another system. It proves nothing and is not unique. */
+    claimedReference: text('claimed_reference'),
+    duplicateOfId: uuid('duplicate_of_id').references((): AnyPgColumn => payments.id),
+    /** While pending_approval: may be the same money as this credited payment, whose code is unknown. */
+    heldAgainstId: uuid('held_against_id').references((): AnyPgColumn => payments.id),
+    heldAt: ts('held_at'),
+    heldAlertedAt: ts('held_alerted_at'),
     checkoutRequestId: text('checkout_request_id'),
     merchantRequestId: text('merchant_request_id'),
     idempotencyKey: text('idempotency_key'),
@@ -424,6 +445,9 @@ export const payments = pgTable(
       .on(t.tenantId, t.provider, t.providerReceipt)
       .where(sql`provider_receipt is not null`),
     index('payments_reseller_idx').on(t.tenantId, t.resellerId).where(sql`reseller_id is not null`),
+    index('payments_claimed_idx').on(t.tenantId, t.claimedReference).where(sql`claimed_reference is not null`),
+    index('payments_duplicate_of_id_fk_idx').on(t.duplicateOfId).where(sql`duplicate_of_id is not null`),
+    index('payments_held_against_id_fk_idx').on(t.heldAgainstId).where(sql`held_against_id is not null`),
     /** Staff search by M-Pesa code (any provider). */
     index('payments_receipt_search_idx').on(t.tenantId, t.providerReceipt).where(sql`provider_receipt is not null`),
     uniqueIndex('payments_checkout_uq').on(t.checkoutRequestId).where(sql`checkout_request_id is not null`),
@@ -497,7 +521,13 @@ export const reversalRequests = pgTable(
     amount: integer('amount').notNull(),
     reason: text('reason').notNull(),
     status: text('status').$type<ReversalStatus>().notNull().default('requested'),
-    requestedById: uuid('requested_by_id').notNull(),
+    /** Null when the provider made the reversal itself (source 'provider'). */
+    requestedById: uuid('requested_by_id'),
+    source: text('source').$type<'staff' | 'provider'>().notNull().default('staff'),
+    /** The provider's own reference of the reversal: the same one is applied once. */
+    providerReference: text('provider_reference'),
+    /** The only person at the ISP asked and approved, after confirming it was them. */
+    selfApproved: boolean('self_approved').notNull().default(false),
     decidedById: uuid('decided_by_id'),
     decidedAt: ts('decided_at'),
     decisionNote: text('decision_note'),
@@ -512,11 +542,58 @@ export const reversalRequests = pgTable(
     uniqueIndex('reversals_open_per_payment_uq')
       .on(t.paymentId)
       .where(sql`status in ('requested','approved')`),
+    uniqueIndex('reversals_provider_reference_uq').on(t.paymentId, t.providerReference).where(sql`provider_reference is not null`),
     check('reversals_amount_pos', sql`${t.amount} > 0`),
   ],
 );
 
-export type CreditKind = 'payment' | 'invoice_settlement' | 'reversal' | 'adjustment' | 'referral_reward' | 'compensation';
+export type RepeatCheck = 'off' | 'compare' | 'on';
+
+/** Payment rules an ISP is moved to one at a time. No row means every rule is off. */
+export const paymentRules = pgTable(
+  'payment_rules',
+  {
+    tenantId: uuid('tenant_id')
+      .primaryKey()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    /** Hold an equal payment while the first has no code. `compare` only records what would be held. */
+    repeatCheck: text('repeat_check').$type<RepeatCheck>().notNull().default('off'),
+    updatedAt: updatedAt(),
+  },
+  () => [check('payment_rules_repeat_check_ck', sql`repeat_check in ('off','compare','on')`)],
+);
+
+export type PaymentDecisionKind = 'held_separate' | 'held_same' | 'moved';
+
+/** What was decided about a payment and by whom (null: NetPort). The database refuses any change. */
+export const paymentDecisions = pgTable(
+  'payment_decisions',
+  {
+    id: pk(),
+    tenantId: tenantRef(),
+    paymentId: uuid('payment_id')
+      .notNull()
+      .references(() => payments.id),
+    kind: text('kind').$type<PaymentDecisionKind>().notNull(),
+    relatedPaymentId: uuid('related_payment_id').references(() => payments.id),
+    fromCustomerId: uuid('from_customer_id'),
+    toCustomerId: uuid('to_customer_id'),
+    amount: integer('amount').notNull(),
+    decidedById: uuid('decided_by_id'),
+    reason: text('reason'),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex('payment_decisions_held_uq').on(t.paymentId).where(sql`kind in ('held_separate','held_same')`),
+    index('payment_decisions_payment_id_fk_idx').on(t.paymentId, t.createdAt),
+    index('payment_decisions_related_payment_id_fk_idx').on(t.relatedPaymentId).where(sql`related_payment_id is not null`),
+    index('payment_decisions_tenant_idx').on(t.tenantId, t.createdAt),
+    check('payment_decisions_kind_ck', sql`kind in ('held_separate','held_same','moved')`),
+    check('payment_decisions_moved_ck', sql`kind <> 'moved' or (from_customer_id is not null and to_customer_id is not null and from_customer_id <> to_customer_id and amount > 0)`),
+  ],
+);
+
+export type CreditKind = 'payment' | 'invoice_settlement' | 'reversal' | 'adjustment' | 'referral_reward' | 'compensation' | 'transfer';
 
 /** Append-only customer wallet ledger. Balance = SUM(amount). */
 export const customerCredits = pgTable(
@@ -532,6 +609,8 @@ export const customerCredits = pgTable(
     paymentId: uuid('payment_id').references(() => payments.id),
     invoiceId: uuid('invoice_id').references(() => invoices.id),
     reversalId: uuid('reversal_id').references(() => reversalRequests.id),
+    /** Money moved to the right customer: two 'transfer' lines share one decision. */
+    decisionId: uuid('decision_id').references(() => paymentDecisions.id),
     note: text('note'),
     createdById: uuid('created_by_id'),
     createdAt: createdAt(),
@@ -543,6 +622,7 @@ export const customerCredits = pgTable(
     uniqueIndex('customer_credits_payment_uq').on(t.paymentId).where(sql`kind = 'payment'`),
     uniqueIndex('customer_credits_invoice_uq').on(t.invoiceId).where(sql`kind = 'invoice_settlement'`),
     uniqueIndex('customer_credits_reversal_uq').on(t.reversalId).where(sql`kind = 'reversal'`),
+    uniqueIndex('customer_credits_decision_uq').on(t.decisionId, t.customerId).where(sql`decision_id is not null`),
   ],
 );
 

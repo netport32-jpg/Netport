@@ -5,6 +5,7 @@ import { env } from '../config/env';
 import { DatabaseService, type Tx } from '../database/database.service';
 import { payments, plans, platformInvoices, platformPlans, platformUsers, subscriptions, tenants, tenantUsageDaily } from '../database/schema';
 import { MessagingService } from '../messaging/messaging.service';
+import { incomeAmount, isIncome } from '../payments/income';
 import { PlatformReceivingService } from './platform-receiving.service';
 import { billingPeriods, computePlatformFeeKes, nairobiMidnight, nairobiYear, resolveTenantBilling, toPlatformInvoiceDto, type BillingPeriod } from './saas-billing.rules';
 
@@ -147,15 +148,15 @@ export class SaasInvoicingService {
       );
     const [coll] = await tx
       .select({
-        total: sql<number>`coalesce(sum(coalesce(${payments.amountReceived}, ${payments.amount})), 0)::int`,
+        total: sql<number>`coalesce(sum(${incomeAmount('payments')}), 0)::int`,
         // Hotspot sales NetPort can see: money from the payment provider for a hotspot customer.
         // Cash typed in by staff, vouchers and reseller top-ups are left out.
-        hotspot: sql<number>`coalesce(sum(coalesce(${payments.amountReceived}, ${payments.amount})) filter (where ${plans.kind} = 'hotspot' and ${inArray(payments.provider, [...ONLINE_PROVIDERS])}), 0)::int`,
+        hotspot: sql<number>`coalesce(sum(${incomeAmount('payments')}) filter (where ${plans.kind} = 'hotspot' and ${inArray(payments.provider, [...ONLINE_PROVIDERS])}), 0)::int`,
       })
       .from(payments)
       .leftJoin(subscriptions, and(eq(subscriptions.tenantId, payments.tenantId), eq(subscriptions.customerId, payments.customerId)))
       .leftJoin(plans, eq(plans.id, subscriptions.planId))
-      .where(and(eq(payments.tenantId, tenantId), eq(payments.status, 'success'), gte(payments.paidAt, from), lt(payments.paidAt, to)));
+      .where(and(eq(payments.tenantId, tenantId), isIncome('payments'), gte(payments.paidAt, from), lt(payments.paidAt, to)));
     return { activeSubscribers: active?.n ?? 0, homeSubscribers: active?.home ?? 0, collectionsKes: coll?.total ?? 0, hotspotKes: coll?.hotspot ?? 0 };
   }
 

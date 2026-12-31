@@ -261,8 +261,12 @@ export class PortalService {
     return this.db.withTenant(s.tenantId, async (tx) => {
       let status: PortalSessionStatus = s.status;
       if (status === 'awaiting_payment' && s.paymentId) {
-        const [p] = await tx.select({ status: payments.status }).from(payments).where(eq(payments.id, s.paymentId));
-        if (p?.status === 'success') status = 'paid';
+        const [p] = await tx.select({ status: payments.status, duplicateOfId: payments.duplicateOfId }).from(payments).where(eq(payments.id, s.paymentId));
+        // The same money was credited to this customer under another record of the payment.
+        const [first] = p?.status === 'duplicate' && p.duplicateOfId
+          ? await tx.select({ customerId: payments.customerId, status: payments.status }).from(payments).where(eq(payments.id, p.duplicateOfId))
+          : [];
+        if (p?.status === 'success' || (first?.status === 'success' && first.customerId === s.customerId)) status = 'paid';
         else if (p && ['failed', 'cancelled', 'expired', 'reversed'].includes(p.status)) status = 'failed';
         else if (s.expiresAt < new Date()) status = 'expired';
       }

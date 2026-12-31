@@ -7,6 +7,7 @@ import { platformUsers, tenantHealth, tenants, tenantUsageDaily } from '../datab
 import { EntitlementsService } from '../entitlements/entitlements.service';
 import { MessagingService } from '../messaging/messaging.service';
 import { tenantUrl } from '../tenancy/portal-url';
+import { incomeAmount, isIncome } from '../payments/income';
 import { scoreHealth, type HealthSignals } from './tenant-health';
 
 const DAY = 86_400_000;
@@ -36,8 +37,8 @@ export class SaasOpsService {
     return this.db.asMaintenance(async (tx) => {
       const totals = (daysBack: number) => sql`
         select t.id as tenant_id, d.day,
-          (select coalesce(sum(coalesce(p.amount_received, p.amount)), 0)::int from payments p where p.tenant_id = t.id and p.status = 'success' and p.paid_at >= d.from_at and p.paid_at < d.to_at) as collections,
-          (select coalesce(sum(coalesce(p.amount_received, p.amount)), 0)::int from payments p where p.tenant_id = t.id and p.status = 'success' and p.paid_at >= d.from_at and p.paid_at < d.to_at
+          (select coalesce(sum(${incomeAmount()}), 0)::int from payments p where p.tenant_id = t.id and ${isIncome()} and p.paid_at >= d.from_at and p.paid_at < d.to_at) as collections,
+          (select coalesce(sum(${incomeAmount()}), 0)::int from payments p where p.tenant_id = t.id and ${isIncome()} and p.paid_at >= d.from_at and p.paid_at < d.to_at
              and exists (select 1 from service_accounts sa where sa.tenant_id = t.id and sa.customer_id = p.customer_id and sa.type = 'hotspot')) as hotspot,
           (select coalesce(sum(l.segments), 0)::int from tenant_message_ledger l where l.tenant_id = t.id and l.direction = 'debit' and l.created_at >= d.from_at and l.created_at < d.to_at) as sms,
           (select count(*)::int from assistant_messages m join assistant_conversations c on c.id = m.conversation_id where m.tenant_id = t.id and c.channel = 'whatsapp' and m.author in ('agent','staff') and m.created_at >= d.from_at and m.created_at < d.to_at) as whatsapp,
@@ -85,7 +86,7 @@ export class SaasOpsService {
         select t.id, t.name,
           floor(extract(epoch from ${now}::timestamptz - t.created_at) / 86400)::int as age_days,
           (select floor(extract(epoch from ${now}::timestamptz - max(greatest(u.last_seen_at, u.last_login_at))) / 86400)::int from staff_users u where u.tenant_id = t.id) as seen,
-          (select count(*)::int from payments p where p.tenant_id = t.id and p.status = 'success' and p.created_at >= ${weekAgo}) as ok,
+          (select count(*)::int from payments p where p.tenant_id = t.id and ${isIncome()} and p.created_at >= ${weekAgo}) as ok,
           (select count(*)::int from payments p where p.tenant_id = t.id and p.status = 'failed' and p.created_at >= ${weekAgo}) as failed,
           (select count(*)::int from nas_devices n where n.tenant_id = t.id) as routers,
           (select count(*)::int from nas_devices n where n.tenant_id = t.id and n.last_heartbeat_at >= ${stale}) as online,

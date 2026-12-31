@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { and, desc, eq, gte, isNull, lte } from 'drizzle-orm';
 import { DatabaseService } from '../database/database.service';
-import { subscriptionPauses, subscriptions } from '../database/schema';
+import { customers, subscriptionPauses, subscriptions } from '../database/schema';
 import { badRequest, notFound, unprocessable } from '../common/errors';
 import { AccessQueueService } from '../network/access-queue.service';
 import { TenantSettingsService } from '../tenancy/tenant-settings.service';
@@ -84,6 +84,12 @@ export class PauseService {
       const sub = await this.current(tx, tenantId, customerId);
       if (sub.status !== 'paused') throw badRequest('NOT_PAUSED', 'The plan is not paused');
       const updated = await this.unfreeze(tx, sub, actor.type === 'system' ? 'auto' : actor.type, now);
+      // Suspended by staff during the pause: the days come back, the internet does not.
+      const [c] = await tx.select({ status: customers.status }).from(customers).where(eq(customers.id, customerId));
+      if (c?.status === 'suspended') {
+        await tx.update(subscriptions).set({ status: 'suspended' }).where(eq(subscriptions.id, sub.id));
+        return { status: 'suspended' as const, expiresAt: updated.expiresAt?.toISOString() ?? null };
+      }
       await this.access.queueCustomerAccess(tx, tenantId, customerId, 'restore', `resume:${sub.id}:${now.getTime()}`, actor);
       return { status: updated.status, expiresAt: updated.expiresAt?.toISOString() ?? null };
     });

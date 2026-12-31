@@ -7,6 +7,7 @@ RUN rm -f /etc/raddb/sites-enabled/* /etc/raddb/mods-enabled/* \
       ln -s ../mods-available/$m /etc/raddb/mods-enabled/$m; \
     done
 
+COPY dictionary /etc/raddb/dictionary
 COPY mods/rest /etc/raddb/mods-enabled/rest
 COPY clients.conf /etc/raddb/clients.conf
 COPY sites/netport /etc/raddb/sites-enabled/netport

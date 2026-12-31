@@ -20,12 +20,14 @@ import {
   tickets,
   tenants,
   type CustomerStatus,
+  type SuspensionReason,
 } from '../database/schema';
-import { conflict, notFound } from '../common/errors';
+import { badRequest, conflict, notFound } from '../common/errors';
 import type { StaffPrincipal } from '../common/principal';
 import { offsetOf, paged } from '../common/pagination';
 import { AuthService } from '../auth/auth.service';
 import { BillingService, pricedPlan } from '../billing/billing.service';
+import { ACTIVE_CUSTOMER } from '../billing/suspension';
 import { PackageCatalogService } from '../plans/package-catalog.service';
 import { AccessQueueService } from '../network/access-queue.service';
 import { toPaymentDto, toInvoiceDto } from '../payments/payment.dto';
@@ -337,23 +339,45 @@ export class CustomersService {
     });
   }
 
-  /** Manual suspend / restore by staff. Restore requires a paid, unexpired period. */
-  async setStatus(staff: StaffPrincipal, id: string, status: 'active' | 'suspended', reason?: string) {
+  /**
+   * Manual suspend / restore by staff. `why` decides what a payment does (billing/suspension.ts);
+   * suspending again changes only the reason. Restoring first uses money that waited as credit,
+   * then requires a paid, unexpired period.
+   */
+  async setStatus(staff: StaffPrincipal, id: string, status: 'active' | 'suspended', reason?: string, why?: SuspensionReason) {
     return this.db.tx(async (tx) => {
       const c = await this.load(tx, id);
       const [sub] = await tx.select().from(subscriptions).where(eq(subscriptions.customerId, id)).for('update');
       const key = `manual:${staff.id}:${Date.now()}`;
       if (status === 'suspended') {
-        await tx.update(customers).set({ status: 'suspended', notes: reason ? `${c.notes ? `${c.notes}\n` : ''}Suspended: ${reason}` : c.notes }).where(eq(customers.id, id));
+        if (!why) throw badRequest('SUSPENSION_REASON_REQUIRED', 'Choose why this customer is suspended: not paid, abuse, or another reason.');
+        const already = c.status === 'suspended';
+        await tx
+          .update(customers)
+          .set({
+            status: 'suspended',
+            suspensionReason: why,
+            suspensionNote: reason || null,
+            suspendedAt: already ? c.suspendedAt : new Date(),
+            notes: reason ? `${c.notes ? `${c.notes}\n` : ''}Suspended: ${reason}` : c.notes,
+          })
+          .where(eq(customers.id, id));
+        if (already) return toCustomerDto((await tx.select().from(customers).where(eq(customers.id, id)))[0]);
         if (sub && sub.status === 'active') await tx.update(subscriptions).set({ status: 'suspended' }).where(eq(subscriptions.id, sub.id));
         await this.access.queueCustomerAccess(tx, staff.tenantId, id, 'suspend', key, { type: 'staff', id: staff.id });
       } else {
-        if (!sub?.expiresAt || sub.expiresAt <= new Date()) {
+        await tx.update(customers).set(ACTIVE_CUSTOMER).where(eq(customers.id, id));
+        if (sub?.status === 'suspended' && sub.expiresAt && sub.expiresAt > new Date()) await tx.update(subscriptions).set({ status: 'active' }).where(eq(subscriptions.id, sub.id));
+        const used = await this.billing.settle(tx, staff.tenantId, id, { nextPeriod: 'unless_paused' });
+        const [now] = await tx.select().from(subscriptions).where(eq(subscriptions.customerId, id));
+        if (now?.status === 'paused') {
+          // Still on their own pause: only the suspension ends.
+        } else if (!now?.expiresAt || now.expiresAt <= new Date()) {
           throw conflict('NO_PAID_PERIOD', 'This customer has no paid time remaining. Record or approve a payment to restore service.');
+        } else if (!used.restoredAccess) {
+          await tx.update(subscriptions).set({ status: 'active' }).where(eq(subscriptions.id, now.id));
+          await this.access.queueCustomerAccess(tx, staff.tenantId, id, 'restore', key, { type: 'staff', id: staff.id });
         }
-        await tx.update(customers).set({ status: 'active' }).where(eq(customers.id, id));
-        await tx.update(subscriptions).set({ status: 'active' }).where(eq(subscriptions.id, sub.id));
-        await this.access.queueCustomerAccess(tx, staff.tenantId, id, 'restore', key, { type: 'staff', id: staff.id });
       }
       const [updated] = await tx.select().from(customers).where(eq(customers.id, id));
       await this.webhooks.emit(tx, staff.tenantId, status === 'suspended' ? 'customer.suspended' : 'customer.activated', { ...webhookCustomer(updated), reason: reason ?? null });
@@ -385,7 +409,7 @@ export class CustomersService {
     return this.db.tx(async (tx) => {
       await this.load(tx, id);
       await tx.insert(customerCredits).values({ tenantId: staff.tenantId, customerId: id, amount, kind: 'adjustment', note, createdById: staff.id });
-      const settlement = amount > 0 ? await this.billing.settle(tx, staff.tenantId, id) : null;
+      const settlement = amount > 0 ? await this.billing.settle(tx, staff.tenantId, id, { nextPeriod: 'unless_paused' }) : null;
       return { balance: await this.billing.balance(tx, id), settledInvoices: settlement?.paidInvoiceIds ?? [] };
     });
   }
@@ -394,7 +418,7 @@ export class CustomersService {
     return this.db.tx(async (tx) => {
       await this.load(tx, id);
       const inv = await this.billing.ensureInvoiceForPlan(tx, { tenantId: staff.tenantId, customerId: id, planId });
-      await this.billing.settle(tx, staff.tenantId, id);
+      await this.billing.settle(tx, staff.tenantId, id, { nextPeriod: 'never' });
       const [fresh] = await tx.select().from(invoices).where(eq(invoices.id, inv.id));
       return toInvoiceDto(fresh);
     });

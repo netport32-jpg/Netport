@@ -1,4 +1,4 @@
-import { changelogSecurity, compareVersions, inWindow, parseNewest, parseVersion, sameVersion, updateStatus, knownExploitable } from './routeros-version';
+import { changelogSecurity, compareVersions, inWindow, parseNewest, parseVersion, sameVersion, updateStatus, checkSafeVersions, knownExploitable } from './routeros-version';
 
 describe('RouterOS versions', () => {
   it('parses heartbeat and release forms', () => {
@@ -41,9 +41,25 @@ describe('RouterOS versions', () => {
   });
 
   it('flags versions that attackers are known to break into, whatever the changelog says', () => {
-    for (const v of ['7.16.2', '7.22.9', '7.23.5', '7.24', '7.24.2', '6.49.20']) expect(knownExploitable(v)).toBe(true);
-    for (const v of ['7.23.6', '7.24.3', '7.25.1', '6.49.21', null]) expect(knownExploitable(v)).toBe(false);
+    for (const v of ['7.16.2', '7.22.9', '7.23.8', '7.24', '7.24.5', '7.25', '6.49.22']) expect([v, knownExploitable(v)]).toEqual([v, true]);
+    for (const v of ['7.24.6', '7.25.1', '7.26', '8.0', '6.49.23', null]) expect([v, knownExploitable(v)]).toEqual([v, false]);
     expect(updateStatus('7.24.2', [{ version: '7.24.3', security: false }]).status).toBe('security_update');
+  });
+
+  it('never calls a version with known holes up to date', () => {
+    expect(updateStatus('7.24.5', [])).toEqual({ status: 'security_update', latest: null });
+  });
+
+  it('uses a list set by the platform', () => {
+    const safe = ['6.49.24', '7.23.9', '7.25.3'];
+    for (const v of ['6.49.23', '7.23.8', '7.24.8', '7.25.2']) expect([v, knownExploitable(v, safe)]).toEqual([v, true]);
+    for (const v of ['6.49.24', '7.23.9', '7.25.3', '7.26.1']) expect([v, knownExploitable(v, safe)]).toEqual([v, false]);
+    expect(updateStatus('7.25.2', [{ version: '7.25.3', security: false }], safe).status).toBe('security_update');
+  });
+
+  it('checks a list before it is used', () => {
+    expect(checkSafeVersions(['7.25.4', '6.49.24', '7.24.10', '7.23.9'])).toEqual({ ok: true, versions: ['6.49.24', '7.23.9', '7.24.10', '7.25.4'] });
+    for (const bad of [null, {}, [], ['6.49.24'], ['7.25.1rc1'], [7.25], ['7.25.1', '7.25.2'], ['7.24.5', '7.25.1'], ['7.24.6'], Array(21).fill('7.25.1')]) expect(checkSafeVersions(bad).ok).toBe(false);
   });
 
   it('checks the maintenance window in local time, across midnight too', () => {

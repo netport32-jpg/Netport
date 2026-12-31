@@ -137,6 +137,25 @@ export interface RouterSetupInput {
   expectedSubscribers?: number;
 }
 
+/** How NetPort's record of a router's tunnel key compares with the hubs'. */
+export type RouterKeyState = "match" | "never_connected" | "missing_on_hub" | "different" | "duplicate" | "blocked" | "not_checked" | "no_key";
+
+export interface RouterIdentity {
+  id: UUID;
+  name: string;
+  mode: NasMode;
+  tunnelIp: string | null;
+  state: RouterKeyState;
+  keyConfirmedAt: ISODate | null;
+  needsNewKey: boolean;
+  change: { state: "waiting" | "pending"; startedAt: ISODate } | null;
+  oldKeyEndsAt: ISODate | null;
+  blocked: { at: ISODate; hubs: { name: string; confirmed: boolean }[] } | null;
+  /** Requests of the last 7 days: what the router said about itself against what the hub proved. */
+  week: { matched: number; unknownAddress: number; otherRouter: number; missing: number; refused: number; lastClaimed: string | null };
+  lastSeenAt: ISODate | null;
+}
+
 /** One-line command to paste into the router terminal. Single use; expires. */
 export interface OnboardingCommand {
   command: string;

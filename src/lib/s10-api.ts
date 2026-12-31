@@ -226,7 +226,20 @@ export interface TenantUsage {
   health: { level: HealthLevel; score: number; reasons: HealthReason[]; levelSince: string } | null;
 }
 
+export interface SafeRouterOsVersions {
+  versions: string[];
+  source: "platform" | "built_in";
+  /** A list was saved but can't be used. */
+  broken: boolean;
+  builtIn: string[];
+  note: string | null;
+  updatedBy: string | null;
+  updatedAt: string | null;
+}
+
 export const saasOpsApi = {
+  safeRouterOsVersions: () => api.get<SafeRouterOsVersions>("/network/updates/safe-versions"),
+  setSafeRouterOsVersions: (b: { versions: string[] | null; note: string | null }) => api.put<SafeRouterOsVersions>("/network/updates/safe-versions", b),
   health: () => api.page<TenantHealthRow>("/platform/health").then((r) => r.data),
   tenantUsage: (id: UUID) => api.get<TenantUsage>(`/platform/tenants/${id}/usage`),
   setOverrides: (id: UUID, overrides: EntitlementOverrides | null) => api.put<unknown>(`/platform/tenants/${id}/entitlements`, { overrides }),

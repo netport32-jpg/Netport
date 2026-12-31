@@ -38,6 +38,16 @@ It refuses a database that already holds tables. It ends with `RESTORE PROVEN` o
 
 Do it before the first paying ISP, after any change to these scripts, and every three months. Record the date, the copy used, the time it took and who did it.
 
+## Testing a release on a copy of the live data
+
+Before a release that changes the database, with a fresh copy (both `.gpg` files) in Downloads:
+
+```
+powershell -ExecutionPolicy Bypass -File backend\scripts\restore-test.ps1 -ReleaseTest
+```
+
+After `RESTORE PROVEN` it runs the waiting database changes on the closed copy, as a release does (`backend/scripts/release-test.mjs`), and checks that old information, balances and payment codes stay the same and that each ISP still sees only its own. It prints totals only. Release only after `RELEASE TEST PASSED`. The checks for typed codes and router keys belong to changes 0047 and 0049: adjust them for later releases.
+
 ## A real recovery
 
 1. Create an empty database, restore as above, and wait for `RESTORE PROVEN`.

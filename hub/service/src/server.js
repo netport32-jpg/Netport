@@ -5,7 +5,9 @@
  *   DELETE /hub/peers       { publicKey }            remove a router peer
  *   POST   /hub/disconnect  { tunnelIp, secret, username }  RADIUS Disconnect-Request (RFC 5176)
  *   POST   /hub/coa         { tunnelIp, secret, username, rateLimit, sessionTimeout? }  CoA-Request: new speed, no drop
- *   PUT    /hub/peers       { peers: [{ publicKey, tunnelIp }] }  make sure all of these are present
+ *   GET    /hub/peers       which keys may connect here and when each last did (read only)
+ *   POST   /hub/peers/probe { publicKey }            let a new key connect, without an address, to prove it
+ *   PUT    /hub/peers       { peers: [{ publicKey, tunnelIp }], list?, ... }  NetPort's list (see peers.js)
  *   POST   /hub/forget      { tunnelIp, username }  drop a cached login (suspend, plan change)
  *   *      /rest/...        relay to a router's RouterOS REST API inside the tunnel
  *   GET    /healthz
@@ -18,8 +20,10 @@ import { createServer, request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
+import { Peers } from './peers.js';
+import { routerReply } from './radclient.js';
 import { RadiusProxy } from './radius-proxy.js';
-import { inTunnel, isPort, isRateLimit, isRestPath, isSecret, isWgKey, radiusString } from './validate.js';
+import { inTunnel, isPort, isRateLimit, isRestPath, isSecret, radiusString } from './validate.js';
 
 const run = promisify(execFile);
 const cfg = {
@@ -64,71 +68,26 @@ async function readJson(req) {
   }
 }
 
-/** Peers currently holding `ip` (key rotation: the old key must go). */
-async function peersFor(ip) {
-  const { stdout } = await run('wg', ['show', cfg.wgInterface, 'allowed-ips']);
-  return stdout
-    .split('\n')
-    .map((l) => l.trim().split(/\s+/))
-    .filter(([, ips]) => ips?.split(',').some((x) => x === `${ip}/32`))
-    .map(([key]) => key);
-}
-
-async function persist() {
-  await run('wg-quick', ['save', cfg.wgInterface]).catch((e) => log('warn', 'wg-quick save failed', { err: e.message }));
-}
-
-async function addPeer(body) {
-  const { publicKey, tunnelIp } = body;
-  if (!isWgKey(publicKey) || !inTunnel(tunnelIp, cfg.tunnelCidr)) return [400, { error: 'publicKey and an in-tunnel tunnelIp are required' }];
-  for (const old of await peersFor(tunnelIp)) {
-    if (old !== publicKey) await run('wg', ['set', cfg.wgInterface, 'peer', old, 'remove']);
-  }
-  await run('wg', ['set', cfg.wgInterface, 'peer', publicKey, 'allowed-ips', `${tunnelIp}/32`]);
-  await persist();
-  log('info', 'peer added', { tunnelIp, nasId: body.nasId });
-  return [200, { ok: true }];
-}
-
-/** Puts back peers this hub missed while it was down. Peers it has but the list lacks are left alone. */
-async function syncPeers(body) {
-  const peers = Array.isArray(body.peers) ? body.peers : null;
-  if (!peers || !peers.every((p) => isWgKey(p?.publicKey) && inTunnel(p?.tunnelIp, cfg.tunnelCidr))) return [400, { error: 'peers: [{ publicKey, tunnelIp }] is required' }];
-  const { stdout } = await run('wg', ['show', cfg.wgInterface, 'allowed-ips'], { maxBuffer: 16_000_000 });
-  const have = new Map(stdout.split('\n').map((l) => l.trim().split(/\s+/)).filter((r) => r.length > 1).map(([key, ...ips]) => [key, ips.join(',')]));
-  const keyOf = new Map([...have].map(([key, ips]) => [ips, key]));
-  let added = 0;
-  for (const p of peers) {
-    const ip = `${p.tunnelIp}/32`;
-    if (have.get(p.publicKey) === ip) continue;
-    const old = keyOf.get(ip);
-    if (old && old !== p.publicKey) await run('wg', ['set', cfg.wgInterface, 'peer', old, 'remove']);
-    await run('wg', ['set', cfg.wgInterface, 'peer', p.publicKey, 'allowed-ips', ip]);
-    added++;
-  }
-  if (added) await persist();
-  if (added) log('info', 'peers synced', { added });
-  return [200, { ok: true, added }];
-}
+const peers = new Peers({
+  cidr: cfg.tunnelCidr,
+  wg: async (args) => (await run('wg', [args[0] === 'peer' ? 'set' : 'show', cfg.wgInterface, ...args], { maxBuffer: 16_000_000 })).stdout,
+  save: async () => {
+    await run('wg-quick', ['save', cfg.wgInterface]).catch((e) => log('warn', 'wg-quick save failed', { err: e.message }));
+  },
+  log,
+});
 
 async function forget(body) {
   if (!inTunnel(body.tunnelIp, cfg.tunnelCidr) || typeof body.username !== 'string') return [400, { error: 'tunnelIp and username are required' }];
   return [200, { ok: true, forgotten: proxy?.forget(body.tunnelIp, body.username) ?? false }];
 }
 
-async function removePeer(body) {
-  if (!isWgKey(body.publicKey)) return [400, { error: 'publicKey required' }];
-  await run('wg', ['set', cfg.wgInterface, 'peer', body.publicKey, 'remove']);
-  await persist();
-  return [200, { ok: true }];
-}
-
 /** RFC 5176 request via radclient. Exits non-zero on NAK/timeout; only a missing binary is an error. */
-function radclient(kind, body, attributes, ack) {
+function radclient(kind, body, attributes) {
   return new Promise((resolve) => {
     const child = execFile('radclient', ['-t', '3', '-r', '1', '--', `${body.tunnelIp}:3799`, kind, body.secret], { timeout: 10_000 }, (err, stdout) => {
       if (err && /** @type {NodeJS.ErrnoException} */ (err).code === 'ENOENT') resolve([502, { error: 'radclient is not installed on this hub' }]);
-      else resolve([200, { acked: ack.test(String(stdout)) }]);
+      else resolve([200, routerReply(String(stdout))]);
     });
     child.stdin?.end(attributes.join('\n') + '\n');
   });
@@ -140,7 +99,7 @@ async function disconnect(body) {
   const user = radiusString(body.username);
   if (!user || !target(body)) return [400, { error: 'tunnelIp, secret and username are required' }];
   proxy?.forget(body.tunnelIp, body.username);
-  return radclient('disconnect', body, [`User-Name = ${user}`], /Disconnect-ACK/);
+  return radclient('disconnect', body, [`User-Name = ${user}`]);
 }
 
 /** Change the speed of a live session without dropping it (MikroTik accepts Mikrotik-Rate-Limit in CoA). */
@@ -153,7 +112,7 @@ async function coa(body) {
   proxy?.forget(body.tunnelIp, body.username);
   const attrs = [`User-Name = ${user}`, `Mikrotik-Rate-Limit = "${body.rateLimit}"`];
   if (timeout !== null) attrs.push(`Session-Timeout = ${timeout}`);
-  return radclient('coa', body, attrs, /CoA-ACK/);
+  return radclient('coa', body, attrs);
 }
 
 /** Relay to RouterOS REST inside the tunnel. Target must be a tunnel address (no SSRF). */
@@ -196,10 +155,27 @@ const proxy =
     ? new RadiusProxy({ apiUrl: cfg.apiUrl, token: cfg.apiToken, secret: cfg.token, timeoutMs: cfg.radiusTimeoutMs, file: cfg.cacheFile, log })
     : null;
 
+/**
+ * After a start, before FreeRADIUS gets answers: the routers added or cancelled while this hub was off.
+ * If NetPort can't be reached the hub works with the list it had; the 5-minute sync catches up.
+ */
+async function loadList(from) {
+  try {
+    const r = await from.api('GET', '/radius/peers', undefined, {}, 10_000);
+    if (r.status === 404) return log('info', 'this NetPort has no router list to load; it will send one');
+    const [status, out] = await peers.sync(r.body);
+    log(status === 200 ? 'info' : 'warn', 'router list loaded', { status, added: out.added, removed: out.removed?.length, err: out.error });
+  } catch (e) {
+    log('warn', 'could not load the router list: using the last one', { err: e.message });
+  }
+}
+
 const routes = {
-  'POST /hub/peers': addPeer,
-  'DELETE /hub/peers': removePeer,
-  'PUT /hub/peers': syncPeers,
+  'GET /hub/peers': () => peers.report(),
+  'POST /hub/peers': (b) => peers.add(b),
+  'POST /hub/peers/probe': (b) => peers.probe(b),
+  'DELETE /hub/peers': (b) => peers.remove(b),
+  'PUT /hub/peers': (b) => peers.sync(b),
   'POST /hub/forget': forget,
   'POST /hub/disconnect': disconnect,
   'POST /hub/coa': coa,
@@ -226,12 +202,13 @@ server.listen(cfg.port, cfg.host, () => log('info', 'hub listening', { host: cfg
 
 if (proxy) {
   await proxy.load();
+  await loadList(proxy);
   const radius = createServer(async (req, res) => {
     try {
       if (!authorized(req, cfg.apiToken)) return send(res, 401, {});
       const url = new URL(req.url ?? '/', 'http://hub');
       let out;
-      if (req.method === 'GET' && url.pathname === '/radius/client') out = await proxy.client(url.searchParams.get('ip') ?? '');
+      if (req.method === 'GET' && url.pathname === '/radius/client') out = await proxy.client(url.searchParams.get('ip') ?? '', url.searchParams.get('proven') ?? undefined);
       else if (req.method === 'POST' && url.pathname === '/radius/authorize') out = await proxy.authorize(await readJson(req));
       else if (req.method === 'POST' && url.pathname === '/radius/accounting') out = await proxy.accounting(await readJson(req));
       else out = [404, {}];

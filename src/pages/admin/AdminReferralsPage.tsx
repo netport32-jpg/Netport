@@ -8,10 +8,12 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Money } from "@/components/ui/money";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { EmptyState } from "@/components/ui/empty-state";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { StatCard } from "@/components/admin/StatCard";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
+import { advancedApi } from "@/lib/advanced-api";
 import { opsApi, type ReferralProgramDto, type ReferralRewardType } from "@/lib/ops-api";
 import { errorMessage } from "@/lib/api";
 import { relativeTime } from "@/lib/format";
@@ -38,6 +40,12 @@ export default function AdminReferralsPage() {
   useEffect(() => {
     if (program) setDraft(program);
   }, [program]);
+
+  const vouchers = useQuery({
+    queryKey: ["ops", "ref-vouchers"],
+    queryFn: () => advancedApi.listVouchers({}),
+    enabled: draft?.rewardType === "voucher",
+  });
 
   const update = useMutation({
     mutationFn: (p: ReferralProgramDto) => {
@@ -94,7 +102,7 @@ export default function AdminReferralsPage() {
     <div className="space-y-5">
       <header>
         <h1 className="text-2xl font-semibold tracking-tight">Referral rewards</h1>
-        <p className="text-sm text-muted-foreground">Reward active customers for bringing friends.</p>
+        <p className="text-sm text-muted-foreground">Reward active customers for bringing friends. Only the customer who invites gets the reward.</p>
       </header>
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -113,6 +121,15 @@ export default function AdminReferralsPage() {
           accent="warning"
         />
       </div>
+
+      {!!kpis?.rewardsOwed && (
+        <Alert variant="warning">
+          <AlertTitle>
+            {kpis.rewardsOwed === 1 ? "1 reward was earned but not given" : `${kpis.rewardsOwed} rewards were earned but not given`}
+          </AlertTitle>
+          <AlertDescription>Nothing is given for these automatically. The customers see them as "Not given yet".</AlertDescription>
+        </Alert>
+      )}
 
       <section className="rounded-xl border border-border bg-card p-5 shadow-xs">
         <div className="flex items-center justify-between">
@@ -155,12 +172,40 @@ export default function AdminReferralsPage() {
             </Select>
           </div>
           <div className="space-y-1.5">
-            <Label>Reward value ({REWARD_LABELS[draft.rewardType]})</Label>
-            <Input
-              type="number"
-              value={draft.rewardValue}
-              onChange={(e) => setDraft({ ...draft, rewardValue: Number(e.target.value) })}
-            />
+            {draft.rewardType === "voucher" ? (
+              <>
+                <Label htmlFor="ref-voucher">Voucher to copy</Label>
+                <Select value={draft.linkedVoucherId ?? undefined} onValueChange={(v) => setDraft({ ...draft, linkedVoucherId: v })}>
+                  <SelectTrigger id="ref-voucher">
+                    <SelectValue placeholder={vouchers.isLoading ? "Loading…" : "Choose a voucher"} />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {(vouchers.data ?? []).map((v) => (
+                      <SelectItem key={v.id} value={v.id}>
+                        {v.code}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <p className="text-xs text-muted-foreground">
+                  {vouchers.isError
+                    ? errorMessage(vouchers.error)
+                    : vouchers.data?.length === 0
+                      ? "Create a voucher first, then choose it here."
+                      : "Each referrer gets their own code with the same discount. It works once, for a year."}
+                </p>
+              </>
+            ) : (
+              <>
+                <Label htmlFor="ref-value">Reward value ({REWARD_LABELS[draft.rewardType]})</Label>
+                <Input
+                  id="ref-value"
+                  type="number"
+                  value={draft.rewardValue}
+                  onChange={(e) => setDraft({ ...draft, rewardValue: Number(e.target.value) })}
+                />
+              </>
+            )}
           </div>
           <div className="space-y-1.5">
             <Label>Max referrals per month</Label>

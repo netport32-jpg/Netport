@@ -47,15 +47,51 @@ export function changelogSecurity(text: string): { security: boolean; cves: stri
 }
 
 /**
- * Oldest versions without the holes attackers used against routers from September 2026
- * (CVE-2026-86060, CVE-2026-67279, CVE-2026-67278). Holds even when no changelog was fetched yet.
+ * Oldest version of each branch with every fix in MikroTik's security notices (mikrotik.com/supportsec,
+ * read 31 December 2026: CVE-2026-67278, CVE-2026-67279, CVE-2026-84411, CVE-2026-98432).
+ * NetPort's staff can replace this list without a release; it holds when they have not, or when theirs is broken.
  */
-export function knownExploitable(version: string | null | undefined): boolean {
+export const BUILT_IN_SAFE_VERSIONS = ['6.49.23', '7.24.6', '7.25.1'];
+const MAX_SAFE_VERSIONS = 20;
+
+/**
+ * Below the safe list? A branch in the list (7.24) is compared with its own entry. Any other
+ * branch is safe only when it is newer than every listed one of the same major version.
+ */
+export function knownExploitable(version: string | null | undefined, safe: readonly string[] = BUILT_IN_SAFE_VERSIONS): boolean {
   const v = parseVersion(version);
   if (!v) return false;
-  if (v.major < 7) return compareVersions(version, '6.49.21') < 0;
-  if (v.major > 7) return false;
-  return compareVersions(version, v.minor === 23 ? '7.23.6' : '7.24.3') < 0;
+  const list = safe.map((s) => parseVersion(s)!);
+  const same = list.filter((s) => s.major === v.major);
+  if (!same.length) return list.every((s) => s.major > v.major);
+  const branch = same.find((s) => s.minor === v.minor);
+  if (branch) return compareVersions(version, branch.raw) < 0;
+  return same.some((s) => s.minor > v.minor);
+}
+
+/** The list sorted, or what is wrong with it. It may add branches, but never go below the built-in list. */
+export function checkSafeVersions(input: unknown): { ok: true; versions: string[] } | { ok: false; error: string } {
+  if (!Array.isArray(input) || !input.length || input.length > MAX_SAFE_VERSIONS) return { ok: false, error: `Enter 1 to ${MAX_SAFE_VERSIONS} versions` };
+  const branches = new Map<string, string>();
+  for (const raw of input as unknown[]) {
+    const v = typeof raw === 'string' && /^\d{1,3}\.\d{1,3}(\.\d{1,3})?$/.test(raw) ? parseVersion(raw) : null;
+    if (!v) return { ok: false, error: `"${String(raw).slice(0, 20)}" is not a final RouterOS version such as 7.25.3` };
+    const branch = `${v.major}.${v.minor}`;
+    if (branches.has(branch)) return { ok: false, error: `Enter only one version for ${branch}` };
+    branches.set(branch, v.raw);
+  }
+  const versions = [...branches.values()].sort(compareVersions);
+  if (!versions.some((v) => parseVersion(v)!.major === 7)) return { ok: false, error: 'Include a RouterOS 7 version' };
+  for (const min of BUILT_IN_SAFE_VERSIONS) {
+    const m = parseVersion(min)!;
+    const own = branches.get(`${m.major}.${m.minor}`);
+    if (own && compareVersions(own, min) < 0) return { ok: false, error: `${own} has known security holes. The oldest safe version is ${min}` };
+    // Without its own entry, a branch is only unsafe while a newer one is listed.
+    if (!own && versions.some((v) => parseVersion(v)!.major === m.major) && !versions.some((v) => parseVersion(v)!.major === m.major && compareVersions(v, min) > 0)) {
+      return { ok: false, error: `Include ${min} or newer` };
+    }
+  }
+  return { ok: true, versions };
 }
 
 export type UpdateStatus = 'up_to_date' | 'update_available' | 'security_update' | 'unsupported' | 'unknown';
@@ -68,19 +104,20 @@ export interface ReleaseLite {
 /**
  * Where a router stands on its channel. v6 and older are unsupported here (no REST API, and
  * v6 → v7 is a technician-present job). A security fix anywhere between the installed and the
- * latest release makes the whole jump a security update.
+ * latest release makes the whole jump a security update. A version below the safe list is never
+ * called up to date, even when no newer release is known.
  */
-export function updateStatus(installed: string | null | undefined, channel: ReleaseLite[]): { status: UpdateStatus; latest: string | null } {
+export function updateStatus(installed: string | null | undefined, channel: ReleaseLite[], safe?: readonly string[]): { status: UpdateStatus; latest: string | null } {
   const v = parseVersion(installed);
   if (!v) return { status: 'unknown', latest: null };
   if (v.major < 7) return { status: 'unsupported', latest: null };
   const newer = channel.filter((r) => parseVersion(r.version)?.major === v.major && compareVersions(r.version, installed) > 0);
   if (!newer.length) {
     const latest = [...channel].sort((a, b) => compareVersions(b.version, a.version))[0]?.version ?? null;
-    return { status: 'up_to_date', latest };
+    return knownExploitable(installed, safe) ? { status: 'security_update', latest: null } : { status: 'up_to_date', latest };
   }
   const latest = newer.sort((a, b) => compareVersions(b.version, a.version))[0].version;
-  return { status: knownExploitable(installed) || newer.some((r) => r.security) ? 'security_update' : 'update_available', latest };
+  return { status: knownExploitable(installed, safe) || newer.some((r) => r.security) ? 'security_update' : 'update_available', latest };
 }
 
 /** Is local time (HH:MM in `tz`) inside [start, end)? Handles windows across midnight. */

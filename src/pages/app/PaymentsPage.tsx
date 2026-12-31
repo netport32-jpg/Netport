@@ -134,10 +134,10 @@ export default function PaymentsPage() {
                       <span>{formatAppDate(p.createdAt, true)}</span>
                       <span aria-hidden>·</span>
                       <span className="uppercase">{p.provider}</span>
-                      {p.providerRef && (
+                      {(p.providerRef ?? p.claimedRef) && (
                         <>
                           <span aria-hidden>·</span>
-                          <span className="font-mono">{p.providerRef}</span>
+                          <span className="font-mono">{p.providerRef ?? p.claimedRef}</span>
                         </>
                       )}
                       {partial && <span className="text-warning">Partial</span>}

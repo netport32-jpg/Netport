@@ -127,6 +127,41 @@ export function renderTemplate(body: string, vars: Partial<Record<MessageTemplat
   });
 }
 
+/** The values we really have: "0" is not an amount to ask for, and blanks are left out. */
+export function knownVars(vars: Partial<Record<MessageTemplateVar, string>>): Partial<Record<MessageTemplateVar, string>> {
+  const known = Object.fromEntries(Object.entries(vars).filter(([k, v]) => !!v?.trim() && !(k === 'amount' && Number(v.replace(/,/g, '')) === 0)));
+  return { name: 'there', plan: 'your plan', ...known };
+}
+
+/**
+ * Text for one customer. ISPs write their own templates, so a value we don't have takes its words
+ * with it ("via Paybill …", "for KES …"), or else its sentence. Never prints an empty value or {{…}}.
+ */
+export function renderMessage(body: string, vars: Partial<Record<MessageTemplateVar, string>>): string {
+  const known = knownVars(vars);
+  const hasGap = (s: string) => [...s.matchAll(/\{\{\s*([a-z_]+)\s*\}\}/gi)].some((m) => !known[m[1].toLowerCase() as MessageTemplateVar]);
+  let text = body.replace(/\s*\(([^()]*)\)/g, (m, inner: string) => (hasGap(inner) ? '' : m));
+  if (!known.paybill) {
+    text = text.replace(
+      /\s*(?:\bor pay\s+)?(?:\b(?:via|using|through|to|on)\s+)?(?:M-?Pesa\s+)?Paybill\s*(?:no\.?|number)?\s*:?\s*\{\{\s*paybill\s*\}\}(?:,?\s*(?:(?:using|with|and)\s+)?account\s*(?:no\.?|number)?\s*:?\s*\{\{\s*account\s*\}\})?/gi,
+      '',
+    );
+  }
+  if (!known.amount) {
+    text = text
+      .replace(/(payment received):\s*KES\s*\{\{\s*amount\s*\}\}/gi, '$1')
+      .replace(/\breceived KES\s*\{\{\s*amount\s*\}\}/gi, 'received your payment')
+      .replace(/\s+(?:for|of)\s+KES\s*\{\{\s*amount\s*\}\}/gi, '')
+      .replace(/\s*KES\s*\{\{\s*amount\s*\}\}/gi, '');
+  }
+  if (!known.due_date) text = text.replace(/\bexpires(?:\s+on)?\s+\{\{\s*due_date\s*\}\}/gi, 'expires soon');
+  const sentences = text.split(/(?<=[.!?])(?=\s)|(?<=\n)/).filter((s) => !hasGap(s));
+  return renderTemplate(sentences.join(''), known)
+    .replace(/\byour your plan\b/gi, 'your plan')
+    .replace(/[ \t]{2,}/g, ' ')
+    .trim();
+}
+
 export function eventTitle(eventKey: MessageEventKey): string {
   switch (eventKey) {
     case 'payment_success':

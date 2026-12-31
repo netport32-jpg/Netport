@@ -1,7 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import type { Params } from 'nestjs-pino';
+import { reportError } from './alerts/error-report';
+import { scrubText } from './common/scrub';
 import { env, isProd } from './config/env';
 
+const ERROR_LEVEL = 50;
+/** Practice SMS and email (refused in production) go to the log on purpose, with working links. */
+const PRACTICE = /"context":"Dev(?:SMS|Email)"/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
@@ -44,6 +49,15 @@ export const loggerParams: Params = {
         method: req.method,
         url: redactUrl(req.url),
       }),
+    },
+    hooks: {
+      logMethod(args, method, level) {
+        const [first] = args as unknown[];
+        if (level >= ERROR_LEVEL && first && typeof first === 'object' && 'err' in first) reportError(first.err);
+        method.apply(this, args);
+      },
+      // The finished line, so error texts and values under any name are covered, not only the paths above.
+      streamWrite: (line) => (PRACTICE.test(line) ? line : scrubText(line)),
     },
     transport: isProd || env.NODE_ENV === 'test' ? undefined : { target: 'pino/file', options: { destination: 1 } },
   },

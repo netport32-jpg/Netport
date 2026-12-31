@@ -3,8 +3,9 @@ import { HttpStatus, Injectable, Logger } from '@nestjs/common';
 import { PackageCatalogService } from '../plans/package-catalog.service';
 import { PaymentRoutingService, stkAccountOf } from './payment-routing.service';
 import { and, desc, eq, gt, gte, ilike, inArray, isNull, lte, ne, or, sql, type SQL } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
 import { DatabaseService, type Tx } from '../database/database.service';
-import { customers, invoices, offlinePayMethods, payments, tenants, voucherRedemptions, type PaymentStatus } from '../database/schema';
+import { customers, invoices, offlinePayMethods, payments, tenants, voucherRedemptions, type PaymentProvider, type PaymentStatus } from '../database/schema';
 import { AppError, badRequest, conflict, forbidden, notFound, tooMany } from '../common/errors';
 import type { Principal, StaffPrincipal, SubscriberPrincipal } from '../common/principal';
 import { offsetOf, paged } from '../common/pagination';
@@ -22,8 +23,9 @@ import type { CollectionAccountRow } from './payment-routing.service';
 import { QUEUES, QueueService } from '../queues/queue.service';
 import { DarajaClient, DarajaError } from './mpesa/daraja.client';
 import { CredentialsUnavailableError, DarajaCredentialResolver } from './mpesa/credentials';
-import { PaymentLedger, type ConfirmOutcome } from './payment-ledger.service';
+import { PaymentLedger, noNotices, type ConfirmOutcome } from './payment-ledger.service';
 import { toPaymentDto, type PaymentDto } from './payment.dto';
+import { heldBy, paymentHolder } from './income';
 import { AlertsService } from '../alerts/alerts.service';
 
 /**
@@ -171,8 +173,7 @@ export class PaymentsService {
 
       let amount: number;
       if (invoice) {
-        const credit = await this.billing.balance(tx, customerId);
-        amount = Math.max(0, invoice.amount - Math.max(0, credit));
+        ({ invoice, amount } = await this.billing.toPay(tx, customerId, invoice));
         if (amount === 0) {
           // On the captive portal the M-Pesa prompt is what proves the phone. Nothing to pay means no
           // prompt: without a code from that phone, anyone could type its number and use its credit.
@@ -488,15 +489,12 @@ export class PaymentsService {
       return 'pending';
     }
     await bump();
-    let notify: ConfirmOutcome | null = null;
+    const notices = noNotices();
     const result = await this.db.withTenant(tenantId, async (tx) => {
       const p = await this.ledger.lock(tx, payment.id);
-      if (!p) return 'ignored';
-      const r = await this.paystackSettlement.apply(tx, p, t);
-      notify = r.notify;
-      return r.result;
+      return p ? this.paystackSettlement.apply(tx, p, t, notices) : 'ignored';
     });
-    if (notify) await this.ledger.notifyCredited(notify);
+    await this.ledger.deliver(tenantId, notices);
     return result === 'ignored' ? 'pending' : 'final';
   }
 
@@ -540,6 +538,14 @@ export class PaymentsService {
         }
         throw conflict('REFERENCE_ALREADY_USED', 'This transaction reference has already been recorded');
       }
+      // Sent twice by the same customer. Someone else's claim with this code is no obstacle: it proves nothing.
+      const [mine] = await tx
+        .select()
+        .from(payments)
+        .where(and(eq(payments.customerId, sub.id), eq(payments.provider, provider), eq(payments.claimedReference, reference)))
+        .orderBy(desc(payments.createdAt))
+        .limit(1);
+      if (mine) return toPaymentDto(mine);
       if (input.invoiceId) {
         const [inv] = await tx.select({ id: invoices.id }).from(invoices).where(and(eq(invoices.id, input.invoiceId), eq(invoices.customerId, sub.id)));
         if (!inv) throw notFound('Invoice', 'INVOICE_NOT_FOUND');
@@ -554,7 +560,7 @@ export class PaymentsService {
           method: 'claim',
           status: 'pending_approval',
           amount: input.amount,
-          providerReceipt: reference,
+          claimedReference: reference,
           accountReference: sub.accountNumber,
           description: `${via ? `Paid via ${via}` : 'Customer payment claim'}${input.note ? `: ${input.note.slice(0, 120)}` : ''}`,
           paidAt: input.paidAt ? new Date(input.paidAt) : null,
@@ -567,6 +573,25 @@ export class PaymentsService {
     });
   }
 
+  /** The code is already on a payment, or the same customer's payment with it is waiting for approval. */
+  private async assertUnusedReference(tx: Tx, tenantId: string, customerId: string, provider: PaymentProvider, reference: string) {
+    const [dup] = await tx
+      .select({ id: payments.id })
+      .from(payments)
+      .where(
+        and(
+          eq(payments.tenantId, tenantId),
+          eq(payments.provider, provider),
+          or(
+            eq(payments.providerReceipt, reference),
+            and(eq(payments.claimedReference, reference), eq(payments.customerId, customerId), eq(payments.status, 'pending_approval')),
+          ),
+        ),
+      )
+      .limit(1);
+    if (dup) throw conflict('REFERENCE_ALREADY_USED', 'This transaction reference has already been recorded');
+  }
+
   /** Staff records a cash/bank/M-Pesa payment. It needs approval (owner may self-approve). */
   async recordManual(
     staff: StaffPrincipal,
@@ -576,13 +601,7 @@ export class PaymentsService {
       const [c] = await tx.select({ id: customers.id }).from(customers).where(and(eq(customers.id, input.customerId), isNull(customers.deletedAt)));
       if (!c) throw notFound('Customer', 'CUSTOMER_NOT_FOUND');
       const reference = input.reference?.trim().toUpperCase() || null;
-      if (reference) {
-        const [dup] = await tx
-          .select({ id: payments.id })
-          .from(payments)
-          .where(and(eq(payments.tenantId, staff.tenantId), eq(payments.provider, input.provider), eq(payments.providerReceipt, reference)));
-        if (dup) throw conflict('REFERENCE_ALREADY_USED', 'This transaction reference has already been recorded');
-      }
+      if (reference) await this.assertUnusedReference(tx, staff.tenantId, input.customerId, input.provider, reference);
       const [p] = await tx
         .insert(payments)
         .values({
@@ -592,7 +611,7 @@ export class PaymentsService {
           method: 'manual',
           status: 'pending_approval',
           amount: input.amount,
-          providerReceipt: reference,
+          claimedReference: reference,
           description: input.note?.slice(0, 200) || 'Manual payment',
           paidAt: input.paidAt ? new Date(input.paidAt) : new Date(),
           submittedByType: 'staff',
@@ -624,13 +643,7 @@ export class PaymentsService {
       const [c] = await tx.select({ id: customers.id }).from(customers).where(and(eq(customers.id, input.customerId), isNull(customers.deletedAt)));
       if (!c) throw notFound('Customer', 'CUSTOMER_NOT_FOUND');
       const reference = input.reference?.trim().toUpperCase() || null;
-      if (reference) {
-        const [dup] = await tx
-          .select({ id: payments.id })
-          .from(payments)
-          .where(and(eq(payments.tenantId, tenantId), eq(payments.provider, input.provider), eq(payments.providerReceipt, reference)));
-        if (dup) throw conflict('REFERENCE_ALREADY_USED', 'This transaction reference has already been recorded');
-      }
+      if (reference) await this.assertUnusedReference(tx, tenantId, input.customerId, input.provider, reference);
       const [p] = await tx
         .insert(payments)
         .values({
@@ -640,7 +653,7 @@ export class PaymentsService {
           method: 'manual',
           status: 'pending_approval',
           amount: input.amount,
-          providerReceipt: reference,
+          claimedReference: reference,
           idempotencyKey: idem,
           description: input.note?.slice(0, 200) || `Recorded through the API (${key.name})`,
           paidAt: input.paidAt ? new Date(input.paidAt) : new Date(),
@@ -650,7 +663,7 @@ export class PaymentsService {
         .returning();
       await this.ledger.event(tx, p, 'manual_recorded', 'pending_approval', { by: `api:${key.name}` });
       if (!credit) return { kind: 'recorded' as const, p };
-      const r = await this.ledger.confirm(tx, p.id, { amountReceived: input.amount, customerId: input.customerId });
+      const r = await this.ledger.confirm(tx, p.id, { amountReceived: input.amount, customerId: input.customerId, vouched: true });
       if (r.outcome !== 'credited') throw conflict('PAYMENT_NOT_CREDITABLE', r.outcome === 'not_creditable' ? r.reason : 'Already credited');
       return { kind: 'credited' as const, r };
     });
@@ -667,6 +680,7 @@ export class PaymentsService {
       const p = await this.ledger.lock(tx, paymentId);
       if (!p) throw notFound('Payment', 'PAYMENT_NOT_FOUND');
       if (p.status !== 'pending_approval') throw conflict('PAYMENT_NOT_PENDING', `Payment is ${p.status}`);
+      if (p.heldAgainstId) throw conflict('PAYMENT_HELD', 'This payment may be a repeat. Decide on it under Possible repeats');
       if (p.submittedByType === 'staff' && p.submittedById === staff.id && !staff.isOwner) {
         throw forbidden('A different staff member must approve a payment you recorded', 'MAKER_CHECKER');
       }
@@ -682,9 +696,11 @@ export class PaymentsService {
         approvedById: staff.id,
         raw: input.note ? { approvalNote: input.note } : undefined,
       });
-      if (r.outcome !== 'credited') throw conflict('PAYMENT_NOT_CREDITABLE', r.outcome === 'not_creditable' ? r.reason : 'Already credited');
+      if (r.outcome === 'not_creditable') throw conflict('PAYMENT_NOT_CREDITABLE', r.reason);
       return r;
     });
+    // After saving: a claim whose payment was already credited stays closed.
+    if (result.outcome !== 'credited') throw conflict('PAYMENT_ALREADY_RECORDED', 'This code is already on a credited payment. Nothing was credited again');
     await this.ledger.notifyCredited(result);
     return toPaymentDto(result.payment);
   }
@@ -694,6 +710,7 @@ export class PaymentsService {
       const p = await this.ledger.lock(tx, paymentId);
       if (!p) throw notFound('Payment', 'PAYMENT_NOT_FOUND');
       if (p.status !== 'pending_approval') throw conflict('PAYMENT_NOT_PENDING', `Payment is ${p.status}`);
+      if (p.heldAgainstId) throw conflict('PAYMENT_HELD', 'This money was received. Decide on it under Possible repeats');
       const [u] = await tx
         .update(payments)
         .set({ status: 'failed', failureReason: reason, approvedById: staff.id, approvedAt: new Date() })
@@ -712,6 +729,11 @@ export class PaymentsService {
       if (!p) throw notFound('Payment', 'PAYMENT_NOT_FOUND');
       if (principal.type === 'subscriber' && p.customerId !== principal.id) throw notFound('Payment', 'PAYMENT_NOT_FOUND');
       if (principal.type === 'staff' && !principal.permissions.has('payments.view')) throw forbidden('Missing permission payments.view', 'MISSING_PERMISSION');
+      if (principal.type === 'subscriber' && p.status === 'duplicate' && p.duplicateOfId) {
+        // The customer's money is on the other record: their payment screen should say it arrived.
+        const [first] = await tx.select({ creditedAt: payments.creditedAt, customerId: payments.customerId }).from(payments).where(eq(payments.id, p.duplicateOfId));
+        if (first?.creditedAt && first.customerId === principal.id) return toPaymentDto({ ...p, status: 'success' });
+      }
       return toPaymentDto(p);
     });
   }
@@ -720,30 +742,39 @@ export class PaymentsService {
     const conds: SQL[] = [];
     if (q.status) conds.push(eq(payments.status, q.status));
     if (q.method) conds.push(eq(payments.method, q.method as typeof payments.$inferSelect.method));
-    if (q.customerId) conds.push(eq(payments.customerId, q.customerId));
+    if (q.customerId) conds.push(heldBy(q.customerId, 'payments'));
     if (q.from) conds.push(gte(payments.createdAt, new Date(q.from)));
     if (q.to) conds.push(lte(payments.createdAt, new Date(q.to)));
     if (q.search) {
       const s = `%${q.search.trim()}%`;
-      conds.push(or(ilike(payments.providerReceipt, s), ilike(payments.accountReference, s), ilike(payments.phone, s), ilike(payments.payerName, s))!);
+      conds.push(or(ilike(payments.providerReceipt, s), ilike(payments.claimedReference, s), ilike(payments.accountReference, s), ilike(payments.phone, s), ilike(payments.payerName, s))!);
     }
     return conds.length ? and(...conds) : undefined;
   }
 
+  /** Each payment is shown with the customer who has its money now. */
   async list(q: ListPaymentsQuery) {
+    const paidFor = alias(customers, 'paid_for');
     return this.db.tx(async (tx) => {
       const where = this.filters(q);
       const [{ total }] = await tx.select({ total: sql<number>`count(*)::int` }).from(payments).where(where);
       const rows = await tx
-        .select({ p: payments, customerName: customers.fullName, accountNumber: customers.accountNumber })
+        .select({ p: payments, holderId: customers.id, customerName: customers.fullName, accountNumber: customers.accountNumber, paidForName: paidFor.fullName, paidForAccount: paidFor.accountNumber })
         .from(payments)
-        .leftJoin(customers, eq(customers.id, payments.customerId))
+        .leftJoin(customers, eq(customers.id, paymentHolder('payments')))
+        .leftJoin(paidFor, eq(paidFor.id, payments.customerId))
         .where(where)
         .orderBy(desc(payments.createdAt))
         .limit(q.limit)
         .offset(offsetOf(q));
       return paged(
-        rows.map((r) => ({ ...toPaymentDto(r.p), customerName: r.customerName, customerAccountNumber: r.accountNumber })),
+        rows.map((r) => ({
+          ...toPaymentDto(r.p),
+          customerId: r.holderId ?? r.p.customerId,
+          customerName: r.customerName,
+          customerAccountNumber: r.accountNumber,
+          movedFrom: r.holderId && r.p.customerId && r.holderId !== r.p.customerId ? { name: r.paidForName, accountNumber: r.paidForAccount } : null,
+        })),
         total,
         q,
       );
@@ -765,7 +796,7 @@ export class PaymentsService {
       ];
       if (q.search) {
         const s = `%${q.search.trim()}%`;
-        conds.push(or(ilike(payments.providerReceipt, s), ilike(payments.accountReference, s), ilike(payments.phone, s), ilike(payments.payerName, s))!);
+        conds.push(or(ilike(payments.providerReceipt, s), ilike(payments.claimedReference, s), ilike(payments.accountReference, s), ilike(payments.phone, s), ilike(payments.payerName, s))!);
       }
       const where = and(...conds);
       const [{ total }] = await tx.select({ total: sql<number>`count(*)::int` }).from(payments).where(where);
@@ -786,10 +817,11 @@ export class PaymentsService {
 
   async listForCustomer(customerId: string, q: { page: number; limit: number }) {
     return this.db.tx(async (tx) => {
-      const where = and(eq(payments.customerId, customerId), inArray(payments.status, ['pending', 'processing', 'pending_approval', 'success', 'failed', 'cancelled', 'expired', 'reversed']));
+      const where = and(heldBy(customerId, 'payments'), inArray(payments.status, ['pending', 'processing', 'pending_approval', 'success', 'failed', 'cancelled', 'expired', 'reversed']));
       const [{ total }] = await tx.select({ total: sql<number>`count(*)::int` }).from(payments).where(where);
       const rows = await tx.select().from(payments).where(where).orderBy(desc(payments.createdAt)).limit(q.limit).offset(offsetOf(q));
-      return paged(rows.map((p) => toPaymentDto(p)), total, q);
+      // Money moved here was paid by, or for, somebody else: their number and name stay private.
+      return paged(rows.map((p) => (p.customerId === customerId ? toPaymentDto(p) : { ...toPaymentDto(p), customerId, phone: null, payerName: null, accountReference: null })), total, q);
     });
   }
 
@@ -798,13 +830,13 @@ export class PaymentsService {
       const rows = await tx
         .select({ p: payments, customerName: customers.fullName, accountNumber: customers.accountNumber })
         .from(payments)
-        .leftJoin(customers, eq(customers.id, payments.customerId))
+        .leftJoin(customers, eq(customers.id, paymentHolder('payments')))
         .where(this.filters(q))
         .orderBy(desc(payments.createdAt))
         .limit(50_000);
-      const header = ['created_at', 'paid_at', 'status', 'method', 'provider', 'receipt', 'amount', 'amount_received', 'account', 'customer', 'phone', 'description'];
+      const header = ['created_at', 'paid_at', 'status', 'method', 'provider', 'receipt', 'amount', 'amount_received', 'account', 'customer', 'phone', 'description', 'claimed_code', 'amount_exact'];
       const lines = rows.map(({ p, customerName, accountNumber }) =>
-        csvRow([p.createdAt.toISOString(), p.paidAt?.toISOString(), p.status, p.method, p.provider, p.providerReceipt, p.amount, p.amountReceived, accountNumber ?? p.accountReference, customerName, p.phone, p.description]),
+        csvRow([p.createdAt.toISOString(), p.paidAt?.toISOString(), p.status, p.method, p.provider, p.providerReceipt, p.amount, p.amountReceived, accountNumber ?? p.accountReference, customerName, p.phone, p.description, p.claimedReference, p.amountReceivedCents === null ? null : p.amountReceivedCents / 100]),
       );
       return [header.join(','), ...lines].join('\n');
     });

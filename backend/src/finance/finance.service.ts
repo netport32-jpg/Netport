@@ -106,6 +106,59 @@ const expenseDto = (e: ExpenseRow) => ({
 export class FinanceService {
   constructor(private readonly db: DatabaseService) {}
 
+  // ---------------------------------------------------------------- repeated payments
+
+  /**
+   * Repeats that were recorded as successful before NetPort had a status for them, and by how much
+   * they made income look larger. Reads only: every balance was and stays right, because a repeat
+   * was never credited.
+   */
+  async paymentDuplicates(q: PageQuery) {
+    return this.db.tx(async (tx) => {
+      const old = sql`p.tenant_id = app_current_tenant() and p.status = 'success' and p.raw ? 'duplicateOf'`;
+      const [sum] = (
+        await tx.execute<{ n: number; kes: number; now: number }>(sql`
+          select count(*)::int as n, coalesce(sum(coalesce(p.amount_received, p.amount)), 0)::int as kes,
+            (select count(*)::int from payments d where d.tenant_id = app_current_tenant() and d.status = 'duplicate') as now
+          from payments p where ${old}`)
+      ).rows;
+      const months = (
+        await tx.execute<{ month: string; count: number; overstated: number }>(sql`
+          select to_char(coalesce(p.paid_at, p.created_at) at time zone 'Africa/Nairobi', 'YYYY-MM') as month, count(*)::int as count,
+            sum(coalesce(p.amount_received, p.amount))::int as overstated
+          from payments p where ${old} group by 1 order by 1 desc limit 36`)
+      ).rows;
+      const rows = (
+        await tx.execute<Record<string, unknown>>(sql`
+          select p.id, coalesce(p.amount_received, p.amount) as amount, coalesce(p.paid_at, p.created_at) as paid_at, p.raw->>'receipt' as code,
+            f.id as first_id, f.paid_at as first_paid_at, c.id as customer_id, c.full_name as customer, c.account_number as account
+          from payments p left join payments f on f.id = (p.raw->>'duplicateOf')::uuid left join customers c on c.id = p.customer_id
+          where ${old} order by 3 desc limit ${q.limit} offset ${offsetOf(q)}`)
+      ).rows;
+      return {
+        ...paged(
+          rows.map((r) => ({
+            paymentId: r.id as string,
+            firstPaymentId: (r.first_id as string) ?? null,
+            code: (r.code as string) ?? null,
+            amount: Number(r.amount),
+            paidAt: new Date(r.paid_at as string).toISOString(),
+            customerId: (r.customer_id as string) ?? null,
+            customerName: (r.customer as string) ?? null,
+            customerAccountNumber: (r.account as string) ?? null,
+          })),
+          sum.n,
+          q,
+        ),
+        /** KES counted twice in income reports before this repair. */
+        overstated: sum.kes,
+        /** Repeats recorded since, which were never counted. */
+        recordedSince: sum.now,
+        months,
+      };
+    });
+  }
+
   // ---------------------------------------------------------------- tax settings
 
   taxSettings(): Promise<TaxSettings> {

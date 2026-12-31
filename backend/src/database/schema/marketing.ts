@@ -2,7 +2,7 @@ import { sql } from 'drizzle-orm';
 import { boolean, index, integer, jsonb, pgTable, text, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { createdAt, pk, ts, updatedAt } from './_common';
 import { tenants } from './platform';
-import { customers, invoices, payments, plans } from './billing';
+import { customerCredits, customers, invoices, payments, plans } from './billing';
 import { staffUsers } from './tenancy';
 
 const tenantRef = () =>
@@ -139,10 +139,17 @@ export const referralRewards = pgTable(
     voucherId: uuid('voucher_id'),
     status: text('status').$type<'pending' | 'available' | 'consumed' | 'expired' | 'revoked'>().notNull().default('available'),
     expiresAt: ts('expires_at'),
+    /** When it was really given; null = promised, not given yet. */
+    givenAt: ts('given_at'),
+    /** The line in the customer's credit ledger (credit rewards). */
+    creditId: uuid('credit_id').references(() => customerCredits.id, { onDelete: 'set null' }),
     createdAt: createdAt(),
   },
   (t) => [
-    index('referral_rewards_customer_id_fk_idx').on(t.customerId),uniqueIndex('referral_rewards_referral_uq').on(t.referralId)],
+    index('referral_rewards_credit_id_fk_idx').on(t.creditId),
+    index('referral_rewards_customer_id_fk_idx').on(t.customerId),
+    uniqueIndex('referral_rewards_referral_uq').on(t.referralId),
+  ],
 );
 
 /**

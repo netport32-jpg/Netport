@@ -186,7 +186,9 @@ export class MeController {
     return {
       accountNumber: sub.accountNumber,
       amountDue: money.due,
-      creditBalance: Math.max(0, money.credit),
+      // What is left for a package after older debts; below zero when they owe. The pay screen takes
+      // it off the package price, so it shows exactly what the prompt will ask for.
+      creditBalance: money.available,
       mpesa: account
         ? {
             type: account.type,

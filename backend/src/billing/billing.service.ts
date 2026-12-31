@@ -1,4 +1,5 @@
 import { resumedExpiry } from './pause.rules';
+import { ACTIVE_CUSTOMER, staffMustLift } from './suspension';
 import { Injectable } from '@nestjs/common';
 import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import type { Tx } from '../database/database.service';
@@ -49,6 +50,8 @@ const DAY = 86_400_000;
 /**
  * Money rules (owner decision 3):
  *  - every confirmed payment is posted to the customer's credit ledger;
+ *  - money goes to debts without a package first, then the oldest invoice, then the next period
+ *    of a customer who is offline; the rest stays as credit;
  *  - an open invoice is settled only when the balance covers it in full;
  *  - settling an invoice is the only thing that extends service;
  *  - partial payments and overpayments remain as credit.
@@ -71,15 +74,50 @@ export class BillingService {
       .select()
       .from(invoices)
       .where(and(eq(invoices.customerId, customerId), eq(invoices.status, 'open')))
-      .orderBy(asc(invoices.createdAt));
+      .orderBy(sql`${invoices.planId} is not null`, asc(invoices.createdAt));
   }
 
-  /** Amount the customer must still pay (open invoices minus credit), never negative. */
-  async amountDue(tx: Tx, customerId: string): Promise<{ openTotal: number; credit: number; due: number }> {
+  /**
+   * Amount the customer must still pay (open invoices minus credit), never negative.
+   * `available` is the credit left for a package after debts without one; below zero when they owe.
+   */
+  async amountDue(tx: Tx, customerId: string): Promise<{ openTotal: number; credit: number; due: number; available: number }> {
     const open = await this.openInvoices(tx, customerId);
     const openTotal = open.reduce((s, i) => s + i.amount, 0);
     const credit = await this.balance(tx, customerId);
-    return { openTotal, credit, due: Math.max(0, openTotal - credit) };
+    const available = credit - open.filter((i) => !i.planId).reduce((s, i) => s + i.amount, 0);
+    return { openTotal, credit, due: Math.max(0, openTotal - credit), available };
+  }
+
+  /**
+   * What must be paid now for `invoice` to be settled: everything `settle` pays before it is
+   * included. An upgrade priced for a period that is over comes back at its full price.
+   */
+  async toPay(tx: Tx, customerId: string, invoice: InvoiceRow): Promise<{ invoice: InvoiceRow; amount: number }> {
+    const inv = (await this.repriceLapsedUpgrade(tx, invoice)) ?? invoice;
+    const open = await this.openInvoices(tx, customerId);
+    const upTo = open.slice(0, open.findIndex((i) => i.id === inv.id) + 1).reduce((s, i) => s + i.amount, 0);
+    const amount = Math.max(0, upTo - (await this.balance(tx, customerId)));
+    if (amount === 0) {
+      const [c] = await tx.select().from(customers).where(eq(customers.id, customerId));
+      if (c && staffMustLift(c)) throw conflict('ACCOUNT_SUSPENDED', 'This account is suspended. Its credit is used when staff lift the suspension.');
+    }
+    return { invoice: inv, amount };
+  }
+
+  /**
+   * An upgrade invoice asks only for the price difference until the period ends. Once that period
+   * is over there is nothing left to upgrade, so it is replaced by the package at its full price.
+   * Null when it still holds, or when the package can no longer be bought.
+   */
+  async repriceLapsedUpgrade(tx: Tx, inv: InvoiceRow, now = new Date()): Promise<InvoiceRow | null> {
+    if (inv.changeMode !== 'upgrade_now' || inv.status !== 'open' || !inv.planId || !inv.subscriptionId) return null;
+    const [sub] = await tx.select().from(subscriptions).where(eq(subscriptions.id, inv.subscriptionId));
+    if (!sub || sub.status === 'paused' || (sub.expiresAt && sub.expiresAt > now)) return null;
+    const [plan] = await tx.select({ id: plans.id }).from(plans).where(and(eq(plans.id, inv.planId), isNull(plans.deletedAt), eq(plans.isActive, true)));
+    const booked = await this.bookedChange(tx, sub.id);
+    if (!plan || (booked && booked.toPlanId !== plan.id)) return null;
+    return this.ensureInvoiceForPlan(tx, { tenantId: inv.tenantId, customerId: inv.customerId, planId: plan.id });
   }
 
   async nextInvoiceNumber(tx: Tx, tenantId: string): Promise<string> {
@@ -397,43 +435,99 @@ export class BillingService {
 
   // ---------------- Settlement ----------------
 
-  /** Apply credit to open invoices oldest-first, fully paying each one the balance covers. */
-  async settle(tx: Tx, tenantId: string, customerId: string): Promise<SettlementResult> {
+  /**
+   * Apply credit to open invoices in order, fully paying each one the balance covers, then buy the
+   * next period for a customer who is offline. `nextPeriod`: credit typed by staff does not end a
+   * pause by itself ('unless_paused'), and choosing a package must not buy another one ('never').
+   */
+  async settle(tx: Tx, tenantId: string, customerId: string, opts: { nextPeriod?: 'unless_paused' | 'never' } = {}): Promise<SettlementResult> {
     // Serialise settlement per customer.
-    await tx.execute(sql`select id from ${customers} where ${customers.id} = ${customerId} for update`);
-    const result: SettlementResult = { paidInvoiceIds: [], extended: false, restoredAccess: false, balanceAfter: 0 };
-    let balance = await this.balance(tx, customerId);
+    const [c] = await tx.select().from(customers).where(eq(customers.id, customerId)).for('no key update');
+    const result: SettlementResult = { paidInvoiceIds: [], extended: false, restoredAccess: false, balanceAfter: await this.balance(tx, customerId) };
+    // Deleted, or suspended for something money does not settle: it waits as credit.
+    if (!c || c.deletedAt || staffMustLift(c)) return result;
+
     for (const inv of await this.openInvoices(tx, customerId)) {
-      if (balance < inv.amount) break;
-      if (inv.amount > 0) {
-        await tx.insert(customerCredits).values({
-          tenantId,
-          customerId,
-          amount: -inv.amount,
-          kind: 'invoice_settlement',
-          invoiceId: inv.id,
-          note: `Settled ${inv.number}`,
-        });
-      }
-      const [paid] = await tx
-        .update(invoices)
-        .set({ status: 'paid', paidAt: new Date() })
-        .where(and(eq(invoices.id, inv.id), eq(invoices.status, 'open')))
-        .returning();
-      if (!paid) continue;
-      balance -= inv.amount;
-      result.paidInvoiceIds.push(inv.id);
-      if (inv.voucherRedemptionId) {
-        await tx.update(voucherRedemptions).set({ status: 'applied' }).where(eq(voucherRedemptions.id, inv.voucherRedemptionId));
-      }
-      if (inv.planId && inv.subscriptionId) {
-        const restored = await this.extendSubscription(tx, paid);
-        result.extended = true;
-        result.restoredAccess ||= restored;
-      }
+      if (!(await this.payInvoice(tx, inv, result))) break;
     }
-    result.balanceAfter = balance;
+    if (!result.extended && opts.nextPeriod !== 'never') {
+      const next = await this.nextPeriodInvoice(tx, customerId, result.balanceAfter, opts.nextPeriod === 'unless_paused');
+      if (next) await this.payInvoice(tx, next, result);
+    }
+    if (!result.extended && c.status === 'suspended') result.restoredAccess = await this.liftPaidDebt(tx, tenantId, customerId, result);
     return result;
+  }
+
+  /** Pays one invoice from the balance and applies what it buys. False when the balance is too low. */
+  private async payInvoice(tx: Tx, open: InvoiceRow, result: SettlementResult): Promise<boolean> {
+    let inv = open;
+    if (inv.changeMode === 'upgrade_now') {
+      // Enough for the whole package: buy that. Otherwise the difference still buys what it is worth.
+      const [plan] = await tx.select({ price: plans.price }).from(plans).where(eq(plans.id, inv.planId!));
+      if (plan && result.balanceAfter >= plan.price) inv = (await this.repriceLapsedUpgrade(tx, inv)) ?? inv;
+    }
+    if (result.balanceAfter < inv.amount) return false;
+    const [paid] = await tx
+      .update(invoices)
+      .set({ status: 'paid', paidAt: new Date() })
+      .where(and(eq(invoices.id, inv.id), eq(invoices.status, 'open')))
+      .returning();
+    if (!paid) return true;
+    if (inv.amount > 0) {
+      await tx.insert(customerCredits).values({
+        tenantId: inv.tenantId,
+        customerId: inv.customerId,
+        amount: -inv.amount,
+        kind: 'invoice_settlement',
+        invoiceId: inv.id,
+        note: `Settled ${inv.number}`,
+      });
+    }
+    result.balanceAfter -= inv.amount;
+    result.paidInvoiceIds.push(inv.id);
+    if (inv.voucherRedemptionId) {
+      await tx.update(voucherRedemptions).set({ status: 'applied' }).where(eq(voucherRedemptions.id, inv.voucherRedemptionId));
+    }
+    if (inv.planId && inv.subscriptionId) {
+      const restored = await this.extendSubscription(tx, paid);
+      result.extended = true;
+      result.restoredAccess ||= restored;
+    }
+    return true;
+  }
+
+  /**
+   * An offline customer whose money covers their package gets it, even when no invoice was waiting
+   * or a dearer package was chosen but not covered (they can still upgrade for the difference).
+   * Home packages only: a hotspot package would start running while nobody uses it.
+   */
+  private async nextPeriodInvoice(tx: Tx, customerId: string, balance: number, keepPause: boolean): Promise<InvoiceRow | null> {
+    if (balance <= 0) return null;
+    const [row] = await tx.select({ sub: subscriptions, plan: plans }).from(subscriptions).innerJoin(plans, eq(plans.id, subscriptions.planId)).where(eq(subscriptions.customerId, customerId));
+    if (!row?.sub.expiresAt || row.plan.kind === 'hotspot' || row.plan.price <= 0 || balance < row.plan.price) return null;
+    const { status, expiresAt } = row.sub;
+    const offline = status === 'suspended' || (status === 'paused' && !keepPause) || ((status === 'active' || status === 'expired') && expiresAt <= new Date());
+    if (!offline) return null;
+    const open = await this.openInvoices(tx, customerId);
+    // An unpaid debt comes first; an invoice for this same package was already refused above.
+    if (open.some((i) => !i.planId || i.planId === row.plan.id)) return null;
+    for (const inv of open) await this.voidInvoice(tx, inv.id);
+    return this.createRenewalInvoice(tx, row.sub);
+  }
+
+  /** Suspended for debt with paid days left: reconnected once nothing that is due stays unpaid. */
+  private async liftPaidDebt(tx: Tx, tenantId: string, customerId: string, result: SettlementResult): Promise<boolean> {
+    const now = new Date();
+    const [sub] = await tx.select().from(subscriptions).where(eq(subscriptions.customerId, customerId)).for('update');
+    if (sub?.status !== 'suspended' || !sub.expiresAt || sub.expiresAt <= now || result.balanceAfter < 0) return false;
+    if ((await this.openInvoices(tx, customerId)).some((i) => i.dueAt <= now)) return false;
+    const [last] = await tx.select().from(customerCredits).where(eq(customerCredits.customerId, customerId)).orderBy(desc(customerCredits.createdAt)).limit(1);
+    // A small payment that settled nothing is not "enough": NetPort cannot see what it was for.
+    if (!result.paidInvoiceIds.length && !(last && result.balanceAfter - last.amount < 0)) return false;
+    await tx.update(customers).set(ACTIVE_CUSTOMER).where(eq(customers.id, customerId));
+    await tx.update(subscriptions).set({ status: 'active' }).where(eq(subscriptions.id, sub.id));
+    await this.access.queueCustomerAccess(tx, tenantId, customerId, 'restore', `debt:${result.paidInvoiceIds.at(-1) ?? last.id}`, { type: 'system' });
+    return true;
   }
 
   /**
@@ -458,7 +552,10 @@ export class BillingService {
         .set({ endedAt: now, endedBy: 'payment' })
         .where(and(eq(subscriptionPauses.subscriptionId, locked.id), isNull(subscriptionPauses.endedAt)));
     }
-    const wasLive = sub.status === 'active' && !!sub.expiresAt && sub.expiresAt > now;
+    // Paid days left count even while suspended; whether the router must be told is a separate question.
+    const wasLive = (sub.status === 'active' || sub.status === 'suspended') && !!sub.expiresAt && sub.expiresAt > now;
+    const [customer] = await tx.select({ status: customers.status }).from(customers).where(eq(customers.id, inv.customerId));
+    const wasOnline = locked.status === 'active' && wasLive && customer?.status !== 'suspended';
     const targetPlanId = inv.planId ?? sub.planId;
     const mode = inv.changeMode ?? (wasLive ? 'renewal' : 'start_now');
     const base = { status: 'active' as const, startedAt: sub.startedAt ?? now, lastRenewedAt: now, lastReminderAt: null };
@@ -487,8 +584,9 @@ export class BillingService {
       // New full period from now; the unused value was credited on the invoice.
       await tx.update(subscriptions).set({ ...base, planId: targetPlanId, expiresAt: addInvoicePeriod(now, inv) }).where(eq(subscriptions.id, sub.id));
       profileChanged = targetPlanId !== sub.planId;
-    } else if (mode === 'scheduled' && wasLive && targetPlanId !== sub.planId) {
-      // Paid period is appended; the package switches when the current period ends.
+    } else if ((mode === 'scheduled' || mode === 'start_now') && wasLive && targetPlanId !== sub.planId && !(await this.bookedChange(tx, sub.id))) {
+      // Paid period is appended; the package switches when the current period ends. The same for a
+      // package chosen while offline when days were given since: neither is lost.
       await tx.update(subscriptions).set({ ...base, expiresAt: addInvoicePeriod(sub.expiresAt!, inv) }).where(eq(subscriptions.id, sub.id));
       await record('scheduled', 'scheduled', sub.expiresAt!);
     } else if (wasLive) {
@@ -500,21 +598,29 @@ export class BillingService {
         .update(subscriptionChanges)
         .set({ status: 'cancelled', cancelledAt: now, note: 'Superseded: service restarted on a new purchase' })
         .where(and(eq(subscriptionChanges.subscriptionId, sub.id), eq(subscriptionChanges.status, 'scheduled')));
-      await tx.update(subscriptions).set({ ...base, planId: targetPlanId, expiresAt: addInvoicePeriod(now, inv) }).where(eq(subscriptions.id, sub.id));
+      const expiresAt = mode === 'upgrade_now' ? await this.timeWorth(tx, targetPlanId, inv.subtotal, now) : addInvoicePeriod(now, inv);
+      await tx.update(subscriptions).set({ ...base, planId: targetPlanId, expiresAt }).where(eq(subscriptions.id, sub.id));
       profileChanged = targetPlanId !== sub.planId;
     }
     if (profileChanged && sub.expiresAt) await record(mode, 'applied', now);
 
-    const [c] = await tx.update(customers).set({ status: 'active' }).where(eq(customers.id, inv.customerId)).returning({ id: customers.id });
+    const [c] = await tx.update(customers).set(ACTIVE_CUSTOMER).where(eq(customers.id, inv.customerId)).returning({ id: customers.id });
     if (!c) return false;
     if (profileChanged && wasLive) {
       await this.access.queueCustomerProfile(tx, inv.tenantId, inv.customerId, `inv:${inv.id}`, { type: 'system' });
     }
-    if (!wasLive) {
+    if (!wasOnline) {
       await this.access.queueCustomerAccess(tx, inv.tenantId, inv.customerId, 'restore', `inv:${inv.id}`, { type: 'system' });
       return true;
     }
     return false;
+  }
+
+  /** End of the part of a period that `amount` pays for at the package's price, from `from`. */
+  private async timeWorth(tx: Tx, planId: string, amount: number, from: Date): Promise<Date> {
+    const [plan] = await tx.select().from(plans).where(eq(plans.id, planId));
+    const full = addValidity(from, validityOf(plan)).getTime() - from.getTime();
+    return new Date(from.getTime() + (plan.price > 0 ? Math.floor(full * Math.min(1, amount / plan.price)) : full));
   }
 
   /** Switches a booked change whose period has started. Idempotent; safe to run every tick. */
@@ -538,7 +644,7 @@ export class BillingService {
    * customer's credit (the money stays with the ISP as prepaid balance, never lost).
    */
   async cancelScheduledChange(tx: Tx, tenantId: string, customerId: string, note: string): Promise<{ refunded: number }> {
-    await tx.execute(sql`select id from ${customers} where ${customers.id} = ${customerId} for update`);
+    await tx.execute(sql`select id from ${customers} where ${customers.id} = ${customerId} for no key update`);
     const [sub] = await tx.select().from(subscriptions).where(eq(subscriptions.customerId, customerId)).for('update');
     const change = sub ? await this.bookedChange(tx, sub.id) : null;
     if (!sub || !change) throw badRequest('NO_PLAN_CHANGE', 'There is no booked plan change to cancel.');

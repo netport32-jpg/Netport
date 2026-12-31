@@ -322,6 +322,8 @@ describe('SaaS operations (e2e)', () => {
       expect((await get()).notes.filter((n: { isNew: boolean; date: string }) => n.isNew && isOut(n))).toEqual([]);
 
       const news = ctx.app.get(WhatsNewService);
+      // Other test files share this database and may have switched it on for their ISPs.
+      await ctx.admin.query('update tenant_settings set whats_new_digest = false where tenant_id <> $1', [a.tenantId]);
       await ctx.http().put('/whats-new/digest').set(auth(a.ownerToken)).send({ enabled: true }).expect(200);
       expect(await news.sendDigests(new Date('2027-01-10T09:00:00Z'))).toBe(0);
       expect(await news.sendDigests(new Date('2027-01-01T05:00:00Z'))).toBe(0); // 08:00 in Nairobi

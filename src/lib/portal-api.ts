@@ -159,7 +159,11 @@ export interface MyReferralReward {
   rewardValue: number;
   rewardDescription: string;
   voucherId: string | null;
+  /** The customer's own code, for a discount or voucher reward. */
+  voucherCode: string | null;
   status: ReferralRewardStatus;
+  /** Null = earned, but the ISP has not given it yet. */
+  givenAt: string | null;
   expiresAt: string | null;
   createdAt: string;
 }

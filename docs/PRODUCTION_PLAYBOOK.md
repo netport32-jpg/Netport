@@ -68,7 +68,7 @@ After a region loses power, everyone logs in again at once: 50,000 customers nee
 
 | Signal | Act when |
 | --- | --- |
-| `/health` and `/ready` from outside | 2 failures in a row |
+| `/ready` from outside ([ALERTS.md](./ALERTS.md)) | 2 failures in a row |
 | `mpesa_callbacks` still `received` or `error` after 10 minutes | Any |
 | No successful payment for an ISP in its busy hours | 60 minutes |
 | Database connections, CPU, storage | 70% |
@@ -83,7 +83,7 @@ After a region loses power, everyone logs in again at once: 50,000 customers nee
 ## Known gaps, most important first
 
 1. Pull Transactions API, for direct Paybill payments made while the API is down.
-2. Error tracking and outside monitoring.
+2. The accounts for outside monitoring and error tracking ([ALERTS.md](./ALERTS.md)). The app is ready for both.
 3. A pilot on real routers with real M-Pesa, including unplugging the hub and stopping the API on purpose.
 4. Independent penetration test; data protection registration.
 5. Staff lists count all matching rows on each page (about 0.2 s for the 50,000-customer ISP). Change to "next page" loading before ISPs reach several hundred thousand.

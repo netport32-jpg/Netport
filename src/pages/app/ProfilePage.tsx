@@ -10,11 +10,11 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import { ThemePreferenceControl } from "@/components/theme/ThemeToggle";
 import { useAuth } from "@/stores/auth";
 import { useBranding } from "@/hooks/use-branding";
-import { changePassword, errorMessage, getMe, updateMe } from "@/lib/api";
+import { changePassword, errorMessage, getMe, logout, updateMe } from "@/lib/api";
 import { toast } from "@/hooks/use-toast";
 
 export default function ProfilePage() {
-  const { session, logout } = useAuth();
+  const session = useAuth((s) => s.session);
   const { branding, flag, legal } = useBranding();
   const navigate = useNavigate();
 
@@ -61,8 +61,8 @@ export default function ProfilePage() {
 
   if (!session) return null;
 
-  const onLogout = () => {
-    logout();
+  const onLogout = async () => {
+    await logout();
     navigate("/auth/login", { replace: true });
   };
 

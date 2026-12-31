@@ -24,7 +24,9 @@ export type PaymentStatus =
   | "failed"
   | "cancelled"
   | "expired"
-  | "reversed";
+  | "reversed"
+  /** The same money as another payment; never credited. */
+  | "duplicate";
 
 export type TicketStatus = "open" | "in_progress" | "resolved" | "closed";
 export type TicketPriority = "low" | "normal" | "high" | "urgent";
@@ -164,6 +166,9 @@ export interface CustomerKyc {
   verifiedAt: ISODate | null;
 }
 
+/** Why staff suspended a customer: only "non_payment" is lifted by paying. */
+export type SuspensionReason = "non_payment" | "abuse" | "other";
+
 export interface Customer {
   id: UUID;
   ispId: UUID;
@@ -173,6 +178,8 @@ export interface Customer {
   accountNumber: string;
   avatarUrl?: string;
   status: AccountStatus;
+  /** Staff views only, while suspended; a null reason was never recorded. */
+  suspension?: { reason: SuspensionReason | null; note: string | null; at: ISODate | null } | null;
   address?: string | null;
   area?: string | null;
   notes?: string | null;
@@ -328,8 +335,15 @@ export interface Payment {
   provider: PaymentProvider;
   method: PaymentMethod;
   status: PaymentStatus;
+  /** Exact amount when it was not a whole number of shillings. */
+  amountReceivedExact?: number | null;
   /** M-Pesa receipt or bank reference. */
   providerRef: string | null;
+  /** A code someone typed; not confirmed by the provider. */
+  claimedRef?: string | null;
+  duplicateOfId?: string | null;
+  /** Waiting for staff: may be the same money as this payment. */
+  heldAgainstId?: string | null;
   phone: string | null;
   accountReference: string | null;
   payerName: string | null;

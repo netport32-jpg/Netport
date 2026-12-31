@@ -1,5 +1,5 @@
 const createRedis = jest.fn(() => ({ quit: jest.fn().mockResolvedValue('OK') }));
-jest.mock('../infra/redis', () => ({ createRedis, closeRedis: jest.fn() }));
+jest.mock('../infra/redis', () => ({ createRedis, closeRedis: jest.fn(), getRedis: () => null }));
 const queues: { close: jest.Mock; upsertJobScheduler: jest.Mock }[] = [];
 const workers: unknown[] = [];
 jest.mock('bullmq', () => ({

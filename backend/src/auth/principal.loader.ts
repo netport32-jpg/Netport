@@ -42,7 +42,7 @@ export class PrincipalLoader {
 
   private async liveSession(tx: Tx, claims: AccessClaims) {
     const [s] = await tx
-      .select({ id: sessions.id, revokedAt: sessions.revokedAt, expiresAt: sessions.expiresAt, stepUpAt: sessions.stepUpAt, supportGrantId: sessions.supportGrantId })
+      .select({ id: sessions.id, revokedAt: sessions.revokedAt, expiresAt: sessions.expiresAt, stepUpAt: sessions.stepUpAt, supportGrantId: sessions.supportGrantId, lastUsedAt: sessions.lastUsedAt })
       .from(sessions)
       .where(and(eq(sessions.id, claims.sid), eq(sessions.principalId, claims.sub)))
       .limit(1);
@@ -51,8 +51,20 @@ export class PrincipalLoader {
   }
 
   async load(claims: AccessClaims): Promise<Principal> {
+    const firstUse = { yes: false };
+    const principal = await this.loadPrincipal(claims, firstUse);
+    // Shows that the renewed session reached its holder (SessionService.refresh relies on it). Once per session,
+    // in its own transaction so that no lock is held while the principal is read.
+    if (firstUse.yes) {
+      await this.db.asSystem((tx) => tx.update(sessions).set({ lastUsedAt: sql`now()` }).where(and(eq(sessions.id, claims.sid), isNull(sessions.lastUsedAt))));
+    }
+    return principal;
+  }
+
+  private async loadPrincipal(claims: AccessClaims, firstUse: { yes: boolean }): Promise<Principal> {
     if (claims.typ === 'platform_owner') {
       const s = await this.db.asSystem((tx) => this.liveSession(tx, claims));
+      firstUse.yes = !s.lastUsedAt;
       const [u] = await this.db.asSystem((tx) =>
         tx.select().from(platformUsers).where(eq(platformUsers.id, claims.sub)).limit(1),
       );
@@ -64,6 +76,7 @@ export class PrincipalLoader {
     const tenantId = claims.tid!;
     const loaded = await this.db.withTenant(tenantId, async (tx): Promise<Principal | { supportGrantId: string; sessionId: string; tenantStatus: TenantStatus }> => {
       const s = await this.liveSession(tx, claims);
+      firstUse.yes = !s.lastUsedAt;
       const [tenant] = await tx
         .select({ status: tenants.status, deletedAt: tenants.deletedAt })
         .from(tenants)

@@ -2,7 +2,7 @@ import { Body, Controller, Get, HttpCode, HttpException, Param, Post, Req, Res }
 import { Throttle } from '@nestjs/throttler';
 import { ClientThrottle } from '../common/throttle/client-throttle';
 import type { Request, Response } from 'express';
-import { REFRESH_COOKIE, cookieOptions, respondWithSession } from './session.cookie';
+import { REFRESH_COOKIE, dropSessionCookie, respondWithRenewal, respondWithSession } from './session.cookie';
 import { z } from 'zod';
 import { CurrentPrincipal, Principals, Public } from '../common/decorators';
 import type { Principal } from '../common/principal';
@@ -17,6 +17,8 @@ import { respondWithOutcome } from './sign-in.response';
 
 export { REFRESH_COOKIE, cookieOptions, respondWithSession } from './session.cookie';
 
+/** The session itself is over. Anything else (a fault, a renewal in another tab) must leave the cookie alone. */
+const SESSION_OVER = new Set(['INVALID_REFRESH_TOKEN', 'SESSION_REVOKED', 'SESSION_EXPIRED', 'ACCOUNT_DISABLED']);
 const errorCode = (err: unknown) => (err instanceof HttpException ? (err.getResponse() as { error?: string }).error : undefined);
 
 const otpRequestSchema = z.object({ identifier: z.string().trim().min(4).max(120) }).strict();
@@ -190,10 +192,9 @@ export class AuthController {
   async refresh(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
     const token = (req.cookies as Record<string, string> | undefined)?.[REFRESH_COOKIE];
     try {
-      return this.respond(res, await this.sessions.refresh(token, await this.tenants.slugOfOrigin(req.header('origin'))));
+      return respondWithRenewal(res, await this.sessions.refresh(token, await this.tenants.slugOfOrigin(req.header('origin'))));
     } catch (err) {
-      // The session is fine, only this page may not use it: leave it for its own address.
-      if (errorCode(err) !== 'WRONG_SITE') res.clearCookie(REFRESH_COOKIE, cookieOptions());
+      if (SESSION_OVER.has(errorCode(err) ?? '')) dropSessionCookie(res);
       throw err;
     }
   }
@@ -203,7 +204,7 @@ export class AuthController {
   @HttpCode(200)
   async logout(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
     const ended = await this.sessions.revokeByToken((req.cookies as Record<string, string> | undefined)?.[REFRESH_COOKIE], await this.tenants.slugOfOrigin(req.header('origin')));
-    if (ended) res.clearCookie(REFRESH_COOKIE, cookieOptions());
+    if (ended) dropSessionCookie(res, true);
     return { success: true };
   }
 

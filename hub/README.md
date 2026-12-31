@@ -5,9 +5,9 @@ It runs three things:
 
 | Part | What it does |
 | --- | --- |
-| **WireGuard `wg0`** | Encrypted tunnel from every router. Each router gets one `/32` from `ROUTER_TUNNEL_CIDR`; WireGuard binds that address to the router's key, so a router can only ever speak as itself. |
-| **FreeRADIUS** (`freeradius/`) | Routers ask it at every PPPoE/hotspot login. It asks the NetPort API (`/radius/*`), then checks the password itself (PAP / CHAP / MS-CHAPv2). Per-router secrets are looked up by tunnel address. |
-| **Control service** (`service/`) | Called by the NetPort API: adds/removes router peers, sends RADIUS disconnects (suspend / restore / plan change), and relays RouterOS REST calls into the tunnel. Stdlib-only Node. |
+| **WireGuard `wg0`** | Encrypted tunnel from every router. Each router gets one `/32` from `ROUTER_TUNNEL_CIDR`; WireGuard binds that address to the router's key. |
+| **FreeRADIUS** (`freeradius/`) | Routers ask it at every PPPoE/hotspot login. It asks the NetPort API (`/radius/*`), then checks the password itself (PAP / CHAP / MS-CHAPv2). Per-router secrets are looked up by tunnel address. It writes the address each packet really came from in `NetPort-Tunnel-IP` (own dictionary, so the field can't arrive in a packet, and any copy is removed first); the API compares it with what the router says. |
+| **Control service** (`service/`) | Called by the NetPort API: adds, checks and removes router keys, sends RADIUS disconnects (suspend / restore / plan change), and relays RouterOS REST calls into the tunnel. Stdlib-only Node. |
 
 ## Set up a hub (≈15 minutes)
 
@@ -59,7 +59,31 @@ Run the same steps on a VPS in another data centre, with `Address = 10.64.0.2/16
 
 - Let routers **ping the hub's tunnel address** (ICMP on `wg0`): that is how a router notices that no hub answers.
 - Routers set up before the second hub existed need the setup command re-run once to use it.
-- Every 5 minutes the API puts missing router peers back on each hub, so a rebuilt hub fills itself. It never removes peers it doesn't know: if a hub was down while a router was deleted, remove that peer by hand (`wg set wg0 peer <key> remove`). It can't log anyone in, because NetPort no longer knows the router.
+- Every 5 minutes, and once when the control service starts, a hub gets the whole router list, so a rebuilt hub fills itself. See the next part for what is removed.
+
+## Router keys
+
+| Call | What it does |
+| --- | --- |
+| `GET /hub/peers` | Read only: every key, its address and when it last connected. |
+| `POST /hub/peers` | Adds a router. |
+| `POST /hub/peers/probe` | Lets a new key connect without an address, to prove it. Nothing it sends is accepted. |
+| `DELETE /hub/peers` | Removes one key. |
+| `PUT /hub/peers` | NetPort's whole list, with a version, in parts. |
+
+- Only a list that arrived whole removes anything, and an older list than the last one is refused.
+- Keys that NetPort cancelled (blocked, replaced, router removed) go at once.
+- Keys NetPort does not know stay until a NetPort owner confirmed those very keys (`POST /platform/router-identity/hubs/<name>/confirm-removal`), or switched on automatic removal for that hub (`PUT /platform/router-identity/hubs/<name>`). Even then an empty list, or one that would remove more than 5% of the hub's keys, waits for a person.
+- `GET /platform/router-identity` shows each hub's keys against NetPort's, and what was removed in the last 30 days.
+
+## Updating
+
+The API and the hubs can be updated at different times; routers need nothing.
+
+1. **API first.** Every ISP starts on watch-only: nothing is refused, and an older hub keeps working.
+2. **Then one hub at a time**, FreeRADIUS and the control service together: `docker compose up -d --build`. Check a login before the next hub.
+3. **Watch for at least 7 days**, then switch an ISP to enforce (`PUT /platform/router-identity/isps/<id>`). NetPort refuses while anything is unexplained and says what.
+4. **Going back**: put every ISP on watch-only *before* an older hub version runs again, because it does not send the proof.
 
 ## Test locally
 

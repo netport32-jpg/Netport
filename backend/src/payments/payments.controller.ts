@@ -13,6 +13,7 @@ import { payments, tenantCollectionAccounts } from '../database/schema';
 import { PaymentsService } from './payments.service';
 import { StatementImportService } from './statement-import.service';
 import { ReversalsService } from './reversals.service';
+import { PaymentDecisionsService } from './payment-decisions.service';
 import { MpesaCallbacksService } from './mpesa/callbacks.service';
 import { toPaymentDto } from './payment.dto';
 
@@ -31,7 +32,7 @@ const initiateSchema = z
 
 const listSchema = zPageQuery
   .extend({
-    status: z.enum(['pending', 'processing', 'pending_approval', 'success', 'failed', 'cancelled', 'expired', 'reversed']).optional(),
+    status: z.enum(['pending', 'processing', 'pending_approval', 'success', 'failed', 'cancelled', 'expired', 'reversed', 'duplicate']).optional(),
     method: z.enum(['stk', 'c2b', 'claim', 'statement', 'manual', 'voucher', 'credit', 'checkout']).optional(),
     customerId: z.uuid().optional(),
     search: z.string().trim().max(60).optional(),
@@ -59,6 +60,10 @@ const approveSchema = z
   })
   .strict();
 
+const heldSchema = z.object({ decision: z.enum(['separate', 'same']), note: z.string().trim().max(300).optional() }).strict();
+const moveSchema = z
+  .object({ customerId: z.uuid(), reason: z.string().trim().min(3).max(300), fromCustomerId: z.uuid().optional() })
+  .strict();
 const reasonSchema = z.object({ reason: z.string().trim().min(3).max(300) }).strict();
 const importSchema = z
   .object({ csv: z.string().min(10).max(5_000_000), provider: z.enum(['mpesa', 'bank']).default('mpesa') })
@@ -74,6 +79,7 @@ export class PaymentsController {
     private readonly payments: PaymentsService,
     private readonly statements: StatementImportService,
     private readonly reversals: ReversalsService,
+    private readonly decisions: PaymentDecisionsService,
     private readonly callbacks: MpesaCallbacksService,
     private readonly db: DatabaseService,
   ) {}
@@ -101,6 +107,13 @@ export class PaymentsController {
   @Get('suspense')
   suspense(@Query(zBody(zPageQuery.extend({ search: z.string().trim().max(60).optional() }).strict())) q: { page: number; limit: number; search?: string }) {
     return this.payments.listSuspense(q);
+  }
+
+  /** Received but not credited, because an equal payment has no code yet. */
+  @RequirePermissions('payments.view')
+  @Get('held')
+  held(@Query(zBody(zPageQuery.strict())) q: { page: number; limit: number }) {
+    return this.decisions.listHeld(q);
   }
 
   @RequirePermissions('payments.view', 'payments.export')
@@ -176,6 +189,20 @@ export class PaymentsController {
   @Post(':id/reject')
   reject(@CurrentStaff() s: StaffPrincipal, @Param('id', ParseUUIDPipe) id: string, @Body(zBody(reasonSchema)) b: z.infer<typeof reasonSchema>) {
     return this.payments.reject(s, id, b.reason);
+  }
+
+  @RequirePermissions('payments.approve')
+  @Audit('payment.held_decide', 'payment')
+  @Post(':id/held')
+  decideHeld(@CurrentStaff() s: StaffPrincipal, @Param('id', ParseUUIDPipe) id: string, @Body(zBody(heldSchema)) b: z.infer<typeof heldSchema>) {
+    return this.decisions.decideHeld(s, id, b);
+  }
+
+  @RequirePermissions('payments.approve')
+  @Audit('payment.move', 'payment')
+  @Post(':id/move')
+  move(@CurrentStaff() s: StaffPrincipal, @Param('id', ParseUUIDPipe) id: string, @Body(zBody(moveSchema)) b: z.infer<typeof moveSchema>) {
+    return this.decisions.move(s, id, b);
   }
 
   @RequirePermissions('payments.refund')

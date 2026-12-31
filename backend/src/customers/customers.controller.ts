@@ -9,7 +9,7 @@ import { CustomersService } from './customers.service';
 import { eq } from 'drizzle-orm';
 import { notFound } from '../common/errors';
 import { DatabaseService } from '../database/database.service';
-import { customers } from '../database/schema';
+import { customers, SUSPENSION_REASONS } from '../database/schema';
 import { ConsentService } from '../messaging/consent.service';
 
 const customerSchema = z
@@ -40,7 +40,10 @@ const listSchema = zPageQuery
   })
   .strict();
 
-const statusSchema = z.object({ status: z.enum(['active', 'suspended']), reason: z.string().trim().max(200).optional() }).strict();
+/** `suspensionReason` is needed to suspend: only 'non_payment' is lifted by paying. `reason` is a free note. */
+const statusSchema = z
+  .object({ status: z.enum(['active', 'suspended']), reason: z.string().trim().max(200).optional(), suspensionReason: z.enum(SUSPENSION_REASONS).optional() })
+  .strict();
 const creditSchema = z
   .object({
     amount: z.coerce.number().int().min(-1_000_000).max(1_000_000).refine((v) => v !== 0, 'Amount cannot be zero'),
@@ -132,7 +135,7 @@ export class CustomersController {
   @Audit('customer.status', 'customer')
   @Patch(':id/status')
   setStatus(@CurrentStaff() s: StaffPrincipal, @Param('id', ParseUUIDPipe) id: string, @Body(zBody(statusSchema)) b: z.infer<typeof statusSchema>) {
-    return this.customers.setStatus(s, id, b.status, b.reason);
+    return this.customers.setStatus(s, id, b.status, b.reason, b.suspensionReason);
   }
 
   @RequirePermissions('customers.edit')

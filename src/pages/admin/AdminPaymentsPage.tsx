@@ -5,7 +5,7 @@ import { urlEnum } from "@/lib/format";
 import { useMutation, useQuery, useQueryClient, keepPreviousData } from "@tanstack/react-query";
 import {
   CheckCircle2, Download, Scale, AlertTriangle, FileSearch, ChevronLeft, ChevronRight,
-  RefreshCcw, Search, X, Ban, Banknote,
+  RefreshCcw, Search, X, Ban, Banknote, ArrowRightLeft,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -30,6 +30,9 @@ import {
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { CollectionsReport } from "@/components/admin/payments/CollectionsReport";
+import { DuplicatesReport } from "@/components/admin/payments/DuplicatesReport";
+import { HeldPayments } from "@/components/admin/payments/HeldPayments";
+import { MovePaymentDialog } from "@/components/admin/payments/MovePaymentDialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { adminApi, type AdminPayment, type ReversalRequest } from "@/lib/admin-api";
 import { errorMessage } from "@/lib/api";
@@ -64,6 +67,7 @@ export default function AdminPaymentsPage() {
   const [approveNote, setApproveNote] = useState("");
   const [refundTarget, setRefundTarget] = useState<AdminPayment | null>(null);
   const [refundReason, setRefundReason] = useState("");
+  const [moveTarget, setMoveTarget] = useState<AdminPayment | null>(null);
   const [rejectTarget, setRejectTarget] = useState<AdminPayment | null>(null);
   const [rejectReason, setRejectReason] = useState("");
 
@@ -93,11 +97,17 @@ export default function AdminPaymentsPage() {
     enabled: canRefund || canApprove,
   });
 
+  const { data: heldPage } = useQuery({
+    queryKey: ["admin", "payments", "held", "count"],
+    queryFn: () => adminApi.pageHeldPayments({ limit: 1 }),
+  });
+  const heldCount = heldPage?.meta.total ?? 0;
+
   const rows = data?.data ?? [];
   const meta = data?.meta;
   const pendingApproval = rows.filter(
     (p) =>
-      p.status === "pending_approval" ||
+      (p.status === "pending_approval" && !p.heldAgainstId) ||
       (p.status === "pending" && (p.method === "claim" || p.method === "manual")),
   );
 
@@ -134,7 +144,7 @@ export default function AdminPaymentsPage() {
     onSuccess: () => {
       toast({
         title: "Refund requested",
-        description: "A second staff member must approve before money moves. Logged in audit.",
+        description: "Another staff member must approve it. If you are the only one, you can approve it yourself.",
       });
       qc.invalidateQueries({ queryKey: ["admin", "payments"] });
       qc.invalidateQueries({ queryKey: ["admin", "reversals"] });
@@ -336,12 +346,26 @@ export default function AdminPaymentsPage() {
         <TabsList>
           <TabsTrigger value="ledger">Ledger</TabsTrigger>
           <TabsTrigger value="suspense">Suspense</TabsTrigger>
+          <TabsTrigger value="repeats">Possible repeats{heldCount > 0 ? ` (${heldCount})` : ""}</TabsTrigger>
           <TabsTrigger value="refunds">Refund queue</TabsTrigger>
           <TabsTrigger value="collections">Collections</TabsTrigger>
         </TabsList>
 
         <TabsContent value="collections" className="mt-4">
           <CollectionsReport />
+          {can("finance.view") && (
+            <div className="mt-6">
+              <DuplicatesReport />
+            </div>
+          )}
+        </TabsContent>
+
+        <TabsContent value="repeats" className="space-y-4">
+          <p className="text-sm text-muted-foreground">
+            The same customer paid the same amount twice within a day, and the first payment has no code yet. Check your M-Pesa
+            statement, then say if it is one payment or two.
+          </p>
+          <HeldPayments canDecide={canApprove} />
         </TabsContent>
 
         <TabsContent value="ledger" className="space-y-4">
@@ -373,6 +397,7 @@ export default function AdminPaymentsPage() {
                 <SelectItem value="processing">Processing</SelectItem>
                 <SelectItem value="failed">Failed</SelectItem>
                 <SelectItem value="reversed">Reversed</SelectItem>
+                <SelectItem value="duplicate">Repeats</SelectItem>
               </SelectContent>
             </Select>
             <Select
@@ -439,6 +464,7 @@ export default function AdminPaymentsPage() {
             onApprove={setApproveTarget}
             onReject={setRejectTarget}
             onRefund={setRefundTarget}
+            onMove={setMoveTarget}
           />
 
           {meta && meta.total > 0 && (
@@ -482,8 +508,8 @@ export default function AdminPaymentsPage() {
 
         <TabsContent value="refunds" className="space-y-4">
           <p className="text-sm text-muted-foreground">
-            Maker-checker: the requester cannot approve their own refund. Complete after reversing on the
-            M-Pesa Org portal.
+            A different staff member approves each refund. If you are the only one at your company, you can approve your own
+            after confirming it is you. Complete it after reversing on the M-Pesa Org portal.
           </p>
           <ReversalsTable
             rows={reversalsPage?.data ?? []}
@@ -507,12 +533,18 @@ export default function AdminPaymentsPage() {
             <AlertDialogTitle>Approve this payment?</AlertDialogTitle>
             <AlertDialogDescription>
               Credits the subscriber and may restore service. Written to the audit log.
-              {approveTarget?.providerRef && (
+              {approveTarget?.providerRef ? (
                 <>
                   {" "}
                   Receipt <span className="font-mono">{approveTarget.providerRef}</span>.
                 </>
-              )}
+              ) : approveTarget?.claimedRef ? (
+                <>
+                  {" "}
+                  The customer or staff typed <span className="font-mono">{approveTarget.claimedRef}</span>. The provider has not
+                  confirmed it, so check your statement first.
+                </>
+              ) : null}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <div className="space-y-1.5">
@@ -568,7 +600,7 @@ export default function AdminPaymentsPage() {
           <AlertDialogHeader>
             <AlertDialogTitle>Request a refund?</AlertDialogTitle>
             <AlertDialogDescription>
-              This does <strong>not</strong> move money yet. A different staff member must approve, then you
+              This does <strong>not</strong> move money yet. Another staff member must approve (or you, if you are the only one), then you
               complete the reversal on M-Pesa. Amount{" "}
               {refundTarget && <Money amount={refundTarget.amountReceived ?? refundTarget.amount} />} ·
               audited.
@@ -597,6 +629,7 @@ export default function AdminPaymentsPage() {
         </AlertDialogContent>
       </AlertDialog>
 
+      <MovePaymentDialog payment={moveTarget} onClose={() => setMoveTarget(null)} />
       <ReconcileDialog open={reconcileOpen} onOpenChange={setReconcileOpen} />
     </div>
   );
@@ -613,6 +646,7 @@ function PaymentsTable({
   onApprove,
   onReject,
   onRefund,
+  onMove,
 }: {
   rows: AdminPayment[];
   isLoading: boolean;
@@ -624,6 +658,7 @@ function PaymentsTable({
   onApprove: (p: AdminPayment) => void;
   onReject: (p: AdminPayment) => void;
   onRefund: (p: AdminPayment) => void;
+  onMove: (p: AdminPayment) => void;
 }) {
   return (
     <div className="overflow-hidden rounded-xl border border-border bg-card shadow-xs">
@@ -673,7 +708,7 @@ function PaymentsTable({
           ) : (
             rows.map((p) => {
               const needsApproval =
-                p.status === "pending_approval" ||
+                (p.status === "pending_approval" && !p.heldAgainstId) ||
                 (p.status === "pending" &&
                   (p.method === "claim" || p.method === "manual" || p.method === "statement"));
               return (
@@ -686,16 +721,27 @@ function PaymentsTable({
                     <p className="font-mono text-xs text-muted-foreground">
                       {p.customerAccountNumber ?? p.accountReference ?? "—"}
                     </p>
+                    {p.movedFrom && (
+                      <p className="text-xs text-muted-foreground">Moved from {p.movedFrom.name ?? p.movedFrom.accountNumber ?? "another customer"}</p>
+                    )}
                   </TableCell>
                   <TableCell className="hidden text-sm text-muted-foreground md:table-cell">
                     {railLabel(p.method)} · {railLabel(p.provider)}
                   </TableCell>
-                  <TableCell className="font-mono text-xs">{p.providerRef ?? "—"}</TableCell>
+                  <TableCell className="font-mono text-xs">
+                    {p.providerRef ?? p.claimedRef ?? "—"}
+                    {!p.providerRef && p.claimedRef && <span className="block font-sans text-muted-foreground">Typed, not confirmed</span>}
+                  </TableCell>
                   <TableCell className="text-right">
                     <Money amount={p.amountReceived ?? p.amount} className="text-sm font-semibold" />
+                    {p.amountReceivedExact != null && (
+                      <span className="block text-xs text-muted-foreground">
+                        Paid <Money amount={p.amountReceivedExact} decimals />
+                      </span>
+                    )}
                   </TableCell>
                   <TableCell>
-                    <StatusBadge status={p.status === "success" ? "completed" : p.status} />
+                    <StatusBadge status={p.status === "success" ? "completed" : p.status} label={p.heldAgainstId ? "Possible repeat" : undefined} />
                   </TableCell>
                   <TableCell className="text-right">
                     <div className="flex justify-end gap-1">
@@ -712,6 +758,11 @@ function PaymentsTable({
                       {canRefund && p.status === "success" && (
                         <Button size="sm" variant="ghost" onClick={() => onRefund(p)}>
                           <RefreshCcw className="mr-1 h-3.5 w-3.5" /> Refund
+                        </Button>
+                      )}
+                      {canApprove && p.status === "success" && p.customerId && p.provider !== "credit" && p.provider !== "voucher" && (
+                        <Button size="sm" variant="ghost" onClick={() => onMove(p)}>
+                          <ArrowRightLeft className="mr-1 h-3.5 w-3.5" /> Move
                         </Button>
                       )}
                     </div>
@@ -964,7 +1015,7 @@ function ReconcileDialog({ open, onOpenChange }: { open: boolean; onOpenChange: 
       qc.invalidateQueries({ queryKey: ["admin", "payments"] });
       toast({
         title: "Statement imported",
-        description: `${s.created} created · ${s.matchedClaims} claims matched · ${s.unmatched} unmatched`,
+        description: `${s.created} created · ${s.matchedClaims} claims matched · ${s.unmatched} unmatched${s.held ? ` · ${s.held} possible repeats to check` : ""}`,
       });
     },
     onError: (e) => toast({ title: "Import failed", description: errorMessage(e), variant: "destructive" }),
@@ -1028,11 +1079,12 @@ function ReconcileDialog({ open, onOpenChange }: { open: boolean; onOpenChange: 
           </div>
         ) : (
           <div className="space-y-3">
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
               <MiniStat label="Rows" value={summary.rows} />
               <MiniStat label="Created" value={summary.created} />
               <MiniStat label="Claims matched" value={summary.matchedClaims} />
               <MiniStat label="Unmatched" value={summary.unmatched} />
+              <MiniStat label="Possible repeats" value={summary.held} />
             </div>
             {summary.errors.length > 0 && (
               <ul className="max-h-40 overflow-y-auto rounded-lg border border-border bg-surface-sunken p-3 text-xs text-muted-foreground">

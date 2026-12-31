@@ -18,6 +18,8 @@ export const STATUS_TONES: Record<string, { tone: StatusTone; label: string }> =
   failed: { tone: "danger", label: "Failed" },
   reversed: { tone: "neutral", label: "Reversed" },
   refunded: { tone: "neutral", label: "Refunded" },
+  duplicate: { tone: "neutral", label: "Repeat" },
+  pending_approval: { tone: "warning", label: "Awaiting approval" },
   manual: { tone: "info", label: "Manual" },
   // Subscriptions / accounts
   active: { tone: "success", label: "Active" },

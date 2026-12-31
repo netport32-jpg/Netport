@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { hashToken } from '../src/common/crypto';
 import { HubClient } from '../src/network/hub.client';
 import { auth, createCustomer, createTestContext, nextPhone, receipt, setupTenant, stkCallback, subscriberLogin, uniq, type TenantFixture, type TestContext } from './helpers';
 
@@ -56,6 +57,25 @@ describe('Hotspot captive portal (S4: purchase → auto-login, devices, themes)'
     const s = await ctx.http().post('/portal/session/status').send({ token: res.body.token }).expect(200);
     return { token: res.body.token as string, status: s.body };
   }
+
+  it('a payment recorded twice still lets the customer online, and only that customer', async () => {
+    const hs = await hotspotSetup(a);
+    const [phone, other] = [nextPhone(), nextPhone()];
+    await buy(a, hs, phone, nextMac());
+    await buy(a, hs, other, nextMac());
+    const start = async (p: string) =>
+      (await ctx.http().post(`/portal/${hs.nasId}/purchase`).send({ phone: p, planId: hs.planId, mac: nextMac(), ip: '10.5.50.11', idempotencyKey: uniq('pl-') }).expect(201)).body.token as string;
+    const repeatOf = async (token: string, creditedPhone: string) => {
+      await ctx.admin.query(
+        `update payments set status = 'duplicate', duplicate_of_id = (select id from payments where phone = $2 and status = 'success' limit 1)
+         where id = (select payment_id from portal_sessions where token_hash = $1)`,
+        [hashToken(token), creditedPhone],
+      );
+      return (await ctx.http().post('/portal/session/status').send({ token }).expect(200)).body.status as string;
+    };
+    expect(await repeatOf(await start(phone), phone)).toBe('paid');
+    expect(await repeatOf(await start(phone), other)).toBe('awaiting_payment');
+  });
 
   it('config: branding, theme and only portal-visible hotspot packages; no personal data', async () => {
     const hs = await hotspotSetup(a);
