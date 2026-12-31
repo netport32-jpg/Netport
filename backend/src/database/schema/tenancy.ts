@@ -249,6 +249,18 @@ export interface StatusPagePrefs {
 
 export const DEFAULT_STATUS_PAGE_PREFS: StatusPagePrefs = { enabled: false, historyDays: 30 };
 
+/** New connections (invites and the website form): when the first package is paid, and who is reminded. */
+export type PayWhen = 'after_install' | 'before_visit';
+export interface ConnectionPrefs {
+  payWhen: PayWhen;
+  /** Working hours (Mon-Sat 08:00-18:00) a new request may wait before the ISP is reminded. */
+  remindAfterHours: number;
+  /** Take requests from people without an invite. */
+  websiteForm: boolean;
+}
+
+export const DEFAULT_CONNECTION_PREFS: ConnectionPrefs = { payWhen: 'after_install', remindAfterHours: 2, websiteForm: true };
+
 export const tenantSettings = pgTable('tenant_settings', {
   tenantId: uuid('tenant_id')
     .primaryKey()
@@ -296,6 +308,7 @@ export const tenantSettings = pgTable('tenant_settings', {
   outageCreditPolicy: jsonb('outage_credit_policy').$type<OutageCreditPolicy>().notNull().default(DEFAULT_OUTAGE_CREDIT_POLICY),
   routerUpdatePrefs: jsonb('router_update_prefs').$type<RouterUpdatePrefs>().notNull().default(DEFAULT_ROUTER_UPDATE_PREFS),
   statusPage: jsonb('status_page').$type<StatusPagePrefs>().notNull().default(DEFAULT_STATUS_PAGE_PREFS),
+  connectionPrefs: jsonb('connection_prefs').$type<ConnectionPrefs>().notNull().default(DEFAULT_CONNECTION_PREFS),
   /** Monthly "What's new" email to the owner. Opt-in. */
   whatsNewDigest: boolean('whats_new_digest').notNull().default(false),
   /** Month (YYYY-MM) the last digest was sent for. */

@@ -27,6 +27,7 @@ const COUNT_LABEL: Record<string, string> = {
   "/admin/tickets": "waiting for a reply",
   "/admin/inbox": "chats waiting for a person",
   "/admin/approvals": "waiting for approval",
+  "/admin/requests": "new people waiting for a call",
   "/admin/payments": "payments to approve",
   "/admin/incidents": "open outages",
   "/admin/jobs": "new jobs for you",

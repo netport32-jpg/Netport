@@ -19,7 +19,7 @@ export type NavSection = { id: string; label: string; icon: LucideIcon; to?: str
  * customer chats are not marketing; Marketing keeps only what grows sales.
  */
 export const ADMIN_NAV: NavSection[] = [
-  { id: "overview", label: "Today", icon: LayoutDashboard, to: "/admin", perm: "overview.view" },
+  { id: "overview", label: "Overview", icon: LayoutDashboard, to: "/admin", perm: "overview.view" },
   {
     id: "customers",
     label: "Customers",
@@ -27,6 +27,7 @@ export const ADMIN_NAV: NavSection[] = [
     items: [
       { to: "/admin/queue", label: "Find a customer", perm: "customers.search" },
       { to: "/admin/customers", label: "All customers", perm: "customers.view" },
+      { to: "/admin/requests", label: "New requests", perm: "customers.view" },
       { to: "/admin/approvals", label: "Approvals", perm: "customers.extend" },
       { to: "/admin/customers/import", label: "Import customers", perm: "customers.import" },
     ],

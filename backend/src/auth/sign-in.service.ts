@@ -333,7 +333,7 @@ export class SignInService {
           `If this was you, there's nothing to do.\n\nIf it wasn't, change your password now and open Account security to sign out every other device.`,
       },
       `new-device:${sid}`,
-      { tenantId: who.tenantId, messageClass: 'other' },
+      { tenantId: who.tenantId, messageClass: 'staff', brand: 'netport', urgent: true },
     );
   }
 
@@ -358,7 +358,7 @@ export class SignInService {
             `If this wasn't you, change your password and sign out every other device from Account security.`,
         },
         undefined,
-        { tenantId: who.tenantId },
+        { tenantId: who.tenantId, messageClass: 'staff', brand: 'netport', urgent: true },
       )
       .catch(() => undefined);
   }

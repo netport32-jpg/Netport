@@ -29,6 +29,8 @@ import { RecycleService } from '../workspace/recycle.service';
 import { SaasOpsService } from '../platform/saas-ops.service';
 import { WhatsNewService } from '../whats-new/whats-new.service';
 import { WebhookSender } from '../developer/webhook-sender.service';
+import { ConnectionPaymentsService } from '../connections/connection-payments.service';
+import { ConnectionsService } from '../connections/connections.service';
 import { PushService } from '../notifications/push.service';
 
 type Handler = (job: Job) => Promise<unknown>;
@@ -37,6 +39,7 @@ type Handler = (job: Job) => Promise<unknown>;
 export const SCHEDULES: { queue: QueueName; name: string; everyMs: number }[] = [
   { queue: QUEUES.payments, name: 'sweep', everyMs: 5 * 60_000 },
   { queue: QUEUES.payments, name: 'platform-recheck', everyMs: 2 * 60_000 },
+  { queue: QUEUES.payments, name: 'connections-sweep', everyMs: 5 * 60_000 },
   { queue: QUEUES.access, name: 'drain', everyMs: 2 * 60_000 },
   { queue: QUEUES.access, name: 'prune-heartbeats', everyMs: 24 * 60 * 60_000 },
   { queue: QUEUES.access, name: 'purge-discoveries', everyMs: 6 * 60 * 60_000 },
@@ -102,12 +105,19 @@ export class WorkerHost implements OnApplicationShutdown {
     private readonly push: PushService,
     private readonly platformPayments: PlatformPaymentsService,
     private readonly alerts: AlertsService,
+    private readonly connections: ConnectionsService,
+    private readonly connectionPayments: ConnectionPaymentsService,
   ) {}
 
   private handlers(): Record<QueueName, Handler> {
     return {
-      [QUEUES.payments]: (job) =>
-        job.name === 'platform-recheck' ? this.platformPayments.recheckUnanswered() : this.payments.handle(job.name, job.data as Record<string, unknown>),
+      [QUEUES.payments]: (job) => {
+        const d = job.data as Record<string, unknown>;
+        if (job.name === 'platform-recheck') return this.platformPayments.recheckUnanswered();
+        if (job.name === 'connections-sweep') return this.connectionPayments.sweep().then(async (r) => ({ ...r, reminded: await this.connections.remind() }));
+        if (job.name === 'connection-installed' || job.name === 'connection-connected') return this.connectionPayments.handle(job.name, d);
+        return this.payments.handle(job.name, d);
+      },
       [QUEUES.access]: (job) => {
         const d = job.data as { tenantId: string; commandId: string; check?: number };
         if (job.name === 'drain') return this.access.drain();

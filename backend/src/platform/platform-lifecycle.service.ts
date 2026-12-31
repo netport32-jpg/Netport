@@ -280,6 +280,7 @@ export class PlatformLifecycleService {
             ].join('\n'),
           },
           `saas-suspend:${t.id}:${scheduledPurgeAt.toISOString().slice(0, 10)}`,
+          { urgent: true },
         )
         .catch((err) => this.logger.warn({ err, tenantId: t.id }, 'Suspend email failed'));
     }
@@ -306,6 +307,7 @@ export class PlatformLifecycleService {
             text: `Hello ${t.ownerName},\n\n${t.name} is paused because its NetPort bill is not paid. On ${longDate(on)} its customers, payments and settings will be permanently deleted. This can't be undone.\n\nPaying the bill stops this and brings everything back: ${env.PUBLIC_APP_URL}/admin/billing`,
           },
           `saas-purge-warning:${t.id}:${on.toISOString().slice(0, 10)}:${last ? 'day' : 'week'}`,
+          { urgent: true },
         )
         .catch((err) => this.logger.warn({ err, tenantId: t.id }, 'Deletion warning failed'));
     }
@@ -345,6 +347,7 @@ export class PlatformLifecycleService {
             text: `Hello ${t.ownerName},\n\nGrace has ended for ${t.name}. NetPort will permanently delete workspace data shortly unless payment clears first.\n\n${env.PUBLIC_APP_URL}/admin/billing`,
           },
           `saas-purge-notice:${t.id}`,
+          { urgent: true },
         )
         .catch(() => undefined);
     }

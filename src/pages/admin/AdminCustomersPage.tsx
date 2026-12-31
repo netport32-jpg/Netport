@@ -37,7 +37,7 @@ export default function AdminCustomersPage() {
   const { can } = useAdminPermissions();
   const canEdit = can("customers.edit");
   const canImport = can("customers.import");
-  // Links from Today and the search box arrive with ?q= / ?status=.
+  // Links from the Overview and the search box arrive with ?q= / ?status=.
   const [params] = useSearchParams();
   const [q, setQ] = useState(params.get("q") ?? "");
   const [search, setSearch] = useState(params.get("q") ?? "");

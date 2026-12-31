@@ -103,7 +103,16 @@ const schema = z
     SMS_INBOUND_TOKEN: z.string().min(32, 'SMS_INBOUND_TOKEN must be at least 32 characters').optional(),
     AT_SANDBOX: bool(false),
 
-    EMAIL_PROVIDER: z.enum(['smtp', 'console']).default('console'),
+    /** smtp = any mail server (Resend's too); resend = Resend's HTTP API, which also ties bounces to the right ISP. */
+    EMAIL_PROVIDER: z.enum(['smtp', 'resend', 'console']).default('console'),
+    RESEND_API_KEY: optional,
+    /** Signing secret of the Resend webhook (whsec_...). Unset = POST /webhooks/resend refuses everything. */
+    RESEND_WEBHOOK_SECRET: optional.refine((v) => !v || /^whsec_[A-Za-z0-9+/]{16,}={0,2}$/.test(v), 'copy the whole signing secret, it starts with whsec_'),
+    /** Where answers to no-reply mail go when the ISP has no address of its own. Unset = to EMAIL_FROM, as before. */
+    EMAIL_REPLY_TO: optional.refine((v) => !v || /^[^\s@<>,]+@[^\s@<>,]+\.[^\s@<>,]+$/.test(v), 'one plain email address'),
+    /** What the provider's plan allows (Resend free: 100 a day, 3000 a month). 0 = not counted. messaging/email-guard.service.ts */
+    EMAIL_DAILY_LIMIT: z.coerce.number().int().min(0).default(0),
+    EMAIL_MONTHLY_LIMIT: z.coerce.number().int().min(0).default(0),
     SMTP_HOST: z.string().optional(),
     SMTP_PORT: z.coerce.number().int().default(587),
     SMTP_SECURE: bool(false),
@@ -301,6 +310,7 @@ const schema = z
       issue('AT_API_KEY', 'AT_USERNAME and AT_API_KEY are required for africastalking');
     }
     if (env.EMAIL_PROVIDER === 'smtp' && !env.SMTP_HOST) issue('SMTP_HOST', 'required for smtp');
+    if (env.EMAIL_PROVIDER === 'resend' && !env.RESEND_API_KEY) issue('RESEND_API_KEY', 'required for resend');
     if (env.META_APP_ID && (!env.META_APP_SECRET || !env.META_ES_CONFIG_ID || !env.META_WEBHOOK_VERIFY_TOKEN)) {
       issue('META_APP_SECRET', 'META_APP_SECRET, META_ES_CONFIG_ID and META_WEBHOOK_VERIFY_TOKEN are required with META_APP_ID');
     }

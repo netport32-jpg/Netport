@@ -569,7 +569,7 @@ export class IncidentsService {
       }
       if (s.email)
         await this.messaging
-        .queueEmail({ to: s.email, subject: `${ref}: ${resolved ? 'resolved' : i.title}`, text: `${text}\n\nThis was sent because you are on call.` }, `page-email:${i.id}:${occasion}:${s.id}`, { tenantId, messageClass: 'staff' })
+        .queueEmail({ to: s.email, subject: `${ref}: ${resolved ? 'resolved' : i.title}`, text: `${text}\n\nThis was sent because you are on call.` }, `page-email:${i.id}:${occasion}:${s.id}`, { tenantId, messageClass: 'staff', urgent: true })
         .catch((err) => this.logger.error({ err, incident: i.id }, 'Failed to queue page email'));
     }
     if (!resolved) {

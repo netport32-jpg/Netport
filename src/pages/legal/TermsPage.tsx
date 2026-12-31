@@ -149,7 +149,7 @@ export default function TermsPage() {
         <li>transfer data outside Kenya only with the safeguards the Data Protection Act, 2019 requires;</li>
         <li>help you answer requests from your customers to exercise their rights, and with data protection impact assessments where reasonable;</li>
         <li>tell you of a personal data breach without undue delay, and within 48 hours where we can, with the information you need to meet your own duties;</li>
-        <li>let you export your data at any time, and delete it when the account ends (see section 13), except where the law requires us to keep it;</li>
+        <li>let you export your data at any time, and handle it as section 13 says when the account ends;</li>
         <li>give you the information you reasonably need to show compliance, and answer reasonable audit questionnaires once a year.</li>
       </ol>
       <p>
@@ -177,7 +177,7 @@ export default function TermsPage() {
           Bills are due 7 days after they are sent, by the date shown on them, and we send reminders. If a bill is still unpaid 3 days after that date,
           we may suspend the workspace: your staff can then only open billing to pay, and your customers can't sign in to the app until it is restored.
           Suspension does not disconnect customers who are already online. If it stays unpaid for 30 more days,
-          the workspace and its data are deleted; we send at least two warnings before that date. Paying restores access straight away.
+          the workspace and its data may be deleted; we send at least two warnings before that date. Paying restores access straight away.
         </li>
         <li>We give at least 30 days' notice of any price increase. Fees already paid are not refundable, except where these terms or the law say otherwise.</li>
       </ul>
@@ -203,7 +203,7 @@ export default function TermsPage() {
       <ul>
         <li>You can cancel at any time; it takes effect at the end of the current billing month.</li>
         <li>We may suspend access straight away if needed to stop a security threat, unlawful use or serious harm to others, and will tell you why. Otherwise we may end the agreement if you seriously breach these terms and do not fix it within 14 days of notice, or with 60 days' notice for any other reason.</li>
-        <li>After the agreement ends you have 30 days to export your data. We then delete it, except records the law requires us to keep.</li>
+        <li>After the agreement ends you have 30 days to export your data. Automatic deletion of closed workspaces is paused at the moment, so we may still hold your data after those 30 days. The law may also require us to keep some records.</li>
       </ul>
 
       <h2 id="warranties">14. What we promise, and what we don't</h2>

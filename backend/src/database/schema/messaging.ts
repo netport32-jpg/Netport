@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { boolean, doublePrecision, index, integer, jsonb, pgTable, text, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { boolean, date, doublePrecision, index, integer, jsonb, pgTable, text, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { createdAt, pk, ts, updatedAt } from './_common';
 import { tenants } from './platform';
 import { customers } from './billing';
@@ -72,7 +72,8 @@ export type DeliveryMessageClass =
   | 'staff'
   | 'platform'
   | 'other';
-export type DeliveryStatus = 'queued' | 'sent' | 'failed' | 'skipped_unpaid' | 'skipped_byo';
+/** `skipped_address`: the address is known not to work. `waiting`: held back by the daily email limit, sent later. */
+export type DeliveryStatus = 'queued' | 'sent' | 'failed' | 'skipped_unpaid' | 'skipped_byo' | 'skipped_address' | 'waiting';
 
 /** Every outbound SMS/email attempt (success or failure). */
 export const messageDeliveryLogs = pgTable(
@@ -240,4 +241,37 @@ export const platformSmsGateways = pgTable('platform_sms_gateways', {
   lastErrorAt: ts('last_error_at'),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
+});
+
+export type EmailBlockReason = 'bounced' | 'complained' | 'refused';
+
+/**
+ * Addresses that bounced or reported our mail as spam: nothing is sent to them. One list per ISP;
+ * rows without a tenant come from NetPort's own mail, or a report that names no ISP, and count for all.
+ */
+export const emailSuppressions = pgTable(
+  'email_suppressions',
+  {
+    id: pk(),
+    tenantId: uuid('tenant_id').references(() => tenants.id, { onDelete: 'cascade' }),
+    /** Keyed hash of the address in small letters; the address itself is not kept. */
+    addressHash: text('address_hash').notNull(),
+    reason: text('reason').$type<EmailBlockReason>().notNull(),
+    eventAt: ts('event_at').notNull(),
+    /** Allowed again by the platform owner; only a newer report blocks it again. */
+    clearedAt: ts('cleared_at'),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex('email_suppressions_address_uq').on(t.addressHash, sql`coalesce(${t.tenantId}, '00000000-0000-0000-0000-000000000000'::uuid)`),
+    index('email_suppressions_tenant_id_fk_idx').on(t.tenantId),
+  ],
+);
+
+/** Emails sent per UTC day by the whole platform, counted while EMAIL_DAILY_LIMIT or EMAIL_MONTHLY_LIMIT is set. */
+export const emailDailyCounts = pgTable('email_daily_counts', {
+  day: date('day').primaryKey(),
+  sent: integer('sent').notNull().default(0),
+  dayWarnedAt: ts('day_warned_at'),
+  monthWarnedAt: ts('month_warned_at'),
 });

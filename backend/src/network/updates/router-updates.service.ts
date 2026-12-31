@@ -565,7 +565,7 @@ export class RouterUpdatesService {
               text: `MikroTik released RouterOS ${f.version} (${f.channel}) with security fixes. ${t.n} of your routers ${t.n === 1 ? 'is' : 'are'} on an older version.\n\nSchedule the update (canary first, in your maintenance window): ${tenantUrl(t.slug, '/admin/router-updates')}`,
             },
             `ros-sec:${tenantId}:${f.channel}:${f.version}`,
-            { tenantId, messageClass: 'staff' },
+            { tenantId, messageClass: 'staff', brand: 'netport' },
           )
           .catch((err) => this.logger.error({ err, tenantId }, 'Security alert failed'));
       }

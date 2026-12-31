@@ -18,6 +18,16 @@ describe('server logs', () => {
     expect(JSON.parse(lines[0])).toMatchObject({ msg: 'Could not pay [code] with [token]', note: 'sent to [phone]', err: { type: 'Error' } });
   });
 
+  it('the key of a tracking page never reaches the log', () => {
+    const token = 'Ab3_defghijklmnopqrstuvwxyz0123456789ABCD-x';
+    const req = { method: 'POST', url: `/public/connect/${token}/pay`, headers: {}, remoteAddress: '127.0.0.1' };
+    logger.info({ req }, 'request');
+    logger.error({ err: new Error(`Cannot GET /public/connect/${token}`) }, 'failed');
+    expect(lines).toHaveLength(2);
+    expect(lines.join('')).not.toContain(token);
+    expect(lines[0]).toContain('/public/connect/[token]/pay');
+  });
+
   it('practice messages keep their link, or nobody could use it; pretending to be one does not help', () => {
     const link = 'https://app.test/set-password?token=abcdefghijklmnopqrstuvwxyz123456';
     logger.warn({ context: 'DevSMS' }, `[DEV SMS] ${link}`);

@@ -101,6 +101,19 @@
 | POST | `/compensation/preview` | staff: compensation.manage |
 | GET | `/compliance/export.csv` | staff: compliance.export |
 | GET | `/compliance/report` | staff: compliance.export |
+| GET | `/connection-requests` | staff: customers.view |
+| POST | `/connection-requests` | staff: customers.edit |
+| GET | `/connection-requests/:id` | staff: customers.view |
+| PATCH | `/connection-requests/:id` | staff: customers.edit |
+| POST | `/connection-requests/:id/book` | staff: customers.edit + jobs.manage |
+| POST | `/connection-requests/:id/cancel` | staff: customers.edit |
+| POST | `/connection-requests/:id/contacted` | staff: customers.edit |
+| POST | `/connection-requests/:id/no-coverage` | staff: customers.edit |
+| POST | `/connection-requests/:id/reopen` | staff: customers.edit |
+| POST | `/connection-requests/:id/send-prompt` | staff: customers.edit |
+| GET | `/connection-requests/settings` | staff: settings.manage |
+| PUT | `/connection-requests/settings` | staff: settings.manage |
+| GET | `/connection-requests/summary` | staff: customers.view |
 | GET | `/custom-fields` | staff: customers.search |
 | POST | `/custom-fields` | staff: settings.manage |
 | PATCH | `/custom-fields/:id` | staff: settings.manage |
@@ -120,6 +133,7 @@
 | POST | `/customers/:id/credit` | staff: customers.edit + payments.approve |
 | GET | `/customers/:id/devices` | staff: customers.search |
 | DELETE | `/customers/:id/devices/:deviceId` | staff: customers.edit |
+| GET | `/customers/:id/email-status` | staff: customers.search |
 | POST | `/customers/:id/extend` | staff: customers.extend |
 | PUT | `/customers/:id/kyc` | staff: customers.edit |
 | GET | `/customers/:id/kyc/number` | staff: customers.edit |
@@ -395,6 +409,7 @@
 | GET | `/platform/dunning-rules` | platform_owner |
 | PUT | `/platform/dunning-rules` | platform_owner |
 | DELETE | `/platform/dunning-rules/:id` | platform_owner |
+| POST | `/platform/email/unblock` | platform_owner |
 | GET | `/platform/feedback` | platform_owner |
 | PATCH | `/platform/feedback/:id` | platform_owner |
 | GET | `/platform/health` | platform_owner |
@@ -473,6 +488,12 @@
 | POST | `/portal/session/remove-device` | public |
 | POST | `/portal/session/status` | public |
 | POST | `/public/checkout/:id/verify` | public |
+| GET | `/public/connect` | public |
+| POST | `/public/connect` | public |
+| GET | `/public/connect/:token` | public |
+| POST | `/public/connect/:token/checkout` | public |
+| POST | `/public/connect/:token/login-link` | public |
+| POST | `/public/connect/:token/pay` | public |
 | GET | `/public/embed/:file` | public |
 | GET | `/public/embed/:slug/config` | public |
 | GET | `/public/legal` | public |
@@ -651,6 +672,7 @@
 | POST | `/webhooks/lnm/stk/:token` | public |
 | POST | `/webhooks/paystack-platform` | public |
 | POST | `/webhooks/paystack/:token` | public |
+| POST | `/webhooks/resend` | public |
 | GET | `/webhooks/sms/:token/dlr` | public |
 | POST | `/webhooks/sms/:token/dlr` | public |
 | GET | `/webhooks/sms/:token/inbound` | public |

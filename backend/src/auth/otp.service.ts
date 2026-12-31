@@ -13,6 +13,8 @@ export interface OtpTarget {
   customerId: string;
   channel: 'sms' | 'email';
   destination: string;
+  /** Gets the code by SMS when mail to `destination` does not arrive. */
+  phone?: string;
 }
 
 /**
@@ -67,11 +69,12 @@ export class OtpService {
 
   private async deliver(target: OtpTarget, m: { id: string; text: string; subject: string; senderId?: string | null }): Promise<void> {
     try {
-      if (target.channel === 'sms') {
+      const bySms = target.channel === 'sms' ? target.destination : target.phone && !(await this.messaging.emailWorks(target.tenantId, target.destination)) ? target.phone : null;
+      if (bySms) {
         // Debits prepaid credits; soft-fails unpaid without revealing account existence.
         const r = await this.messaging.sendAuthSms({
           tenantId: target.tenantId,
-          to: target.destination,
+          to: bySms,
           message: m.text,
           senderId: m.senderId,
           messageClass: 'otp',

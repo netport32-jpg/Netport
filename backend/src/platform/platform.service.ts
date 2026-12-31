@@ -609,6 +609,7 @@ export class PlatformService {
             text: `Hello ${t.ownerName},\n\nInvoice ${i.number} for KES ${i.amountKes.toLocaleString('en-KE')} was due on ${i.dueAt.toDateString()}.\nPlease settle it to avoid interruption of your NetPort workspace.\n\n${env.PUBLIC_APP_URL}`,
           },
           `dunning:${i.id}:${rule.id}`,
+          { urgent: true },
         );
       } else if (rule.channel === 'sms') {
         await this.messaging.queueSms(t.ownerPhone, `NetPort: invoice ${i.number} (KES ${i.amountKes}) is ${days} days overdue. Please pay to avoid suspension.`, {

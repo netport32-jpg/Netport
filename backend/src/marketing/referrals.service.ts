@@ -5,6 +5,7 @@ import { alias } from 'drizzle-orm/pg-core';
 import { env } from '../config/env';
 import { DatabaseService, type Tx } from '../database/database.service';
 import {
+  connectionRequests,
   customerCredits,
   customers,
   notifications,
@@ -52,6 +53,8 @@ export interface ProgramInput {
   endsAt?: string | null;
 }
 
+export type Attribution = { ok: true; referralId: string } | { ok: false; code: 'REFERRAL_INVALID' | 'INVITEE_ALREADY_CUSTOMER' | 'SELF_REFERRAL'; error: string };
+
 export interface AttributionInput {
   code: string;
   name?: string;
@@ -66,7 +69,7 @@ const DAY = 86_400_000;
 const REWARD_CODE_DAYS = 365;
 /** A payment that really reached the customer's account: not a repeat, not a reversed one. */
 const CREDITED = and(eq(payments.status, 'success'), isNotNull(payments.creditedAt));
-const INVALID_CODE = 'This referral link is invalid or has already been used.';
+const INVALID_CODE = 'This referral link is not valid. Ask your friend for a new one.';
 
 const referee = alias(customers, 'referee');
 
@@ -186,8 +189,16 @@ export class ReferralsService implements OnModuleInit {
         .limit(q.limit)
         .offset(offsetOf(q));
       const slug = await this.slug(tx, tenantId);
+      // The newest request made through each invite.
+      const asked = rows.length
+        ? await tx
+            .selectDistinctOn([connectionRequests.referralId], { referralId: connectionRequests.referralId, id: connectionRequests.id, number: connectionRequests.number, status: connectionRequests.status })
+            .from(connectionRequests)
+            .where(inArray(connectionRequests.referralId, rows.map((r) => r.r.id)))
+            .orderBy(connectionRequests.referralId, desc(connectionRequests.createdAt))
+        : [];
       return paged(
-        rows.map((r) => toReferralDto(r.r, { ...r, shareUrl: joinUrl(slug, r.r.code) })),
+        rows.map((r) => toReferralDto(r.r, { ...r, request: asked.find((a) => a.referralId === r.r.id) ?? null, shareUrl: joinUrl(slug, r.r.code) })),
         total,
         q,
       );
@@ -337,17 +348,24 @@ export class ReferralsService implements OnModuleInit {
     });
   }
 
+  /** A link keeps working for the next friend: what counts is the programme and the person who shared it. */
+  private async sharable(tx: Tx, tenantId: string, program: ReferralProgramRow, referrer: { createdAt: Date; status: string }): Promise<boolean> {
+    if (!programLive(program) || !checkReferrerEligibility(referrer, program.referrerMinDays).ok) return false;
+    const [s] = await tx.select({ features: tenantSettings.features }).from(tenantSettings).where(eq(tenantSettings.tenantId, tenantId));
+    return s?.features.referrals !== false;
+  }
+
   /** Landing page lookup: no PII beyond the referrer's first name. */
   async publicLookup(tenantId: string, code: string) {
     return this.db.withTenant(tenantId, async (tx) => {
       const [r] = await tx
-        .select({ status: referrals.status, referrerName: customers.fullName, program: referralPrograms })
+        .select({ referrerName: customers.fullName, createdAt: customers.createdAt, status: customers.status, program: referralPrograms })
         .from(referrals)
         .innerJoin(customers, eq(customers.id, referrals.referrerCustomerId))
         .innerJoin(referralPrograms, eq(referralPrograms.id, referrals.programId))
         .where(sql`upper(${referrals.code}) = ${code.trim().toUpperCase()}`)
         .limit(1);
-      const valid = !!r && r.status === 'pending' && programLive(r.program);
+      const valid = !!r && (await this.sharable(tx, tenantId, r.program, r));
       return {
         valid,
         referrerFirstName: valid ? firstName(r.referrerName) : null,
@@ -356,67 +374,87 @@ export class ReferralsService implements OnModuleInit {
     });
   }
 
-  /**
-   * Records who landed on a referral link. Fraud rules: invitee phone/email must not
-   * already be a customer; self-referral is rejected. Invalid codes get a generic error.
-   */
+  /** Records who landed on a referral link (old browser tabs; new requests use `attributeIn`). */
   async attribute(tenantId: string, input: AttributionInput) {
-    return this.db.withTenant(tenantId, async (tx) => {
-      const [r] = await tx
-        .select({
-          id: referrals.id,
-          status: referrals.status,
-          program: referralPrograms,
-          referrerPhone: customers.phone,
-          referrerCreatedAt: customers.createdAt,
-          referrerStatus: customers.status,
-        })
-        .from(referrals)
-        .innerJoin(referralPrograms, eq(referralPrograms.id, referrals.programId))
-        .innerJoin(customers, eq(customers.id, referrals.referrerCustomerId))
-        .where(sql`upper(${referrals.code}) = ${input.code.trim().toUpperCase()}`)
-        .limit(1)
-        .for('update', { of: referrals });
-      if (!r || r.status !== 'pending' || !programLive(r.program)) return { ok: false as const, error: INVALID_CODE };
-      const referrerOk = checkReferrerEligibility({ createdAt: r.referrerCreatedAt, status: r.referrerStatus }, r.program.referrerMinDays);
-      if (!referrerOk.ok) return { ok: false as const, error: INVALID_CODE };
+    const r = await this.db.withTenant(tenantId, (tx) => this.attributeIn(tx, tenantId, input));
+    return r.ok ? { ok: true as const } : { ok: false as const, error: r.error };
+  }
 
-      let existing = false;
-      if (input.phone) {
-        const [hit] = await tx
-          .select({ id: customers.id })
-          .from(customers)
-          .where(and(eq(customers.phone, input.phone), isNull(customers.deletedAt)))
-          .limit(1);
-        existing = !!hit;
-      }
-      if (!existing && input.email) {
-        const [hit] = await tx
-          .select({ id: customers.id })
-          .from(customers)
-          .where(and(sql`lower(${customers.email}) = ${input.email.toLowerCase()}`, isNull(customers.deletedAt)))
-          .limit(1);
-        existing = !!hit;
-      }
-      const fraud = checkInviteeFraud({
-        inviteePhone: input.phone,
-        inviteeEmail: input.email,
-        existingCustomer: existing,
-        referrerPhone: r.referrerPhone,
-      });
-      if (!fraud.ok) return { ok: false as const, error: fraud.message };
+  /**
+   * One referral row per friend. Fraud rules: invitee phone/email must not already be a customer;
+   * self-referral is rejected. The first friend takes the shared code's own row; later ones get
+   * their own row with a fresh code for the same referrer, and a friend who comes back keeps theirs.
+   */
+  async attributeIn(tx: Tx, tenantId: string, input: AttributionInput): Promise<Attribution> {
+    const invalid = { ok: false as const, code: 'REFERRAL_INVALID' as const, error: INVALID_CODE };
+    const [r] = await tx
+      .select({
+        id: referrals.id,
+        status: referrals.status,
+        referrerId: referrals.referrerCustomerId,
+        program: referralPrograms,
+        referrerPhone: customers.phone,
+        referrerCreatedAt: customers.createdAt,
+        referrerStatus: customers.status,
+      })
+      .from(referrals)
+      .innerJoin(referralPrograms, eq(referralPrograms.id, referrals.programId))
+      .innerJoin(customers, eq(customers.id, referrals.referrerCustomerId))
+      .where(sql`upper(${referrals.code}) = ${input.code.trim().toUpperCase()}`)
+      .limit(1)
+      .for('update', { of: referrals });
+    if (!r || !(await this.sharable(tx, tenantId, r.program, { createdAt: r.referrerCreatedAt, status: r.referrerStatus }))) return invalid;
 
-      await tx
-        .update(referrals)
-        .set({
-          refereeName: input.name ?? null,
-          refereeEmail: input.email ?? null,
-          refereePhone: input.phone ?? null,
-          status: 'signed_up',
-        })
-        .where(eq(referrals.id, r.id));
-      return { ok: true as const };
+    let existing = false;
+    if (input.phone) {
+      const [hit] = await tx
+        .select({ id: customers.id })
+        .from(customers)
+        .where(and(eq(customers.phone, input.phone), isNull(customers.deletedAt)))
+        .limit(1);
+      existing = !!hit;
+    }
+    if (!existing && input.email) {
+      const [hit] = await tx
+        .select({ id: customers.id })
+        .from(customers)
+        .where(and(sql`lower(${customers.email}) = ${input.email.toLowerCase()}`, isNull(customers.deletedAt)))
+        .limit(1);
+      existing = !!hit;
+    }
+    const fraud = checkInviteeFraud({
+      inviteePhone: input.phone,
+      inviteeEmail: input.email,
+      existingCustomer: existing,
+      referrerPhone: r.referrerPhone,
     });
+    if (!fraud.ok) return { ok: false, code: fraud.code, error: fraud.message };
+
+    const friend = { refereeName: input.name ?? null, refereeEmail: input.email ?? null, refereePhone: input.phone ?? null, status: 'signed_up' as const };
+    const same = input.phone ? eq(referrals.refereePhone, input.phone) : input.email ? sql`lower(${referrals.refereeEmail}) = ${input.email.toLowerCase()}` : undefined;
+    const [known] = same
+      ? await tx
+          .select({ id: referrals.id })
+          .from(referrals)
+          .where(and(eq(referrals.referrerCustomerId, r.referrerId), isNull(referrals.refereeCustomerId), eq(referrals.status, 'signed_up'), same))
+          .orderBy(asc(referrals.createdAt))
+          .limit(1)
+      : [];
+    const row = known?.id ?? (r.status === 'pending' ? r.id : null);
+    if (row) {
+      await tx.update(referrals).set(friend).where(eq(referrals.id, row));
+      return { ok: true, referralId: row };
+    }
+    const [settings] = await tx.select({ prefix: tenantSettings.accountPrefix }).from(tenantSettings).where(eq(tenantSettings.tenantId, tenantId));
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const [made] = await tx
+        .insert(referrals)
+        .values({ tenantId, programId: r.program.id, referrerCustomerId: r.referrerId, code: `${settings?.prefix ?? 'REF'}-${randomSuffix()}`, ...friend })
+        .onConflictDoNothing()
+        .returning({ id: referrals.id });
+      if (made) return { ok: true, referralId: made.id };
+    }
+    return invalid;
   }
 
   /**

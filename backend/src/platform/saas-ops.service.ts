@@ -183,7 +183,7 @@ export class SaasOpsService {
               text: `Hello ${t.ownerName},\n\nYour ${s.trial ? 'free trial' : `NetPort ${s.plan} plan`} includes ${l.limit.toLocaleString('en-KE')} ${l.label} and you have ${l.used.toLocaleString('en-KE')}. You can go up to 10% over; after that new ones cannot be added. Payments and reconnects always keep working.\n\nSee your plan: ${tenantUrl(t.slug, '/admin/billing')}`,
             },
             `limit-near:${t.id}:${l.key}:${month}`,
-            { tenantId: t.id, messageClass: 'staff' },
+            { tenantId: t.id, messageClass: 'staff', brand: 'netport' },
           )
           .then(() => sent++)
           .catch((err: Error) => this.logger.warn({ tenantId: t.id, err: err.message }, 'Limit notice failed'));

@@ -15,6 +15,19 @@ export interface ReleaseNote {
 
 export const RELEASES: ReleaseNote[] = [
   {
+    id: '2026-12-new-requests',
+    date: '2026-12-31T12:00:00+03:00',
+    title: 'New requests: from a friend\'s invite to a paid connection',
+    audience: 'isp',
+    items: [
+      { text: 'People who want to be connected now ask on your own page, with an invite or without one. They wait for you under Customers, New requests: call them, check coverage and book the visit. Booking adds the customer and the installation job in one step.', link: '/admin/requests' },
+      { text: 'When the technician finishes and the customer confirms, the M-Pesa prompt goes to the customer\'s phone by itself, once. Their private page lets them try again, use another number or pay another way you accept. The internet package starts only when the full price is paid.' },
+      { text: 'You choose: ask for payment after the visit, or before it. Paid days that pass while someone waits for the visit are given back, up to 60 days.', link: '/admin/settings' },
+      { text: 'A customer\'s invite link now works for every friend they send it to, not only the first one.', link: '/admin/referrals' },
+      { text: 'The first page of the console is called Overview again (it was "Today").', link: '/admin' },
+    ],
+  },
+  {
     id: '2026-12-help-manual',
     date: '2026-12-23T18:00:00+03:00',
     title: 'Help & guides is now a full manual',

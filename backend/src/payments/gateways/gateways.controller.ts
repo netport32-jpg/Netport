@@ -49,7 +49,7 @@ const offlineSchema = z
   .strict();
 
 /** Only an origin, and https unless it is a local dev host. */
-function safeOrigin(raw: string): string {
+export function safeOrigin(raw: string): string {
   try {
     const u = new URL(raw);
     const local = ['localhost', '127.0.0.1'].includes(u.hostname) || u.hostname.endsWith('.localhost');

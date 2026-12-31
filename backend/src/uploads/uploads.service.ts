@@ -24,6 +24,12 @@ export interface StoredUpload {
   size: number;
 }
 
+/** Public address of a stored file. */
+export function publicFileUrl(key: string): string {
+  if (env.S3_PUBLIC_BASE_URL) return `${env.S3_PUBLIC_BASE_URL.replace(/\/$/, '')}/${key}`;
+  return `${env.API_PUBLIC_URL.replace(/\/$/, '')}/public/uploads/${key.split('/').map(encodeURIComponent).join('/')}`;
+}
+
 /**
  * Logo / asset storage: local `uploads/` in dev, optional S3-compatible PUT when configured.
  * Keys are opaque (`tenants/{tenantId}/mark-{token}.png`, older ones `logo-{token}.{ext}`); public URL is derived.
@@ -59,11 +65,7 @@ export class UploadsService implements OnModuleInit {
   }
 
   publicUrlFor(key: string): string {
-    if (env.S3_PUBLIC_BASE_URL) {
-      return `${env.S3_PUBLIC_BASE_URL.replace(/\/$/, '')}/${key}`;
-    }
-    const base = env.API_PUBLIC_URL.replace(/\/$/, '');
-    return `${base}/public/uploads/${key.split('/').map(encodeURIComponent).join('/')}`;
+    return publicFileUrl(key);
   }
 
   async storeLogo(tenantId: string, file: { buffer: Buffer; mimetype: string; size: number; originalname?: string }): Promise<StoredUpload> {

@@ -1,7 +1,7 @@
 import net from 'node:net';
 import axios from 'axios';
 import { SmsGatewayClient } from '../messaging/gateways/gateway.client';
-import { AfricasTalkingSms, SmtpEmail } from '../messaging/senders';
+import { AfricasTalkingSms, ResendEmail, SmtpEmail } from '../messaging/senders';
 import { GraphClient } from '../whatsapp/graph.client';
 import { dialog360, twilioWa } from '../whatsapp/providers';
 import { env } from './env';
@@ -28,6 +28,7 @@ describe('staging guard', () => {
   it.each([
     ['SMS', () => new AfricasTalkingSms().send({ to: '254711111111', message: 'x' })],
     ['email', () => new SmtpEmail().send({ to: 'customer@isp.test', subject: 'x', text: 'x' })],
+    ['email by Resend', () => new ResendEmail().send({ to: 'customer@isp.test', subject: 'x', text: 'x' })],
     ['SMS connector', () => new SmsGatewayClient().send({} as never, { to: '0711111111' } as never)],
     ['WhatsApp text', () => new GraphClient().sendText('1', 't', '254711111111', 'x')],
     ['WhatsApp template', () => new GraphClient().sendTemplate('1', 't', '254711111111', {})],

@@ -181,8 +181,6 @@ export interface PublicReferralLookup {
 
 export const lookupReferral = (code: string) =>
   request<PublicReferralLookup>(`/public/referrals/${encodeURIComponent(code)}`, { noRefresh: true });
-export const attributeReferral = (input: { code: string; name?: string; email?: string; phone?: string }) =>
-  request<{ ok: true } | { ok: false; error: string }>("/public/referrals/attribute", { method: "POST", body: input, noRefresh: true });
 
 // ---------------------------------------------------------------- router self-service
 

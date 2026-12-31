@@ -8,7 +8,7 @@ timestamps are `timestamptz` (displayed in Africa/Nairobi). "RLS" = row-level se
 (policy: `tenant_id >= app_rls_lo() AND tenant_id <= app_rls_hi()`, which Postgres can answer from a
 tenant index; tables where `tenant_id` may be NULL use `app_rls_bypass() OR tenant_id = app_current_tenant()`).
 
-Tables: 139. RLS-protected: 131.
+Tables: 142. RLS-protected: 133.
 
 ## Tables
 
@@ -565,6 +565,78 @@ Tables: 139. RLS-protected: 131.
 - Index: `UNIQUE INDEX compensation_runs_number_uq (tenant_id, number)`
 - Index: `INDEX compensation_runs_status_idx (tenant_id, status, created_at)`
 
+### `connection_requests` (RLS)
+
+| Column | Type | Null | Default |
+| --- | --- | --- | --- |
+| `id` | uuid |  | `gen_random_uuid()` |
+| `tenant_id` | uuid |  |  |
+| `number` | integer |  |  |
+| `source` | text |  |  |
+| `referral_id` | uuid | yes |  |
+| `plan_id` | uuid | yes |  |
+| `full_name` | text |  |  |
+| `phone` | text |  |  |
+| `alt_phone` | text | yes |  |
+| `email` | text | yes |  |
+| `area` | text |  |  |
+| `address` | text | yes |  |
+| `lat` | double precision | yes |  |
+| `lng` | double precision | yes |  |
+| `accuracy_m` | integer | yes |  |
+| `preferred_date` | date | yes |  |
+| `notes` | text | yes |  |
+| `status` | text |  | `'new'::text` |
+| `customer_id` | uuid | yes |  |
+| `job_id` | uuid | yes |  |
+| `invoice_id` | uuid | yes |  |
+| `token_hash` | text |  |  |
+| `token_enc` | text |  |  |
+| `idempotency_key` | text | yes |  |
+| `contacted_at` | timestamp with time zone | yes |  |
+| `contacted_by_id` | uuid | yes |  |
+| `booked_at` | timestamp with time zone | yes |  |
+| `booked_by_id` | uuid | yes |  |
+| `installed_at` | timestamp with time zone | yes |  |
+| `paid_at` | timestamp with time zone | yes |  |
+| `connected_at` | timestamp with time zone | yes |  |
+| `closed_at` | timestamp with time zone | yes |  |
+| `close_reason` | text | yes |  |
+| `pay_when` | text | yes |  |
+| `prompt_state` | text | yes |  |
+| `prompt_at` | timestamp with time zone | yes |  |
+| `prompt_busy_until` | timestamp with time zone | yes |  |
+| `time_back_seconds` | integer | yes |  |
+| `link_sent_at` | timestamp with time zone | yes |  |
+| `installed_sms_at` | timestamp with time zone | yes |  |
+| `welcome_sent_at` | timestamp with time zone | yes |  |
+| `login_links` | integer |  | `0` |
+| `login_links_since` | timestamp with time zone | yes |  |
+| `reminded_at` | timestamp with time zone | yes |  |
+| `created_at` | timestamp with time zone |  | `now()` |
+| `updated_at` | timestamp with time zone |  | `now()` |
+
+- FK: `FOREIGN KEY (booked_by_id) REFERENCES staff_users(id) ON DELETE SET NULL`
+- FK: `FOREIGN KEY (contacted_by_id) REFERENCES staff_users(id) ON DELETE SET NULL`
+- FK: `FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE SET NULL`
+- FK: `FOREIGN KEY (invoice_id) REFERENCES invoices(id) ON DELETE SET NULL`
+- FK: `FOREIGN KEY (job_id) REFERENCES jobs(id) ON DELETE SET NULL`
+- FK: `FOREIGN KEY (plan_id) REFERENCES plans(id) ON DELETE SET NULL`
+- FK: `FOREIGN KEY (referral_id) REFERENCES referrals(id) ON DELETE SET NULL`
+- FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
+- Index: `INDEX connection_requests_booked_by_id_fk_idx (booked_by_id)`
+- Index: `INDEX connection_requests_contacted_by_id_fk_idx (contacted_by_id)`
+- Index: `INDEX connection_requests_customer_id_fk_idx (customer_id)`
+- Index: `UNIQUE INDEX connection_requests_idempotency_uq (tenant_id, idempotency_key) WHERE (idempotency_key IS NOT NULL)`
+- Index: `INDEX connection_requests_invoice_id_fk_idx (invoice_id)`
+- Index: `INDEX connection_requests_job_id_fk_idx (job_id)`
+- Index: `UNIQUE INDEX connection_requests_number_uq (tenant_id, number)`
+- Index: `UNIQUE INDEX connection_requests_open_phone_uq (tenant_id, phone) WHERE (status = ANY (ARRAY['new'::text, 'contacted'::text, 'no_coverage'::text, 'booked'::text, 'installed'::text]))`
+- Index: `INDEX connection_requests_plan_id_fk_idx (plan_id)`
+- Index: `INDEX connection_requests_referral_id_fk_idx (referral_id)`
+- Index: `INDEX connection_requests_status_idx (tenant_id, status, created_at)`
+- Index: `UNIQUE INDEX connection_requests_token_uq (token_hash)`
+
 ### `custom_domains` (RLS)
 
 | Column | Type | Null | Default |
@@ -734,6 +806,31 @@ Tables: 139. RLS-protected: 131.
 - Index: `INDEX customers_tenant_geohash_idx (tenant_id, geohash) WHERE ((geohash IS NOT NULL) AND (deleted_at IS NULL))`
 - Index: `UNIQUE INDEX customers_tenant_phone_uq (tenant_id, phone)`
 - Index: `INDEX customers_tenant_status_idx (tenant_id, status)`
+
+### `email_daily_counts`
+
+| Column | Type | Null | Default |
+| --- | --- | --- | --- |
+| `day` | date |  |  |
+| `sent` | integer |  | `0` |
+| `day_warned_at` | timestamp with time zone | yes |  |
+| `month_warned_at` | timestamp with time zone | yes |  |
+
+### `email_suppressions` (RLS)
+
+| Column | Type | Null | Default |
+| --- | --- | --- | --- |
+| `id` | uuid |  | `gen_random_uuid()` |
+| `tenant_id` | uuid | yes |  |
+| `address_hash` | text |  |  |
+| `reason` | text |  |  |
+| `event_at` | timestamp with time zone |  |  |
+| `cleared_at` | timestamp with time zone | yes |  |
+| `created_at` | timestamp with time zone |  | `now()` |
+
+- FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
+- Index: `UNIQUE INDEX email_suppressions_address_uq (address_hash, COALESCE(tenant_id, '00000000-0000-0000-0000-000000000000'::uuid))`
+- Index: `INDEX email_suppressions_tenant_id_fk_idx (tenant_id)`
 
 ### `equipment_items` (RLS)
 
@@ -3043,6 +3140,7 @@ Tables: 139. RLS-protected: 131.
 | `prices_include_vat` | boolean |  | `true` |
 | `kra_pin` | text | yes |  |
 | `invoice_footer` | text | yes |  |
+| `connection_prefs` | jsonb |  | `'{"payWhen": "after_install", "websiteForm": true, "remindAfterHours": 2}'::jsonb` |
 
 - FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
 

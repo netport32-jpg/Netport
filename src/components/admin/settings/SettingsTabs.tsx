@@ -7,7 +7,7 @@ export const SETTINGS_TABS = [
   { id: "payments", label: "Payments", hint: "M-Pesa, Paystack and bank accounts", icon: CreditCard },
   { id: "app", label: "Customer app", hint: "Sign-in, features, website, Android, domain, terms", icon: Smartphone },
   { id: "messages", label: "Messages", hint: "Automatic messages, sender name, your SMS gateways", icon: MessageSquareText },
-  { id: "rules", label: "Service rules", hint: "Package changes, grace, extra fields", icon: ListChecks },
+  { id: "rules", label: "Service rules", hint: "New customers, package changes, extra fields", icon: ListChecks },
 ] as const;
 
 export type SettingsTab = (typeof SETTINGS_TABS)[number]["id"];

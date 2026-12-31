@@ -4,10 +4,11 @@ import { SignalsService } from '../alerts/signals.service';
 import { WatchService } from '../alerts/watch.service';
 import { PlatformModule } from '../platform/platform.module';
 import { WhatsNewModule } from '../whats-new/whats-new.module';
+import { ConnectionsModule } from '../connections/connections.module';
 import { WorkerHost } from './worker.host';
 
 @Module({
-  imports: [PlatformModule, WhatsNewModule],
+  imports: [PlatformModule, WhatsNewModule, ConnectionsModule],
   controllers: [AlertsController],
   providers: [WorkerHost, WatchService, SignalsService],
   exports: [WorkerHost, WatchService, SignalsService],

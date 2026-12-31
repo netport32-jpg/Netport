@@ -4,6 +4,7 @@ import { SettingsTabs, SETTINGS_TABS, type SettingsTab } from "@/components/admi
 import { BrandFontsSection } from "@/components/admin/settings/BrandFontsSection";
 import { LegalSection } from "@/components/admin/settings/LegalSection";
 import { SectionHeader } from "@/components/admin/settings/SectionHeader";
+import { NewRequestsSection } from "@/components/admin/settings/NewRequestsSection";
 import { ServicePoliciesSection } from "@/components/admin/settings/ServicePoliciesSection";
 import { WebsiteInstallSection } from "@/components/admin/settings/WebsiteInstallSection";
 import { StatusPageSection } from "@/components/admin/settings/StatusPageSection";
@@ -589,6 +590,7 @@ export default function AdminSettingsPage() {
       </>)}
 
       {tab === "rules" && (<>
+      <NewRequestsSection />
       <ServicePoliciesSection />
       <CustomFieldsSection />
       </>)}
@@ -838,12 +840,12 @@ function MessagingCreditsSection() {
                     className={
                       l.status === "sent"
                         ? "text-success"
-                        : l.status === "failed" || l.status === "skipped_unpaid"
+                        : l.status === "failed" || l.status === "skipped_unpaid" || l.status === "skipped_address"
                           ? "text-destructive"
                           : "text-muted-foreground"
                     }
                   >
-                    {l.status}
+                    {l.status === "skipped_address" ? "not sent" : l.status}
                   </span>
                 </div>
                 <p className="text-muted-foreground">

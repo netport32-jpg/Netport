@@ -263,7 +263,7 @@ export class SupportAccessService {
   private async mailIsp(t: typeof tenants.$inferSelect, key: string, subject: string, lines: string[]) {
     if (!t.ownerEmail) return;
     await this.messaging
-      .queueEmail({ to: t.ownerEmail, subject, text: [`Hello ${t.ownerName},`, ...lines, `Review: ${tenantUrl(t.slug, '/admin/security')}`].join('\n\n') }, `support-${key}`, { tenantId: t.id, messageClass: 'staff' })
+      .queueEmail({ to: t.ownerEmail, subject, text: [`Hello ${t.ownerName},`, ...lines, `Review: ${tenantUrl(t.slug, '/admin/security')}`].join('\n\n') }, `support-${key}`, { tenantId: t.id, messageClass: 'staff', brand: 'netport' })
       .catch((err: Error) => this.logger.warn({ tenantId: t.id, err: err.message }, 'Support access email failed'));
   }
 

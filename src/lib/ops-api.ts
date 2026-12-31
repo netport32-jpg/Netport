@@ -5,6 +5,7 @@
  */
 import { api } from "./api";
 import type { AdminKPIs, Page, Ticket, TicketPriority, TicketStatus } from "./types";
+import type { RequestStatus } from "./connection-requests-api";
 
 type UUID = string;
 type ISODate = string;
@@ -336,6 +337,8 @@ export interface ReferralDto {
   refereePhone: string | null;
   status: ReferralStatus;
   qualifyingPaymentId: UUID | null;
+  /** Their request to be connected, when they made one. */
+  request?: { id: UUID; ref: string; status: RequestStatus } | null;
   createdAt: ISODate;
   qualifiedAt: ISODate | null;
   rewardedAt: ISODate | null;

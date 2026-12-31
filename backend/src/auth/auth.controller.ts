@@ -244,7 +244,7 @@ export class AuthController {
     const tenant =
       body.principal === 'staff' ? await this.tenantFrom(req, body.tenantSlug).catch(() => undefined) : undefined;
     await this.auth.forgotPassword({ email: body.email, principal: body.principal, tenant });
-    return { success: true, message: 'If an account exists for that email, a reset link has been sent.' };
+    return { success: true, message: 'If we find an account with that email, we send a reset link to it. Nothing after a few minutes? Ask your administrator or NetPort support.' };
   }
 
   @Public()

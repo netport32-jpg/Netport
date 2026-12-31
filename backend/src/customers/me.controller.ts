@@ -12,15 +12,13 @@ import { customerCredits, customers, invoices, subscriptions } from '../database
 import { BillingService } from '../billing/billing.service';
 import { PaymentsService } from '../payments/payments.service';
 import { toInvoiceDto } from '../payments/payment.dto';
-import { TenantSettingsService } from '../tenancy/tenant-settings.service';
-import { PaymentRoutingService } from '../payments/payment-routing.service';
 import { CustomersService } from './customers.service';
 import { ConsentService } from '../messaging/consent.service';
 import { toSelfDto } from './customer.dto';
 import { CustomerLocationService } from './customer-location.service';
 import { pointSchema } from './customer-location.controller';
 import { LegalService } from '../tenancy/legal.service';
-import { GatewaysService } from '../payments/gateways/gateways.service';
+import { PayMethodsService } from '../payments/pay-methods.service';
 
 const profileSchema = z
   .object({
@@ -63,12 +61,10 @@ export class MeController {
     private readonly customers: CustomersService,
     private readonly billing: BillingService,
     private readonly payments: PaymentsService,
-    private readonly settings: TenantSettingsService,
-    private readonly routing: PaymentRoutingService,
     private readonly consent: ConsentService,
     private readonly locations: CustomerLocationService,
     private readonly legal: LegalService,
-    private readonly gateways: GatewaysService,
+    private readonly payMethods: PayMethodsService,
   ) {}
 
   @Get()
@@ -179,9 +175,7 @@ export class MeController {
    */
   @Get('payment-instructions')
   async paymentInstructions(@CurrentSubscriber() sub: SubscriberPrincipal) {
-    // Same routing as STK, so the Paybill shown is the one this subscriber's router collects into.
-    const { account } = await this.db.tx((tx) => this.routing.resolve(tx, sub.tenantId, { customerId: sub.id }));
-    const banks = (await this.settings.listBankAccounts(sub.tenantId, true)).map((b) => ({ ...b, reference: sub.accountNumber }));
+    const methods = await this.payMethods.forCustomer(sub.tenantId, sub);
     const money = await this.db.tx((tx) => this.billing.amountDue(tx, sub.id));
     return {
       accountNumber: sub.accountNumber,
@@ -189,21 +183,7 @@ export class MeController {
       // What is left for a package after older debts; below zero when they owe. The pay screen takes
       // it off the package price, so it shows exactly what the prompt will ask for.
       creditBalance: money.available,
-      mpesa: account
-        ? {
-            type: account.type,
-            displayName: account.displayName,
-            paybill: account.type === 'paybill' ? account.shortcode : null,
-            tillNumber: account.type === 'till' ? (account.tillNumber ?? account.shortcode) : null,
-            accountReference: account.type === 'paybill' ? sub.accountNumber : null,
-            collectionMode: account.collectionMode,
-            stkEnabled: account.collectionMode === 'stk_live',
-            autoConfirm: account.collectionMode !== 'instructions_only',
-          }
-        : null,
-      banks,
-      gateways: await this.gateways.enabledFor(sub.tenantId),
-      otherMethods: await this.gateways.offlineFor(sub.tenantId, sub.accountNumber),
+      ...methods,
     };
   }
 

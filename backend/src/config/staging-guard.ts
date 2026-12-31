@@ -3,7 +3,7 @@ import axios, { type AxiosRequestConfig } from 'axios';
 import type { NextFunction, Request, Response } from 'express';
 import { badRequest } from '../common/errors';
 import { SmsGatewayClient } from '../messaging/gateways/gateway.client';
-import { AfricasTalkingSms, SmtpEmail } from '../messaging/senders';
+import { AfricasTalkingSms, ResendEmail, SmtpEmail } from '../messaging/senders';
 import { GraphClient } from '../whatsapp/graph.client';
 import { dialog360, twilioWa } from '../whatsapp/providers';
 import { env } from './env';
@@ -46,7 +46,7 @@ function hostOf(url: string | undefined): string[] {
 
 function allowedHosts(): string[] {
   const own = [env.DATABASE_URL, env.MIGRATION_DATABASE_URL, env.REDIS_URL, env.VPN_RELAY_URL, env.GENIEACS_URL, env.S3_ENDPOINT, env.ROUTEROS_RELEASES_URL, env.ERROR_REPORT_URL, ...env.ROUTER_HUBS.map((h) => h.controlUrl)];
-  return [...TEST_SERVERS, ...own.flatMap(hostOf), ...(env.SMTP_HOST ? [env.SMTP_HOST] : []), ...env.STAGING_ALLOWED_HOSTS].map((h) => h.toLowerCase());
+  return [...TEST_SERVERS, ...own.flatMap(hostOf), ...(env.SMTP_HOST ? [env.SMTP_HOST] : []), ...(env.EMAIL_PROVIDER === 'resend' ? ['api.resend.com'] : []), ...env.STAGING_ALLOWED_HOSTS].map((h) => h.toLowerCase());
 }
 
 /** 0712…, 712…, 254712… and +254 712… are one number. */
@@ -97,6 +97,7 @@ export function installStagingGuard(): void {
   const toField = ([msg]: unknown[]) => (msg as { to?: unknown }).to;
   guardRecipient(AfricasTalkingSms.prototype, 'send', toField);
   guardRecipient(SmtpEmail.prototype, 'send', toField);
+  guardRecipient(ResendEmail.prototype, 'send', toField);
   guardRecipient(SmsGatewayClient.prototype, 'send', ([, vars]) => (vars as { to?: unknown }).to);
   for (const m of ['sendText', 'sendTemplate', 'sendInteractive']) guardRecipient(GraphClient.prototype, m, (args) => args[2]);
   for (const m of ['sendText', 'sendTemplate', 'sendInteractive']) guardRecipient(dialog360, m, (args) => args[1]);

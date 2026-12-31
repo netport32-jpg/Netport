@@ -358,6 +358,20 @@
       "when": 1798649204000,
       "tag": "0050_messages_rewards",
       "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "7",
+      "when": 1798649205000,
+      "tag": "0051_connection_requests",
+      "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "7",
+      "when": 1798649206000,
+      "tag": "0052_email_delivery",
+      "breakpoints": true
     }
   ]
 }

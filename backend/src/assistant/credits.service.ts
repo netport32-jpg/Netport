@@ -184,7 +184,7 @@ export class AssistantCreditsService {
           text: `Your support assistant has KES ${kes} of credits left. When it reaches zero, new chats go straight to your team's inbox.\n\nTop up: ${tenantUrl(t.slug, '/admin/assistant')}`,
         },
         `assistant-low:${tenantId}:${new Date().toISOString().slice(0, 10)}`,
-        { tenantId, messageClass: 'staff' },
+        { tenantId, messageClass: 'staff', brand: 'netport' },
       )
       .catch((err: Error) => this.logger.warn({ tenantId, err: err.message }, 'Low assistant credit email failed'));
   }

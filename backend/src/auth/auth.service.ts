@@ -153,10 +153,11 @@ export class AuthService {
 
   /**
    * Silent forgot-password for subscribers. Prefer email magic link; SMS only when
-   * allowSmsPasswordReset and the customer has no email.
+   * allowSmsPasswordReset and the customer has no email, or one that does not work.
    */
   async subscriberForgotPassword(tenant: PublicTenant, identifier: string): Promise<{ success: true; message: string }> {
-    const message = 'If an account exists for that identifier, a reset link has been sent.';
+    // True for everybody: known or not, and also when we cannot reach them.
+    const message = 'If we find your account, we send a reset link to the email or phone number we have for it. Nothing after a few minutes? Contact your provider.';
     const auth = await this.loadAuthSettings(tenant.id);
     // Answer after the same time whether or not the account exists, and before any SMS provider does.
     await steadyAnswer(this.sendSubscriberReset(tenant, identifier, auth), (err) => this.logger.error({ err, tenantId: tenant.id }, 'Password reset link failed'));
@@ -171,16 +172,23 @@ export class AuthService {
     const link = await this.subscriberAuthLink(tenant, 'reset-password', token);
     const body = `Reset your ${tenant.name} password (expires in ${RESET_TTL_MINUTES} minutes, single use):\n${link}\n\nIf this wasn't you, ignore this message.`;
 
-    if (customer.email) {
-      await this.messaging.queueEmail({
-        to: customer.email,
-        subject: `Reset your ${tenant.name} password`,
-        text: body,
-        buttonLabel: 'Reset password',
-      });
+    if (customer.email && (await this.emailOrNoSms(tenant.id, customer.email, auth))) {
+      await this.messaging.queueEmail(
+        { to: customer.email, subject: `Reset your ${tenant.name} password`, text: body, buttonLabel: 'Reset password' },
+        undefined,
+        { tenantId: tenant.id, messageClass: 'password_reset', usefulUntil: new Date(Date.now() + RESET_TTL_MINUTES * 60_000) },
+      );
     } else if (auth.allowSmsPasswordReset) {
       await this.deliverSubscriberAuthSms(tenant.id, customer.phone, body);
     }
+  }
+
+  /**
+   * Whether the link goes by email. An address that does not work gives way to SMS where the ISP
+   * allows it; without SMS it is still handed over, so the delivery log tells staff why it did not go.
+   */
+  private async emailOrNoSms(tenantId: string, email: string, auth: TenantAuthSettings): Promise<boolean> {
+    return !auth.allowSmsPasswordReset || (await this.messaging.emailWorks(tenantId, email));
   }
 
   /**
@@ -260,6 +268,7 @@ export class AuthService {
   /**
    * Issue a first-time set-password token and deliver via email (preferred) or SMS.
    * Used after customer create / CSV import. Failures are logged; callers should not fail the create.
+   * `newConnection`: someone just connected who never had a password: always by SMS, and by email too if they gave one.
    */
   async issueSubscriberSetPassword(input: {
     tenantId: string;
@@ -269,6 +278,7 @@ export class AuthService {
     email: string | null;
     phone: string;
     fullName: string;
+    newConnection?: boolean;
   }): Promise<void> {
     const auth = await this.loadAuthSettings(input.tenantId);
     const token = randomToken(32);
@@ -287,13 +297,17 @@ export class AuthService {
     const text = `Hi ${input.fullName},\n\nSet your ${input.tenantName} portal password (expires in ${SET_PASSWORD_TTL_HOURS} hours):\n${link}\n\nAfter that you can sign in with your phone, email, or account number.`;
 
     try {
-      if (input.email) {
-        await this.messaging.queueEmail({
-          to: input.email,
-          subject: `Set your ${input.tenantName} password`,
-          text,
-          buttonLabel: 'Set password',
-        });
+      if (input.newConnection) {
+        await this.deliverSubscriberAuthSms(input.tenantId, input.phone, `${input.tenantName}: you are connected. Set your own password to see your package and pay: ${link}`);
+      }
+      if (input.email && (await this.emailOrNoSms(input.tenantId, input.email, auth))) {
+        await this.messaging.queueEmail(
+          { to: input.email, subject: `Set your ${input.tenantName} password`, text, buttonLabel: 'Set password' },
+          undefined,
+          { tenantId: input.tenantId, messageClass: 'password_reset', usefulUntil: new Date(Date.now() + SET_PASSWORD_TTL_HOURS * 3_600_000) },
+        );
+      } else if (input.newConnection) {
+        // Already sent by SMS above.
       } else if (auth.allowSmsPasswordReset) {
         await this.deliverSubscriberAuthSms(input.tenantId, input.phone, `Set your ${input.tenantName} password: ${link}`);
       } else {
@@ -366,7 +380,7 @@ export class AuthService {
       const customer = await this.findCustomerByIdentifier(tx, tenant.id, trimmed, auth);
       const dest = channel === 'email' ? customer?.email : customer?.phone;
       if (!customer || !dest) return null;
-      return this.otp.issue(tx, { tenantId: tenant.id, customerId: customer.id, channel, destination: dest }, (code, minutes) => ({
+      return this.otp.issue(tx, { tenantId: tenant.id, customerId: customer.id, channel, destination: dest, phone: customer.phone }, (code, minutes) => ({
         text: `${code} is your ${tenant.name} login code. It expires in ${minutes} min. Never share it.`,
         subject: `${tenant.name} login code`,
       }));
@@ -543,12 +557,13 @@ export class AuthService {
         to: input.email,
         subject: `You're invited to ${input.workspaceName} on NetPort`,
         text:
-          `${input.inviterName} invited you to ${input.workspaceName}.\n\nSet your password here (magic invite link — expires in ${INVITE_TTL_HOURS} hours, single use):\n${link}\n\nAfter that, sign in at:\n${staffHint}\n\n` +
+          `${input.inviterName} invited you to ${input.workspaceName}.\n\nSet your password here (the link works once, for ${INVITE_TTL_HOURS} hours):\n${link}\n\nAfter that, sign in at:\n${staffHint}\n\n` +
           (installUrl ? `Put the staff app on your phone's home screen (open this on your phone):\n${installUrl}\n\n` : '') +
           `If you weren't expecting this, ignore this email.`,
         buttonLabel: installUrl ? ['Accept invite', 'Sign in', 'Install the staff app'] : ['Accept invite', 'Sign in'],
       },
       `invite:${row.id}`,
+      { tenantId: input.tenantId, messageClass: 'staff', urgent: true, usefulUntil: expiresAt },
     );
     return { inviteId: row.id, expiresAt };
   }
@@ -610,12 +625,16 @@ export class AuthService {
     const token = await this.newLinkToken({ tenantId, purpose: 'email_verify', principalType: 'staff', principalId: staffId, ttlMs: VERIFY_TTL_HOURS * 3_600_000 });
     if (!token) return;
     const link = `${env.PUBLIC_APP_URL}/auth/verify-email?token=${encodeURIComponent(token)}`;
-    await this.messaging.queueEmail({
-      to: email,
-      subject: `Verify your email for ${workspaceName}`,
-      text: `Welcome to NetPort!\n\nConfirm your email address to activate ${workspaceName}:\n${link}\n\nThis link expires in ${VERIFY_TTL_HOURS} hours.`,
-      buttonLabel: 'Verify email',
-    });
+    await this.messaging.queueEmail(
+      {
+        to: email,
+        subject: `Verify your email for ${workspaceName}`,
+        text: `Welcome to NetPort!\n\nConfirm your email address to activate ${workspaceName}:\n${link}\n\nThis link expires in ${VERIFY_TTL_HOURS} hours.`,
+        buttonLabel: 'Verify email',
+      },
+      undefined,
+      { tenantId, messageClass: 'staff', brand: 'netport', urgent: true, usefulUntil: new Date(Date.now() + VERIFY_TTL_HOURS * 3_600_000) },
+    );
   }
 
   async resendVerification(tenant: PublicTenant, email: string): Promise<void> {
@@ -678,12 +697,16 @@ export class AuthService {
     const token = await this.newLinkToken({ tenantId: target.tenantId, purpose: 'password_reset', principalType: input.principal, principalId: target.id, ttlMs: RESET_TTL_MINUTES * 60_000 });
     if (!token) return;
     const link = `${env.PUBLIC_APP_URL}/auth/reset-password?token=${encodeURIComponent(token)}`;
-    await this.messaging.queueEmail({
-      to: target.email,
-      subject: 'Reset your NetPort password',
-      text: `Someone requested a password reset for your account.\n\nReset it here (expires in ${RESET_TTL_MINUTES} minutes, single use):\n${link}\n\nIf this wasn't you, you can ignore this email.`,
-      buttonLabel: 'Reset password',
-    });
+    await this.messaging.queueEmail(
+      {
+        to: target.email,
+        subject: 'Reset your NetPort password',
+        text: `Someone requested a password reset for your account.\n\nReset it here (expires in ${RESET_TTL_MINUTES} minutes, single use):\n${link}\n\nIf this wasn't you, you can ignore this email.`,
+        buttonLabel: 'Reset password',
+      },
+      undefined,
+      { tenantId: target.tenantId, messageClass: 'password_reset', brand: 'netport', usefulUntil: new Date(Date.now() + RESET_TTL_MINUTES * 60_000) },
+    );
   }
 
   async resetPassword(token: string, password: string): Promise<void> {

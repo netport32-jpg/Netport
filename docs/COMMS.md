@@ -7,16 +7,16 @@ How NetPort sends SMS, email, in-app notices, and conditional offers for ISP ten
 | Channel | Who owns it | Pilot behaviour |
 | --- | --- | --- |
 | **SMS** | **Platform Africa's Talking** (default) | Metered per tenant / segment; optional branded `sms_sender_id`. BYO AT key is Advanced-only (collapsed in Settings) — prefer platform for pilot simplicity |
-| **Email** | **Platform SMTP only** (not Africa’s Talking) | `EMAIL_PROVIDER=smtp` + `SMTP_*` / `EMAIL_FROM`. Local/dev may use `console` (logs only). **Production forbids console** — see [DEPLOYMENT.md](./DEPLOYMENT.md) |
+| **Email** | **Platform only** (not Africa’s Talking) | `EMAIL_PROVIDER=smtp` + `SMTP_*`, or `EMAIL_PROVIDER=resend` + `RESEND_API_KEY`; both with `EMAIL_FROM`. See [Email](#email). Local/dev may use `console` (logs only). **Production forbids console** — see [DEPLOYMENT.md](./DEPLOYMENT.md) |
 | **WhatsApp** | ISP's own number, optional | Support number in branding opens deep links. With *Connect WhatsApp* (S9) chats arrive in the Inbox and the assistant can answer, within Meta's 24-hour window. Templates are not built |
 | **In-app** | Always on | Subscriber inbox; controlled by `notification_prefs.enableInApp` for automated events |
 
 ### Email vs SMS (configure once on Render)
 
-- **Email = SMTP.** Africa’s Talking is **SMS only**. Do not put AT credentials in `SMTP_*`.
+- **Email = SMTP or Resend's API.** Africa’s Talking is **SMS only**. Do not put AT credentials in `SMTP_*`.
 - **Local:** `EMAIL_PROVIDER=console` prints messages to API logs (no delivery).
-- **Production:** `EMAIL_PROVIDER=smtp` with a real relay (recommend [Resend SMTP](https://resend.com/docs/send-with-smtp) or Amazon SES SMTP). Set `EMAIL_FROM` to a verified domain.
-- **Flows that send email** (platform SMTP; does **not** debit ISP SMS credits):
+- **Production:** `EMAIL_PROVIDER=smtp` with a real mail server, or `EMAIL_PROVIDER=resend`. Set `EMAIL_FROM` to a verified domain.
+- **Flows that send email** (does **not** debit ISP SMS credits):
   - Staff invite + email verify + staff password reset
   - Subscriber password reset **when the matched customer has an email** (else SMS set-password link, which does debit credits)
   - Ops / security / STK spike alerts (`ALERT_EMAIL_TO`)
@@ -32,6 +32,56 @@ How NetPort sends SMS, email, in-app notices, and conditional offers for ISP ten
 - **Advanced (collapsed):** `sms.atUsername` + `sms.atApiKey` (encrypted at rest) — hide from day-to-day ISP ops
 
 OTP login SMS always uses the platform sender path and ignores marketing prefs.
+
+## Email
+
+Code: `backend/src/messaging/` (`email-html.ts` the look, `senders.ts` SMTP and Resend, `email-guard.service.ts` addresses and limits, `email.controller.ts` the webhook).
+
+**Who it is from.** Always the address in `EMAIL_FROM`. Mail from an ISP shows the ISP's name, logo, colour and support contact, and answers go to the ISP's support email (Settings → Branding). Without one, and for NetPort's own mail, answers go to `EMAIL_REPLY_TO`. Every mail has a plain-text part and no tracking. Only links to NetPort or to the ISP's own domain can be clicked, so text typed by a stranger cannot become a link.
+
+**Addresses that do not work.** Resend reports to `POST /webhooks/resend` (signed; refused when `RESEND_WEBHOOK_SECRET` is empty). After a permanent bounce or a spam report nothing more is sent to that address: the delivery log says `skipped_address` with the reason, and staff see it on the customer page. Entering another address clears it. Password links and sign-in codes then go by SMS (password links only where the ISP allows SMS links).
+
+- The list is per ISP: one ISP never learns that another writes to the same person. Reports that name no ISP (NetPort's own mail, or any mail sent by SMTP) count for everybody. That is why the API is better than Resend's SMTP.
+- Only a keyed hash of the address is stored. Changing `TOKEN_HASH_SECRET` empties the list in effect.
+- An address listed by mistake: take it off the suppression list at Resend first, then the platform owner calls `POST /platform/email/unblock` with `{"email": "..."}`. There is no screen for this yet.
+
+**Limits** (`EMAIL_DAILY_LIMIT`, `EMAIL_MONTHLY_LIMIT`; 0 = off). Counted per UTC day and month, as Resend does: a new day starts at 03:00 in Nairobi.
+
+| Mail | Goes out until |
+| --- | --- |
+| Sign-in codes, password links, customer notices, invites, email checks, NetPort's bills, suspension and deletion notices, on-call pages, alerts | Never held back by our count |
+| Messages to an ISP's team | 90% |
+| Everything else | 80% |
+
+Held mail (`waiting` in the delivery log) goes out in the first 20 minutes of the next day. After 3 days, or when its link would have expired, it is dropped and logged as `failed`. At 80% the platform owner is warned once a day, and once a month for the monthly limit. When Resend itself says the limit is used up, queued mail waits in the same way; a sign-in code cannot wait and fails.
+
+### Moving to Resend (NOT DONE YET)
+
+None of this has been set up. Until step 5 the platform keeps sending through the SMTP account it uses today.
+
+1. **Account.** Create a Resend account and add the domain `mail.netport.co.ke`. Leave open and click tracking off.
+2. **DNS** for netport.co.ke. Copy the exact names and values from Resend; they can differ from this list.
+   - DKIM: TXT `resend._domainkey.mail`
+   - SPF: TXT `send.mail`, and the MX record on `send.mail` for bounces
+   - DMARC: TXT `_dmarc.mail` = `v=DMARC1; p=none; rua=mailto:support@netport.co.ke`. After two weeks of good reports change `p=none` to `p=quarantine`, later to `p=reject`.
+   - Wait until Resend shows the domain as verified.
+3. **Mailbox.** Make sure `support@netport.co.ke` receives mail: answers go there.
+4. **Webhook.** In Resend add `{API_PUBLIC_URL}/webhooks/resend` with the events `email.bounced`, `email.complained`, `email.suppressed` and `email.failed`. Copy its signing secret.
+5. **Settings**, on the API and on the worker, in the Render dashboard. Do not sync `render.pilot.yaml` for this: it resets live settings.
+
+   ```bash
+   EMAIL_PROVIDER=resend
+   RESEND_API_KEY=re_...            # a key that may only send, for this domain only
+   RESEND_WEBHOOK_SECRET=whsec_...
+   EMAIL_FROM=NetPort <no-reply@mail.netport.co.ke>
+   EMAIL_REPLY_TO=support@netport.co.ke
+   EMAIL_DAILY_LIMIT=100
+   EMAIL_MONTHLY_LIMIT=3000
+   ```
+
+6. **Check.** Send yourself a password link and look at it in Gmail (*Show original* must say PASS for SPF, DKIM and DMARC). Then give a test customer the email `bounced@resend.dev` and ask for a password link: the customer page must say that the address does not work.
+
+Back to the old way: set `EMAIL_PROVIDER=smtp` and the old `EMAIL_FROM`. Keep the `SMTP_*` settings until Resend has worked for a while.
 
 ## SMS billing (prepaid segments)
 

@@ -435,6 +435,49 @@ export const ISP_DOC_GUIDES: DocGuide[] = [
     ],
   },
   {
+    slug: "new-requests",
+    title: "New requests: people who want to be connected",
+    summary: "From the first call to the first payment, without losing anyone on the way.",
+    chapter: "customers",
+    minutes: 5,
+    updated: "2026-12-31",
+    where: { label: "Open New requests", to: "/admin/requests" },
+    sections: [
+      {
+        heading: "Where they come from",
+        points: [
+          "A friend opens an invite from one of your customers and sends their details.",
+          "Someone uses your own request form. Copy its link, or turn it off, in Settings → Business settings → Service rules → New requests.",
+          "Someone calls or walks in: press Add request.",
+        ],
+      },
+      {
+        heading: "Work the queue",
+        steps: [
+          "Customers → New requests. People still waiting for a call come first, oldest at the top. A Too long label means call now.",
+          "Open the request, call them, then press I called them. Check their area and directions.",
+          "Can't reach them? Press No coverage. Areas without coverage at the bottom of the page counts where people are asking for you.",
+          "Ready to go? Press Book visit and choose the package, time and technician. This makes the customer, the first invoice and the installation job.",
+          "The technician finishes the job from Field jobs with the customer's confirmation.",
+        ],
+        points: ["Booking needs two permissions: Change customer details and Plan field jobs."],
+      },
+      {
+        heading: "How they pay",
+        points: [
+          "After installation (the usual way): when the customer confirms the finished job, an M-Pesa prompt for the full price goes to their phone.",
+          "Before the visit: they get an SMS with a link to pay when you book.",
+          "Internet starts only when the full price is paid. A part payment is kept as credit.",
+          "Prompt missed? Open the request and press Send M-Pesa prompt.",
+        ],
+      },
+    ],
+    fixes: [
+      { problem: "Booking says the customer already exists.", fix: "That phone number already belongs to a customer. Find them under All customers and create a field job from their page, then cancel the request." },
+      { problem: "Finished the job but no prompt went out.", fix: "A prompt is sent only when the customer confirmed the job. If it was closed without them, they got an SMS with a link instead. You can still press Send M-Pesa prompt." },
+    ],
+  },
+  {
     slug: "home-locations",
     title: "Home locations: asking customers, and who can see them",
     summary: "Get a customer's exact home so technicians can find it, without showing everyone where people live.",

@@ -365,6 +365,7 @@ export class SaasInvoicingService {
           ].join('\n'),
         },
         `saas-invoice:${inv.id}`,
+        { urgent: true },
       )
       .catch((err: Error) => this.logger.warn({ invoiceId: inv.id, err: err.message }, 'Invoice email failed'));
   }
@@ -414,6 +415,7 @@ export class SaasInvoicingService {
             ].join('\n'),
           },
           `saas-remind:${inv.id}:${stage}`,
+          { urgent: true },
         )
         .then(() => sent++)
         .catch((err: Error) => this.logger.warn({ invoiceId: inv.id, err: err.message }, 'Bill reminder failed'));

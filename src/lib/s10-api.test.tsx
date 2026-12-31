@@ -72,7 +72,8 @@ it("release notes only link to pages and guides that exist", () => {
   for (const [, link] of readFileSync(file, "utf8").matchAll(/link: '([^']+)'/g)) {
     const [, area, page, slug] = link.split("?")[0].split("/");
     expect(app, link).toContain(`<Route path="/${area}"`.replace('<Route path="/', 'path="/'));
-    expect(app, link).toContain(`<Route path="${page}"`);
+    // "/admin" alone is the area's first page.
+    expect(app, link).toContain(page ? `<Route path="${page}"` : `<Route index`);
     if (page === "docs") expect(ISP_DOC_GUIDES.map((g) => g.slug), link).toContain(slug);
   }
 });

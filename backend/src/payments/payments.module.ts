@@ -21,6 +21,7 @@ import { MpesaCallbacksService } from './mpesa/callbacks.service';
 import { MpesaWebhooksController } from './mpesa/webhooks.controller';
 import { GatewaysController } from './gateways/gateways.controller';
 import { GatewaysService } from './gateways/gateways.service';
+import { PayMethodsService } from './pay-methods.service';
 
 @Global()
 @Module({
@@ -41,9 +42,10 @@ import { GatewaysService } from './gateways/gateways.service';
     PaymentRoutingService,
     PaystackSettlement,
     GatewaysService,
+    PayMethodsService,
     { provide: PaystackClient, useFactory: () => (env.PAYSTACK_DRIVER === 'mock' ? new MockPaystackClient() : new HttpPaystackClient()) },
     { provide: DarajaClient, useFactory: () => (env.MPESA_DRIVER === 'mock' ? new MockDarajaClient() : new HttpDarajaClient()) },
   ],
-  exports: [GatewaysService, PaymentRoutingService, PaystackClient, PaymentsService, PaymentLedger, PaymentHooks, PaymentsProcessor, DarajaService, DarajaClient, MpesaCallbacksService],
+  exports: [GatewaysService, PayMethodsService, PaymentRoutingService, PaystackClient, PaymentsService, PaymentLedger, PaymentHooks, PaymentsProcessor, DarajaService, DarajaClient, MpesaCallbacksService],
 })
 export class PaymentsModule {}

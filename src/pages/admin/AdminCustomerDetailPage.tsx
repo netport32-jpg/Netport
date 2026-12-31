@@ -89,6 +89,14 @@ export default function AdminCustomerDetailPage() {
     enabled: !!id,
   });
 
+  const email = data?.customer.email;
+  const { data: emailStatus } = useQuery({
+    // By address, so a corrected one is checked again.
+    queryKey: ["admin", "customer", id, "email-status", email],
+    queryFn: () => adminApi.getEmailStatus(id),
+    enabled: !!email,
+  });
+
   const setStatus = useMutation({
     mutationFn: (input: { status: "active" | "suspended"; reason?: string; suspensionReason?: SuspensionReason }) =>
       adminApi.setCustomerStatus(id, input.status, input.reason, input.suspensionReason),
@@ -277,6 +285,9 @@ export default function AdminCustomerDetailPage() {
                   <span className="inline-flex items-center gap-1.5">
                     <Mail className="h-3.5 w-3.5" /> {customer.email}
                   </span>
+                )}
+                {customer.email && emailStatus?.problem && (
+                  <span className="basis-full text-destructive">{emailStatus.problem.message}</span>
                 )}
                 <span className="inline-flex items-center gap-1.5">
                   <CalendarDays className="h-3.5 w-3.5" /> Joined {formatDate(customer.createdAt)}

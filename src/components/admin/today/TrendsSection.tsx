@@ -4,7 +4,7 @@ import { adminApi } from "@/lib/admin-api";
 
 const CHART = ["hsl(var(--chart-1))", "hsl(var(--chart-2))", "hsl(var(--chart-3))", "hsl(var(--chart-4))"];
 
-/** Below the fold on Today: six-month revenue, plan mix, renewal and churn (analytics.view). */
+/** Below the fold on the Overview: six-month revenue, plan mix, renewal and churn (analytics.view). */
 export function TrendsSection() {
   const { data } = useQuery({ queryKey: ["admin", "kpis"], queryFn: adminApi.kpis, staleTime: 5 * 60_000 });
   return (

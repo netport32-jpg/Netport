@@ -4,6 +4,9 @@ import { DatabaseService } from '../database/database.service';
 
 const BATCH = 5_000;
 
+/** Closed, or never booked, and nothing changed for 90 days. */
+const STALE_REQUEST = sql`updated_at < now() - interval '90 days' and (status = 'cancelled' or (status in ('new', 'contacted', 'no_coverage') and customer_id is null))`;
+
 /**
  * Daily clean-up of rows that only matter for a while. Without it these tables outgrow the real
  * data, and personal data is kept for no reason. Payments, M-Pesa callbacks, invoices and audit
@@ -23,6 +26,8 @@ const RULES: { table: string; where: SQL }[] = [
     table: 'access_commands',
     where: sql`status in ('applied', 'skipped', 'failed') and created_at < now() - interval '6 months'`,
   },
+  // Closed requests, and ones that never led to a visit: people who did not become customers.
+  { table: 'connection_requests', where: STALE_REQUEST },
 ];
 
 @Injectable()
@@ -34,6 +39,14 @@ export class RetentionService {
   /** Small batches, each in its own transaction, so it never blocks live traffic for long. */
   async run(): Promise<Record<string, number>> {
     const removed: Record<string, number> = {};
+    // First the friend's details on the invite they used, unless they became a customer or asked again since.
+    await this.db.asMaintenance((tx) =>
+      tx.execute(sql`
+        update referrals set referee_name = null, referee_email = null, referee_phone = null
+        where referee_customer_id is null
+          and id in (select referral_id from connection_requests where ${STALE_REQUEST})
+          and id not in (select referral_id from connection_requests where referral_id is not null and not (${STALE_REQUEST}))`),
+    );
     for (const rule of RULES) {
       let total = 0;
       for (;;) {

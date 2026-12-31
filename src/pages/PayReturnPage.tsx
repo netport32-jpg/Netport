@@ -4,6 +4,7 @@ import { CheckCircle2, Clock, Loader2, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { verifyCheckout } from "@/lib/api";
 import { useBranding } from "@/hooks/use-branding";
+import { checkoutBack } from "@/lib/connect-api";
 
 type State = "checking" | "paid" | "failed" | "waiting" | "cancelled";
 
@@ -13,6 +14,8 @@ export default function PayReturnPage() {
   const id = params.get("payment") ?? "";
   const cancelled = params.get("cancelled") === "1";
   const { tenant } = useBranding();
+  // Someone paying for a new connection has no account to go back to, only their tracking page.
+  const [track] = useState(() => checkoutBack(id));
   const [state, setState] = useState<State>(cancelled ? "cancelled" : "checking");
   const [amount, setAmount] = useState<number | null>(null);
   const tries = useRef(0);
@@ -47,7 +50,7 @@ export default function PayReturnPage() {
 
   const view: Record<State, { icon: JSX.Element; title: string; text: string }> = {
     checking: { icon: <Loader2 className="h-10 w-10 animate-spin text-primary" />, title: "Confirming your payment…", text: "This takes a few seconds." },
-    paid: { icon: <CheckCircle2 className="h-10 w-10 text-success" />, title: "Payment received", text: `${amount ? `KES ${amount.toLocaleString()} ` : ""}has been added to your account. Thank you!` },
+    paid: { icon: <CheckCircle2 className="h-10 w-10 text-success" />, title: "Payment received", text: track ? `We have your payment${amount ? ` of KES ${amount.toLocaleString()}` : ""}. Thank you.` : `${amount ? `KES ${amount.toLocaleString()} ` : ""}has been added to your account. Thank you!` },
     waiting: { icon: <Clock className="h-10 w-10 text-warning" />, title: "Payment is being confirmed", text: "We'll update your account as soon as the provider confirms it. You don't need to pay again." },
     failed: { icon: <XCircle className="h-10 w-10 text-danger" />, title: "Payment not completed", text: "No money was taken. You can try again or choose another way to pay." },
     cancelled: { icon: <XCircle className="h-10 w-10 text-muted-foreground" />, title: "Payment cancelled", text: "No money was taken. You can choose another way to pay." },
@@ -61,7 +64,7 @@ export default function PayReturnPage() {
         <p className="mt-2 text-sm text-muted-foreground">{v.text}</p>
         {state !== "checking" && (
           <Button asChild size="lg" className="mt-6 w-full">
-            <Link to="/app">Back to {tenant?.name ?? "my account"}</Link>
+            {track ? <Link to={track} replace>{state === "paid" ? "See your progress" : "Back to your request"}</Link> : <Link to="/app">Back to {tenant?.name ?? "my account"}</Link>}
           </Button>
         )}
       </div>

@@ -1,4 +1,5 @@
-import type { campaigns, referralPrograms, referralRewards, referrals, voucherRedemptions } from '../database/schema';
+import { requestRef } from '../connections/connection-rules';
+import type { campaigns, referralPrograms, referralRewards, referrals, RequestStatus, voucherRedemptions } from '../database/schema';
 import { iso } from './segments';
 import type { VoucherRow } from './voucher-rules';
 
@@ -169,7 +170,7 @@ export function toProgramDto(p: ReferralProgramRow) {
 }
 
 /** Staff wire shape (matches frontend `Referral`). */
-export function toReferralDto(r: ReferralRow, j: { referrerName: string | null; refereeCustomerName: string | null; shareUrl: string }) {
+export function toReferralDto(r: ReferralRow, j: { referrerName: string | null; refereeCustomerName: string | null; shareUrl: string; request?: { id: string; number: number; status: RequestStatus } | null }) {
   return {
     id: r.id,
     programId: r.programId,
@@ -183,6 +184,8 @@ export function toReferralDto(r: ReferralRow, j: { referrerName: string | null; 
     refereePhone: r.refereePhone,
     status: r.status,
     qualifyingPaymentId: r.qualifyingPaymentId,
+    /** Their request to be connected, when they made one. */
+    request: j.request ? { id: j.request.id, ref: requestRef(j.request.number), status: j.request.status } : null,
     createdAt: r.createdAt.toISOString(),
     qualifiedAt: iso(r.qualifiedAt),
     rewardedAt: iso(r.rewardedAt),

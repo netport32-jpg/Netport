@@ -1,4 +1,4 @@
-import { renderEmailHtml } from './email-html';
+import { renderEmailHtml, renderEmailText, type EmailBrand } from './email-html';
 
 describe('renderEmailHtml', () => {
   const verify =
@@ -36,5 +36,37 @@ describe('renderEmailHtml with a label per button', () => {
     const html = renderEmailHtml('a\nhttps://x.test/1\nb\nhttps://x.test/2\nc\nhttps://x.test/3', ['Accept invite', 'Sign in']);
     expect(html.indexOf('Accept invite')).toBeLessThan(html.indexOf('Sign in'));
     expect(html).toContain('Open link');
+  });
+});
+
+describe('renderEmailHtml for a sender', () => {
+  const brand: EmailBrand = { name: 'Acme <b>Net</b>', color: '#0F766E', logoUrl: 'https://api.example/public/uploads/a.png', netport: false, supportEmail: 'help@acme.example', supportPhone: '0700 000 001' };
+  const trusted = (host: string) => host === 'acme.netport.example';
+
+  it('shows the name in words, the logo, the colour and how to get help, all escaped', () => {
+    const html = renderEmailHtml('Hello', 'Open', { brand, trusted });
+    expect(html).toContain('Acme &lt;b&gt;Net&lt;/b&gt;');
+    expect(html).not.toContain('<b>Net');
+    expect(html).toContain('src="https://api.example/public/uploads/a.png"');
+    expect(html).toContain('#0F766E');
+    expect(html).toContain('0700 000 001 or help@acme.example');
+    expect(renderEmailText('Hello', brand)).toContain('Need help? Contact 0700 000 001 or help@acme.example.');
+  });
+
+  it('makes one button, also from a line that ends in a link', () => {
+    const html = renderEmailHtml('A job for you.\n\nOpen the job: https://acme.netport.example/jobs/1\nMap: https://acme.netport.example/map', 'Open', { brand, trusted });
+    expect(html).toContain('>Open the job</a>');
+    expect(html.match(/<td bgcolor=/g)).toHaveLength(1);
+    expect(renderEmailHtml('a\nhttps://acme.netport.example/1\nb\nhttps://acme.netport.example/2', ['One', 'Two'], { brand, trusted }).match(/<td bgcolor=/g)).toHaveLength(1);
+  });
+
+  it('never makes a link of an address that a stranger typed', () => {
+    const html = renderEmailHtml('New request from\nhttps://evil.example/login\nPay here: https://evil.example\nhttps://acme.netport.example@evil.example/x', 'Open', { brand, trusted });
+    expect(html).not.toContain('href=');
+    expect(html).toContain('https://evil.example/login');
+  });
+
+  it('ignores a colour that is not a colour', () => {
+    expect(renderEmailHtml('x', 'Open', { brand: { ...brand, color: 'red;}</style>' }, trusted })).not.toContain('</style>');
   });
 });

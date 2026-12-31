@@ -23,7 +23,7 @@ const rechargeSchema = z
 const deliveryQuery = zPageQuery
   .extend({
     channel: z.enum(['sms', 'email']).optional(),
-    status: z.enum(['queued', 'sent', 'failed', 'skipped_unpaid', 'skipped_byo']).optional(),
+    status: z.enum(['queued', 'sent', 'failed', 'skipped_unpaid', 'skipped_byo', 'skipped_address', 'waiting']).optional(),
   })
   .strict();
 

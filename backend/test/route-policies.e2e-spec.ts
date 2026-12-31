@@ -51,6 +51,13 @@ const PUBLIC_ROUTES = new Set([
   'POST /webhooks/lnm/c2b/:token/confirm',
   'GET /public/referrals/:code',
   'POST /public/referrals/attribute',
+  // Asking to be connected (throttled), and one request by the random token in its link (src/connections).
+  'GET /public/connect',
+  'POST /public/connect',
+  'GET /public/connect/:token',
+  'POST /public/connect/:token/pay',
+  'POST /public/connect/:token/checkout',
+  'POST /public/connect/:token/login-link',
   // Subscriber password auth (tenant resolved from host; rate-limited, anti-enumeration).
   'POST /auth/subscriber/login',
   'POST /auth/subscriber/forgot-password',
@@ -91,6 +98,8 @@ const PUBLIC_ROUTES = new Set([
   // WhatsApp Cloud API: GET is Meta's verify-token handshake, POST is signed with the app secret (src/assistant).
   'GET /webhooks/whatsapp',
   'POST /webhooks/whatsapp',
+  // Bounce and spam reports from Resend: signed with the webhook secret, refused without one (src/messaging).
+  'POST /webhooks/resend',
   // Android app (src/twa): build manifest and app-link proof. Branding and certificate fingerprints only, no secrets.
   'GET /public/twa/:file',
   'GET /.well-known/assetlinks.json',

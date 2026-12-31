@@ -186,7 +186,8 @@ export default function PrivacyPage() {
           <tr><th>Data</th><th>How long</th></tr>
         </thead>
         <tbody>
-          <tr><td>ISP workspace data (customers, payments, tickets)</td><td>While the ISP's account is open, then 30 days for export, then deleted</td></tr>
+          <tr><td>ISP workspace data (customers, payments, tickets)</td><td>While the ISP's account is open, then 30 days for export. Automatic deletion after that is paused at the moment, so we may hold it for longer</td></tr>
+          <tr><td>A request to be connected (name, phone numbers, area, and email, location and notes if given)</td><td>If no visit is booked, deleted 90 days after the last change. If one is booked, kept with the ISP's customer records</td></tr>
           <tr><td>A customer the ISP deletes</td><td>Can be restored for 30 days; then their personal details are erased. Payment records stay, as tax law requires</td></tr>
           <tr><td>A customer's home location</td><td>Until the customer shares a new one, the ISP removes it, or the customer's account is deleted</td></tr>
           <tr><td>Support assistant chats</td><td>The period the ISP sets (7 to 730 days), then deleted</td></tr>

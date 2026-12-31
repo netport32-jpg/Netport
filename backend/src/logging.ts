@@ -13,7 +13,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  * Addresses without their secrets: any long part with a digit in it that is not a record id is
  * treated as a token (webhooks, invitations, router scripts), so a new secret URL is covered too.
  */
-export const redactUrl = (url: string) => url.replace(/([?&](?:token|code|key|secret)=)[^&]+/gi, '$1[redacted]').replace(/[A-Za-z0-9_-]{20,}/g, (part) => (UUID.test(part) || !/\d/.test(part) ? part : '[token]'));
+export const redactUrl = (url: string) => url.replace(/(\/public\/connect\/)[^/?#]+/gi, '$1[token]').replace(/([?&](?:token|code|key|secret)=)[^&]+/gi, '$1[redacted]').replace(/[A-Za-z0-9_-]{20,}/g, (part) => (UUID.test(part) || !/\d/.test(part) ? part : '[token]'));
 
 /** Structured JSON logs with secrets and PII redacted. */
 export const loggerParams: Params = {

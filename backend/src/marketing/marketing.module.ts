@@ -12,5 +12,6 @@ import { VouchersService } from './vouchers.service';
   imports: [CustomersModule],
   controllers: [CampaignsController, ReferralsController, VouchersController],
   providers: [CampaignsService, ReferralsService, VouchersService],
+  exports: [ReferralsService],
 })
 export class MarketingModule {}

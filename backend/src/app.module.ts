@@ -27,6 +27,7 @@ import { MarketingModule } from './marketing/marketing.module';
 import { IncidentsModule } from './incidents/incidents.module';
 import { CompensationModule } from './compensation/compensation.module';
 import { JobsModule } from './jobs/jobs.module';
+import { ConnectionsModule } from './connections/connections.module';
 import { UsageModule } from './usage/usage.module';
 import { AssistantModule } from './assistant/assistant.module';
 import { TwaModule } from './twa/twa.module';
@@ -72,6 +73,7 @@ export const DOMAIN_MODULES = [
   IncidentsModule,
   CompensationModule,
   JobsModule,
+  ConnectionsModule,
   UsageModule,
   AssistantModule,
   TwaModule,

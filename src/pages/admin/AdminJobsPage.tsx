@@ -14,11 +14,11 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { StatusBadge, type StatusTone } from "@/components/ui/status-badge";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
+import { TechnicianSelect, VisitWindowFields } from "@/components/admin/jobs/VisitFields";
 import { useAdminPermissions } from "@/components/admin/useAdminPermissions";
 import { errorMessage, isApiError } from "@/lib/api";
 import { formatDate, relativeTime } from "@/lib/format";
 import { infraApi } from "@/lib/infra-api";
-import { opsApi } from "@/lib/ops-api";
 import {
   JOB_STATUS_LABEL,
   JOB_TYPE_LABEL,
@@ -153,7 +153,6 @@ const toIso = (local: string) => (local ? new Date(local).toISOString() : null);
 export function NewJobDialog({ open, onOpenChange, preset }: { open: boolean; onOpenChange: (o: boolean) => void; preset: Partial<JobInput> }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
-  const staff = useQuery({ queryKey: ["admin", "staff"], queryFn: opsApi.listStaff, enabled: open });
   const [type, setType] = useState<JobType>(preset.type ?? (preset.ticketId ? "repair" : "install"));
   const [title, setTitle] = useState("");
   const [priority, setPriority] = useState<JobPriority>("normal");
@@ -223,28 +222,8 @@ export function NewJobDialog({ open, onOpenChange, preset }: { open: boolean; on
             <Label htmlFor="job-title">Title</Label>
             <Input id="job-title" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={140} placeholder={JOB_TYPE_LABEL[type]} />
           </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="job-assignee">Technician</Label>
-            <Select value={assignee} onValueChange={setAssignee}>
-              <SelectTrigger id="job-assignee"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="none">Nobody yet</SelectItem>
-                {(staff.data ?? []).filter((s) => s.status === "active").map((s) => (
-                  <SelectItem key={s.id} value={s.id}>{s.fullName}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="space-y-1.5">
-              <Label htmlFor="job-start">From</Label>
-              <Input id="job-start" type="datetime-local" value={start} onChange={(e) => setStart(e.target.value)} />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="job-end">To</Label>
-              <Input id="job-end" type="datetime-local" value={end} min={start || undefined} onChange={(e) => setEnd(e.target.value)} />
-            </div>
-          </div>
+          <TechnicianSelect id="job-assignee" value={assignee} onChange={setAssignee} />
+          <VisitWindowFields idPrefix="job" start={start} end={end} onStart={setStart} onEnd={setEnd} />
           <div className="space-y-1.5">
             <Label htmlFor="job-address">Address or directions</Label>
             <Input id="job-address" value={address} onChange={(e) => setAddress(e.target.value)} maxLength={300} placeholder="From the customer if left empty" />
@@ -644,6 +623,13 @@ function FinishDialog({ job, open, onOpenChange, onDone, canSkip }: { job: JobDe
             <Label htmlFor="job-notes">What was done</Label>
             <Textarea id="job-notes" rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={2000} />
           </div>
+          {job.type === "install" && job.customer && (
+            <p className="rounded-lg bg-info-soft p-3 text-sm">
+              {skip
+                ? "If this came from New requests and is paid after installation, the customer gets an SMS with a link to pay. No payment prompt goes to their phone when you close without them."
+                : "If this came from New requests and is paid after installation, the payment prompt goes to the customer's phone when you finish. They approve it there."}
+            </p>
+          )}
           {canSkip && job.needsSignOff && !confirmedInApp && (
             <div className="space-y-2 rounded-lg border border-border p-3">
               <label className="flex items-center gap-2 text-sm">

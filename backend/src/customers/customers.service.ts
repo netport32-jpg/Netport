@@ -6,11 +6,13 @@ import { quotePlanChange } from '../billing/plan-change';
 import { approxDays } from '../billing/period';
 import { DatabaseService, type Tx } from '../database/database.service';
 import {
+  connectionRequests,
   customerCredits,
   customerPlanOverrides,
   customers,
   invoices,
   legacyPayments,
+  OPEN_REQUEST_STATUSES,
   payments,
   plans,
   routerCpes,
@@ -143,37 +145,41 @@ export class CustomersService {
     });
   }
 
+  /**
+   * The customer and their first invoice, inside the caller's transaction. No message is sent: a
+   * booked visit makes the customer long before they have a use for a password. Fields the ISP
+   * requires on its own form cannot be asked for there, so `skipCustomFields` leaves them empty.
+   */
+  async createIn(tx: Tx, tenantId: string, input: CreateCustomerInput, o: { skipCustomFields?: boolean } = {}) {
+    await this.entitlements.assertCanAdd(tx, tenantId, 'customers');
+    const custom = o.skipCustomFields ? {} : await this.customFields.validate(tx, 'customer', input.customFields ?? {});
+    const accountNumber = await this.billing.nextAccountNumber(tx, tenantId);
+    const [c] = await tx
+      .insert(customers)
+      .values({
+        tenantId,
+        accountNumber,
+        fullName: input.fullName,
+        phone: input.phone,
+        email: input.email || null,
+        address: input.address ?? null,
+        area: input.area ?? null,
+        notes: input.notes ?? null,
+        tags: input.tags ?? [],
+        customFields: custom,
+        status: 'pending',
+      })
+      .returning();
+    await this.webhooks.emit(tx, tenantId, 'customer.created', webhookCustomer(c));
+    const invoice = input.planId ? await this.billing.ensureInvoiceForPlan(tx, { tenantId, customerId: c.id, planId: input.planId }) : null;
+    return { customer: c, invoice };
+  }
+
   /** Staff in the console, or an API key (only the tenant is used). */
   async create(staff: Pick<StaffPrincipal, 'tenantId'>, input: CreateCustomerInput) {
-    const result = await this.db.tx(async (tx) => {
-      await this.entitlements.assertCanAdd(tx, staff.tenantId, 'customers');
-      const custom = await this.customFields.validate(tx, 'customer', input.customFields ?? {});
-      const accountNumber = await this.billing.nextAccountNumber(tx, staff.tenantId);
-      const [c] = await tx
-        .insert(customers)
-        .values({
-          tenantId: staff.tenantId,
-          accountNumber,
-          fullName: input.fullName,
-          phone: input.phone,
-          email: input.email || null,
-          address: input.address ?? null,
-          area: input.area ?? null,
-          notes: input.notes ?? null,
-          tags: input.tags ?? [],
-          customFields: custom,
-          status: 'pending',
-        })
-        .returning();
-      await this.webhooks.emit(tx, staff.tenantId, 'customer.created', webhookCustomer(c));
-      let invoice = null;
-      if (input.planId) {
-        invoice = toInvoiceDto(await this.billing.ensureInvoiceForPlan(tx, { tenantId: staff.tenantId, customerId: c.id, planId: input.planId }));
-      }
-      return { customer: c, invoice };
-    });
+    const result = await this.db.tx((tx) => this.createIn(tx, staff.tenantId, input));
     await this.sendSetPasswordLink(staff.tenantId, result.customer);
-    return { ...toCustomerDto(result.customer), invoice: result.invoice };
+    return { ...toCustomerDto(result.customer), invoice: result.invoice ? toInvoiceDto(result.invoice) : null };
   }
 
   private async load(tx: Tx, id: string) {
@@ -395,6 +401,11 @@ export class CustomersService {
         .set({ deletedAt: new Date(), status: 'suspended', phone: `${c.phone}${tag}`, email: c.email ? `${c.email}${tag}` : null })
         .where(eq(customers.id, id));
       await tx.update(subscriptions).set({ status: 'cancelled' }).where(eq(subscriptions.customerId, id));
+      // Their request to be connected ends too, and its page stops asking for money.
+      await tx
+        .update(connectionRequests)
+        .set({ status: 'cancelled', closedAt: new Date(), closeReason: 'The customer was deleted' })
+        .where(and(eq(connectionRequests.customerId, id), inArray(connectionRequests.status, [...OPEN_REQUEST_STATUSES])));
       await this.access.queueCustomerAccess(tx, staff.tenantId, id, 'suspend', `delete:${id}`, { type: 'staff', id: staff.id });
       await tx
         .update(sessions)

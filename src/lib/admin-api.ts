@@ -441,6 +441,8 @@ export const adminApi = {
   listCustomers: (search?: string) => api.list<CustomerListItem>("/customers", { search }),
   createCustomer: (input: CustomerInput) => api.post<Customer & { invoice: Invoice | null }>("/customers", input),
   getCustomer: (id: UUID) => api.get<CustomerDetail>(`/customers/${id}`),
+  /** Set when mail to this customer's address came back or was reported as spam. */
+  getEmailStatus: (id: UUID) => api.get<{ problem: { reason: string; message: string; since: string } | null }>(`/customers/${id}/email-status`),
   updateCustomer: (id: UUID, patch: Partial<Omit<CustomerInput, "planId">>) => api.patch<Customer>(`/customers/${id}`, patch),
   /** `suspensionReason` is required to suspend; `reason` is a free note for staff. */
   setCustomerStatus: (id: UUID, status: "active" | "suspended", reason?: string, suspensionReason?: SuspensionReason) =>

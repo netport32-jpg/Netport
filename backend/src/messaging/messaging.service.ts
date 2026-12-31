@@ -2,8 +2,10 @@ import { WaTemplatesService } from '../whatsapp/wa-templates.service';
 import { randomUUID } from 'node:crypto';
 import { Injectable, Logger } from '@nestjs/common';
 import { and, eq, isNull, sql } from 'drizzle-orm';
+import { env } from '../config/env';
 import { DatabaseService } from '../database/database.service';
 import {
+  customDomains,
   customerCredits,
   customers,
   DEFAULT_NOTIFICATION_PREFS,
@@ -12,20 +14,26 @@ import {
   notifications,
   plans,
   subscriptions,
+  tenantBranding,
   tenantSettings,
   whatsappTemplates,
   type DeliveryMessageClass,
+  type DeliveryStatus,
   type MessageEventKey,
   type NotificationPrefs,
   type NotificationType,
 } from '../database/schema';
 import { QUEUES, QueueService } from '../queues/queue.service';
+import { ispName } from '../tenancy/isp-name';
+import { publicFileUrl } from '../uploads/uploads.service';
 import { ConsentService } from './consent.service';
 import { agreedToMarketing } from './marketing-consent';
 import { knownVars } from './default-message-templates';
 import { MessagingCreditsService } from './messaging-credits.service';
+import { BLOCK_TEXT, EmailGuardService, nextPeriod, type EmailPriority } from './email-guard.service';
+import { netportBrand, renderEmailHtml, renderEmailText, type EmailBrand } from './email-html';
 import { SmsRouter } from './gateways/sms-router.service';
-import { EmailSender, type EmailMessage } from './senders';
+import { EmailQuotaError, EmailSender, type EmailMessage } from './senders';
 import { TemplatesService, type TemplateVars } from './templates.service';
 
 export interface CustomerNotice {
@@ -87,6 +95,30 @@ export type SmsJob = {
   platformPaid?: boolean;
 };
 
+export interface EmailOpts {
+  /** The ISP this mail belongs to: its delivery log, its list of addresses that do not work, and its name on the mail. */
+  tenantId?: string | null;
+  messageClass?: DeliveryMessageClass;
+  /** `netport`: NetPort writes to the ISP itself, about its NetPort account. Default: the ISP's name when there is a tenant. */
+  brand?: 'isp' | 'netport';
+  /** Goes out even when the day's emails are nearly used up. Codes, password links and receipts always do. */
+  urgent?: boolean;
+  /** A link that stops working then is not worth sending later. */
+  usefulUntil?: Date;
+}
+
+/** Queued email. `key` is the same for every try; `firstAt` is set once it had to wait for the email limit. */
+export type EmailJob = EmailMessage & Omit<EmailOpts, 'usefulUntil'> & { usefulUntil?: string; firstAt?: string };
+
+type EmailOutcome = { sent: true } | { sent: false; reason: string; later?: Date };
+
+/** Mail held back by the limit is dropped after this long: old news helps nobody. */
+const LONGEST_WAIT_MS = 3 * 24 * 60 * 60_000;
+/** Mail that waited does not all leave in the first second of the new day. */
+const SPREAD_MS = 20 * 60_000;
+const GOES_FIRST = new Set<DeliveryMessageClass>(['otp', 'password_reset', 'lifecycle']);
+const PLAIN_ADDRESS = /^[^\s@<>,;"]+@[^\s@<>,;"]+\.[^\s@<>,;"]+$/;
+
 /**
  * Result of {@link MessagingService.sendAuthSms}.
  * Password-auth agent: soft-fail on `insufficient_credits` with a generic response.
@@ -118,6 +150,7 @@ export class MessagingService {
     private readonly credits: MessagingCreditsService,
     private readonly waTemplates: WaTemplatesService,
     private readonly consent: ConsentService,
+    private readonly guard: EmailGuardService,
   ) {}
 
   /**
@@ -166,8 +199,15 @@ export class MessagingService {
     return { providerMessageId: r.providerMessageId };
   }
 
-  sendEmailNow(msg: EmailMessage, opts?: { tenantId?: string | null; messageClass?: DeliveryMessageClass }) {
-    return this.dispatchEmail(msg, opts);
+  /** For codes and alerts somebody waits for. Throws when it did not go out. */
+  async sendEmailNow(msg: EmailMessage, opts?: EmailOpts): Promise<void> {
+    const r = await this.dispatchEmail({ key: randomUUID(), ...msg }, { ...opts, urgent: true });
+    if (!r.sent) throw new Error(`Email not sent: ${r.reason}`);
+  }
+
+  /** False when mail to this address came back or was reported as spam. Unknown counts as working. */
+  async emailWorks(tenantId: string, email: string): Promise<boolean> {
+    return !(await this.guard.blockedNow(tenantId, email));
   }
 
   /** Queue one SMS. The job id doubles as the message key, so a re-queued message is never sent twice. */
@@ -187,17 +227,17 @@ export class MessagingService {
     return this.queue.add(QUEUES.notifications, 'sms', data, { jobId: key });
   }
 
-  queueEmail(
-    msg: EmailMessage,
-    jobId?: string,
-    opts?: { tenantId?: string | null; messageClass?: DeliveryMessageClass },
-  ) {
-    return this.queue.add(
-      QUEUES.notifications,
-      'email',
-      { ...msg, tenantId: opts?.tenantId ?? null, messageClass: opts?.messageClass ?? 'other' },
-      jobId ? { jobId } : undefined,
-    );
+  queueEmail(msg: EmailMessage, jobId?: string, opts?: EmailOpts) {
+    const data: EmailJob = {
+      ...msg,
+      key: jobId ?? randomUUID(),
+      tenantId: opts?.tenantId ?? null,
+      messageClass: opts?.messageClass ?? 'other',
+      ...(opts?.brand ? { brand: opts.brand } : {}),
+      ...(opts?.urgent ? { urgent: true } : {}),
+      ...(opts?.usefulUntil ? { usefulUntil: opts.usefulUntil.toISOString() } : {}),
+    };
+    return this.queue.add(QUEUES.notifications, 'email', { ...data }, jobId ? { jobId } : undefined);
   }
 
   private async loadPrefs(tenantId: string): Promise<NotificationPrefs> {
@@ -376,44 +416,100 @@ export class MessagingService {
     return r;
   }
 
-  async processEmailJob(data: EmailMessage & { tenantId?: string | null; messageClass?: DeliveryMessageClass }) {
-    const { tenantId, messageClass, ...msg } = data;
-    await this.dispatchEmail(msg, { tenantId, messageClass });
+  async processEmailJob(data: EmailJob): Promise<void> {
+    const { tenantId, messageClass, brand, urgent, usefulUntil, firstAt, ...msg } = data;
+    const opts: EmailOpts = { tenantId, messageClass, brand, urgent };
+    if (usefulUntil && Date.parse(usefulUntil) <= Date.now()) return this.logEmail(msg, opts, 'failed', 'Not sent: its link had already expired');
+    const r = await this.dispatchEmail(msg, opts);
+    if (r.sent || !r.later) return;
+
+    const since = firstAt ?? new Date().toISOString();
+    const tooLate = usefulUntil ? r.later.getTime() >= Date.parse(usefulUntil) : r.later.getTime() - Date.parse(since) > LONGEST_WAIT_MS;
+    if (tooLate) return this.logEmail(msg, opts, 'failed', `Not sent: ${r.reason}, and it would be too late by then`);
+    const wait = r.later.getTime() - Date.now() + Math.floor(Math.random() * SPREAD_MS);
+    // The id is fixed per day, so a job that is run twice waits once.
+    await this.queue.add(QUEUES.notifications, 'email', { ...data, firstAt: since }, { jobId: `${msg.key ?? randomUUID()}:wait:${r.later.toISOString().slice(0, 10)}`, delay: Math.max(0, wait) });
+    if (!firstAt) await this.logEmail(msg, opts, 'waiting', r.reason);
   }
 
-  private async dispatchEmail(
-    msg: EmailMessage,
-    opts?: { tenantId?: string | null; messageClass?: DeliveryMessageClass },
-  ) {
-    const messageClass = opts?.messageClass ?? 'other';
+  private priority(o: EmailOpts): EmailPriority {
+    const c = o.messageClass ?? 'other';
+    return o.urgent || GOES_FIRST.has(c) ? 'first' : c === 'staff' ? 'staff' : 'later';
+  }
+
+  private logEmail(msg: EmailMessage, o: EmailOpts, status: DeliveryStatus, error?: string, providerMessageId?: string): Promise<void> {
+    return this.credits.logDelivery({ tenantId: o.tenantId, channel: 'email', messageClass: o.messageClass ?? 'other', to: msg.to, segments: 0, status, provider: this.email.name, error, providerMessageId });
+  }
+
+  private async dispatchEmail(msg: EmailMessage, opts: EmailOpts = {}): Promise<EmailOutcome> {
+    const { tenantId, messageClass } = opts;
     if (messageClass === 'marketing') {
-      const tenantId = opts?.tenantId;
       const agreed = !!tenantId && (await this.db.withTenant(tenantId, (tx) => agreedToMarketing(tx, tenantId, { email: msg.to })));
-      if (!agreed) return;
+      if (!agreed) return { sent: false, reason: 'no consent to marketing' };
     }
+    const block = await this.guard.blockedNow(tenantId, msg.to);
+    if (block) {
+      await this.logEmail(msg, opts, 'skipped_address', BLOCK_TEXT[block.reason]);
+      return { sent: false, reason: 'the address does not work' };
+    }
+    const later = await this.guard.reserve(this.priority(opts));
+    if (later) return { sent: false, reason: 'the email limit is nearly used up', later };
+
     try {
-      await this.email.send(msg);
-      await this.credits.logDelivery({
-        tenantId: opts?.tenantId,
-        channel: 'email',
-        messageClass,
-        to: msg.to,
-        segments: 0,
-        status: 'sent',
-        provider: this.email.name,
-      });
+      const r = await this.email.send(await this.dress(msg, opts));
+      await this.logEmail(msg, opts, 'sent', undefined, r?.providerMessageId);
+      return { sent: true };
     } catch (err) {
-      await this.credits.logDelivery({
-        tenantId: opts?.tenantId,
-        channel: 'email',
-        messageClass,
-        to: msg.to,
-        segments: 0,
-        status: 'failed',
-        provider: this.email.name,
-        error: err instanceof Error ? err.message : 'send failed',
-      });
+      await this.guard.release();
+      if (err instanceof EmailQuotaError) return { sent: false, reason: 'the email limit is used up', later: nextPeriod(err.period) };
+      await this.logEmail(msg, opts, 'failed', err instanceof Error ? err.message : 'send failed');
       throw err;
     }
+  }
+
+  /** Puts the sender's name, look and contact on a plain text. */
+  private async dress(msg: EmailMessage, opts: EmailOpts): Promise<EmailMessage> {
+    const { tenantId } = opts;
+    const isp =
+      tenantId && opts.brand !== 'netport'
+        ? await this.ispBrand(tenantId).catch((err: Error) => {
+            this.logger.warn({ tenantId, err: err.message }, 'Email sent without the ISP look');
+            return null;
+          })
+        : null;
+    const brand = isp?.brand ?? netportBrand(env.EMAIL_REPLY_TO ?? null);
+    const replyTo = (isp && brand.supportEmail) || env.EMAIL_REPLY_TO;
+    const own = [env.PUBLIC_APP_URL, env.API_PUBLIC_URL, env.PORTAL_PUBLIC_URL].flatMap((u) => (u ? [new URL(u).hostname.toLowerCase()] : []));
+    const base = env.TENANT_BASE_DOMAIN.toLowerCase();
+    const trusted = (host: string) => own.includes(host) || host === base || host.endsWith(`.${base}`) || !!isp?.domains.includes(host);
+    return {
+      ...msg,
+      tenantId: tenantId ?? null,
+      text: renderEmailText(msg.text, brand),
+      html: msg.html ?? renderEmailHtml(msg.text, msg.buttonLabel ?? (brand.netport ? 'Open NetPort' : 'Open'), { brand, trusted }),
+      ...(isp ? { fromName: brand.name } : {}),
+      ...(replyTo ? { replyTo } : {}),
+    };
+  }
+
+  private async ispBrand(tenantId: string): Promise<{ brand: EmailBrand; domains: string[] }> {
+    return this.db.withTenant(tenantId, async (tx) => {
+      const name = await ispName(tx, tenantId);
+      const [b] = await tx.select().from(tenantBranding).where(eq(tenantBranding.tenantId, tenantId));
+      const domains = await tx.select({ host: customDomains.hostname }).from(customDomains).where(and(eq(customDomains.tenantId, tenantId), eq(customDomains.status, 'active')));
+      const logo = b?.logoKey ? publicFileUrl(b.logoKey) : b?.logoUrl;
+      return {
+        brand: {
+          name,
+          color: b?.primaryColor ?? '',
+          // Mail apps load pictures over https only. An address with a query could be used to follow people.
+          logoUrl: logo && /^https:\/\/[^?#\s]+$/.test(logo) ? logo : null,
+          netport: false,
+          supportEmail: b?.supportEmail && PLAIN_ADDRESS.test(b.supportEmail) ? b.supportEmail : null,
+          supportPhone: b?.supportPhone || null,
+        },
+        domains: domains.map((d) => d.host.toLowerCase()),
+      };
+    });
   }
 }

@@ -1,3 +1,4 @@
+import { maskPhone } from '../common/phone';
 import { Injectable, Logger } from '@nestjs/common';
 import { and, eq, gt, inArray, isNull, lt, ne, sql } from 'drizzle-orm';
 import { DatabaseService, type Tx } from '../database/database.service';
@@ -45,8 +46,7 @@ export interface ChapParams {
   chapChallenge?: string;
 }
 
-/** "254712345678" → "07•• ••• 678": enough for the owner to recognise, useless to anyone else. */
-export const maskPhone = (phone: string) => `0${phone.slice(3, 4)}•• ••• ${phone.slice(-3)}`;
+export { maskPhone };
 
 /**
  * How the portal logs a device in: MAC as username and password (the router's MAC-auth form),

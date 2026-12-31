@@ -88,7 +88,7 @@ export class WhatsNewService {
             text: `Hello ${t.ownerName},\n\nHere is what changed last month:\n\n${body}\n\nOpen NetPort: ${tenantUrl(t.slug, '/admin/whats-new')}\n\nYou can turn this email off on the same page.`,
           },
           `whats-new:${t.id}:${month}`,
-          { tenantId: t.id, messageClass: 'staff' },
+          { tenantId: t.id, messageClass: 'other', brand: 'netport' },
         )
         .catch((err: Error) => this.logger.warn({ tenantId: t.id, err: err.message }, "What's new email failed"));
     }

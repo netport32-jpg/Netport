@@ -5,7 +5,7 @@ import { Client } from 'pg';
 import type { StaffPrincipal } from '../common/principal';
 import { env } from '../config/env';
 import { DatabaseService } from '../database/database.service';
-import { approvalRequests, assistantConversations, incidents, jobs, payments, tickets } from '../database/schema';
+import { approvalRequests, assistantConversations, connectionRequests, incidents, jobs, payments, tickets } from '../database/schema';
 import { getRedis } from '../infra/redis';
 
 const NAV_CACHE_S = 20;
@@ -16,7 +16,7 @@ const PING_MS = 25_000;
 /** Streams end after this long so a revoked sign-in can't keep listening; the console reconnects. */
 const STREAM_MAX_MS = 30 * 60_000;
 
-type TenantCounts = { tickets: number; inbox: number; approvals: number; payments: number; incidents: number };
+type TenantCounts = { tickets: number; inbox: number; approvals: number; payments: number; incidents: number; requests?: number };
 
 /**
  * Menu counts and the live stream. Counts are a handful of indexed COUNTs per ISP, cached in
@@ -47,14 +47,15 @@ export class LiveService implements OnModuleDestroy {
     const cached = await r?.get(navCountsKey(tenantId)).catch(() => null);
     if (cached) return JSON.parse(cached) as TenantCounts;
     const out = await this.db.tx(async (tx) => {
-      const [[t], [i], [a], [p], [inc]] = await Promise.all([
+      const [[t], [i], [a], [p], [inc], [req]] = await Promise.all([
         tx.select({ n: count() }).from(tickets).where(and(isNotNull(tickets.needsStaffAt), inArray(tickets.status, ['open', 'in_progress']))),
         tx.select({ n: count() }).from(assistantConversations).where(eq(assistantConversations.status, 'waiting')),
         tx.select({ n: count() }).from(approvalRequests).where(eq(approvalRequests.status, 'requested')),
         tx.select({ n: count() }).from(payments).where(eq(payments.status, 'pending_approval')),
         tx.select({ n: count() }).from(incidents).where(inArray(incidents.status, ['suspected', 'confirmed', 'mitigating'])),
+        tx.select({ n: count() }).from(connectionRequests).where(eq(connectionRequests.status, 'new')),
       ]);
-      return { tickets: t.n, inbox: i.n, approvals: a.n, payments: p.n, incidents: inc.n };
+      return { tickets: t.n, inbox: i.n, approvals: a.n, payments: p.n, incidents: inc.n, requests: req.n };
     });
     await r?.set(navCountsKey(tenantId), JSON.stringify(out), 'EX', NAV_CACHE_S).catch(() => undefined);
     return out;
@@ -67,6 +68,7 @@ export class LiveService implements OnModuleDestroy {
     const out: Record<string, number> = {};
     if (has('tickets.view')) out['/admin/tickets'] = c.tickets;
     if (has('inbox.view')) out['/admin/inbox'] = c.inbox;
+    if (has('customers.view')) out['/admin/requests'] = c.requests ?? 0;
     if (has('customers.extend')) out['/admin/approvals'] = c.approvals;
     if (has('payments.approve')) out['/admin/payments'] = c.payments;
     if (has('network.view', 'network.incidents', 'tickets.view')) out['/admin/incidents'] = c.incidents;

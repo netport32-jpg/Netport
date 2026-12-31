@@ -52,7 +52,19 @@ import {
 const MAX_PHOTOS = 12;
 const CODE_RESEND_MS = 60_000;
 
-type JobRow = typeof jobs.$inferSelect;
+export type JobRow = typeof jobs.$inferSelect;
+
+/**
+ * Modules that follow a job register here at start (no import cycle). The first two run inside the
+ * job's own transaction, each on its own savepoint: a failing listener is logged and never stops
+ * the technician. `afterDone` runs once the job is really saved.
+ */
+export interface JobListener {
+  onDone?: (tx: Tx, job: JobRow, signedOff: boolean) => Promise<void>;
+  onCancelled?: (tx: Tx, job: JobRow) => Promise<void>;
+  afterDone?: (job: JobRow) => void;
+}
+
 type Actor = { type: 'staff'; id: string } | { type: 'customer'; id: string } | { type: 'system' };
 
 export interface JobInput {
@@ -94,6 +106,7 @@ const JOB_NOUN: Record<JobType, string> = {
 @Injectable()
 export class JobsService implements OnModuleInit {
   private readonly logger = new Logger(JobsService.name);
+  private readonly listeners: JobListener[] = [];
 
   constructor(
     private readonly db: DatabaseService,
@@ -112,6 +125,20 @@ export class JobsService implements OnModuleInit {
         await this.incidentResolved(i);
       },
     });
+  }
+
+  subscribe(l: JobListener): void {
+    this.listeners.push(l);
+  }
+
+  private async tell(tx: Tx, job: JobRow, run: (l: JobListener, sp: Tx) => Promise<void> | undefined) {
+    for (const l of this.listeners) {
+      try {
+        await tx.transaction(async (sp) => run(l, sp));
+      } catch (err) {
+        this.logger.error({ err, job: job.id }, 'Job listener failed');
+      }
+    }
   }
 
   // ---------------------------------------------------------------- helpers
@@ -163,78 +190,86 @@ export class JobsService implements OnModuleInit {
     }
     if (info.email)
       await this.messaging
-      .queueEmail({ to: info.email, subject: `${jobRef(j.number)} assigned to you: ${j.title}`, text: `${text}\n\nOpen the job: ${link}` }, `${key}:email`, { tenantId, messageClass: 'staff' })
+      .queueEmail({ to: info.email, subject: `${jobRef(j.number)} assigned to you: ${j.title}`, text: `${text}\n\nOpen the job: ${link}` }, `${key}:email`, { tenantId, messageClass: 'staff', urgent: true })
       .catch((err) => this.logger.error({ err, job: j.id }, 'Failed to queue job email'));
   }
 
   // ---------------------------------------------------------------- create / plan
 
   async create(s: StaffPrincipal, input: JobInput) {
-    const job = await this.db.tx(async (tx) => {
-      const nasId = input.nasId ?? null;
-      let customerId = input.customerId ?? null;
-      let siteId = input.siteId ?? null;
-      let title = input.title?.trim();
-      let address = input.address ?? null;
-      if (input.ticketId) {
-        const [t] = await tx.select({ customerId: tickets.customerId, subject: tickets.subject, area: tickets.area }).from(tickets).where(eq(tickets.id, input.ticketId));
-        if (!t) throw notFound('Ticket', 'TICKET_NOT_FOUND');
-        customerId ??= t.customerId;
-        title ||= t.subject;
-        address ??= t.area;
-      }
-      if (input.incidentId) {
-        const [i] = await tx.select({ id: incidents.id }).from(incidents).where(eq(incidents.id, input.incidentId));
-        if (!i) throw notFound('Outage', 'INCIDENT_NOT_FOUND');
-      }
-      if (customerId) {
-        const [c] = await tx.select({ address: customers.address, deletedAt: customers.deletedAt }).from(customers).where(eq(customers.id, customerId));
-        if (!c || c.deletedAt) throw notFound('Customer', 'CUSTOMER_NOT_FOUND');
-        address ??= c.address;
-      }
-      if (nasId && !siteId) {
-        const [n] = await tx.select({ siteId: nasDevices.siteId }).from(nasDevices).where(eq(nasDevices.id, nasId));
-        if (!n) throw notFound('Router', 'NAS_NOT_FOUND');
-        siteId = n.siteId;
-      }
-      if (siteId) {
-        const [st] = await tx.select({ id: sites.id }).from(sites).where(eq(sites.id, siteId));
-        if (!st) throw notFound('Site', 'SITE_NOT_FOUND');
-      }
-      if (input.assigneeId) await this.assertStaff(tx, input.assigneeId);
-      if (!title) throw unprocessable('JOB_TITLE_REQUIRED', 'Give the job a short title');
-      const priority = input.priority ?? 'normal';
-      const [j] = await tx
-        .insert(jobs)
-        .values({
-          tenantId: s.tenantId,
-          number: await nextTenantNumber(tx, jobs, s.tenantId, 'job'),
-          type: input.type,
-          status: input.assigneeId ? 'scheduled' : 'open',
-          priority,
-          title,
-          description: input.description ?? null,
-          customerId,
-          siteId,
-          nasId,
-          incidentId: input.incidentId ?? null,
-          ticketId: input.ticketId ?? null,
-          assigneeId: input.assigneeId ?? null,
-          address,
-          scheduledStart: input.scheduledStart ?? null,
-          scheduledEnd: input.scheduledEnd ?? null,
-          dueAt: input.dueAt ?? defaultDue(priority),
-          checklist: defaultChecklist(input.type, input.checklist),
-          createdById: s.id,
-        })
-        .returning();
-      await this.event(tx, j, 'created', { type: 'staff', id: s.id }, null, { type: j.type });
-      if (j.assigneeId) await this.event(tx, j, 'assigned', { type: 'staff', id: s.id }, null, { assigneeId: j.assigneeId });
-      return j;
-    });
-    await this.audit.record({ action: 'job.created', targetType: 'job', targetId: job.id, metadata: { ref: jobRef(job.number), type: job.type } });
-    if (job.assigneeId) await this.notifyAssignee(s.tenantId, job.id);
+    const job = await this.db.tx((tx) => this.createIn(tx, s, input));
+    await this.announce(job);
     return this.detail(job.id);
+  }
+
+  /** After the job is saved: the audit line and the message to the technician. */
+  async announce(job: JobRow) {
+    await this.audit.record({ action: 'job.created', targetType: 'job', targetId: job.id, metadata: { ref: jobRef(job.number), type: job.type } });
+    if (job.assigneeId) await this.notifyAssignee(job.tenantId, job.id);
+  }
+
+  /** Makes the job inside the caller's transaction; call `announce` once that is committed. */
+  async createIn(tx: Tx, s: StaffPrincipal, input: JobInput): Promise<JobRow> {
+    const nasId = input.nasId ?? null;
+    let customerId = input.customerId ?? null;
+    let siteId = input.siteId ?? null;
+    let title = input.title?.trim();
+    let address = input.address ?? null;
+    if (input.ticketId) {
+      const [t] = await tx.select({ customerId: tickets.customerId, subject: tickets.subject, area: tickets.area }).from(tickets).where(eq(tickets.id, input.ticketId));
+      if (!t) throw notFound('Ticket', 'TICKET_NOT_FOUND');
+      customerId ??= t.customerId;
+      title ||= t.subject;
+      address ??= t.area;
+    }
+    if (input.incidentId) {
+      const [i] = await tx.select({ id: incidents.id }).from(incidents).where(eq(incidents.id, input.incidentId));
+      if (!i) throw notFound('Outage', 'INCIDENT_NOT_FOUND');
+    }
+    if (customerId) {
+      const [c] = await tx.select({ address: customers.address, deletedAt: customers.deletedAt }).from(customers).where(eq(customers.id, customerId));
+      if (!c || c.deletedAt) throw notFound('Customer', 'CUSTOMER_NOT_FOUND');
+      address ??= c.address;
+    }
+    if (nasId && !siteId) {
+      const [n] = await tx.select({ siteId: nasDevices.siteId }).from(nasDevices).where(eq(nasDevices.id, nasId));
+      if (!n) throw notFound('Router', 'NAS_NOT_FOUND');
+      siteId = n.siteId;
+    }
+    if (siteId) {
+      const [st] = await tx.select({ id: sites.id }).from(sites).where(eq(sites.id, siteId));
+      if (!st) throw notFound('Site', 'SITE_NOT_FOUND');
+    }
+    if (input.assigneeId) await this.assertStaff(tx, input.assigneeId);
+    if (!title) throw unprocessable('JOB_TITLE_REQUIRED', 'Give the job a short title');
+    const priority = input.priority ?? 'normal';
+    const [j] = await tx
+      .insert(jobs)
+      .values({
+        tenantId: s.tenantId,
+        number: await nextTenantNumber(tx, jobs, s.tenantId, 'job'),
+        type: input.type,
+        status: input.assigneeId ? 'scheduled' : 'open',
+        priority,
+        title,
+        description: input.description ?? null,
+        customerId,
+        siteId,
+        nasId,
+        incidentId: input.incidentId ?? null,
+        ticketId: input.ticketId ?? null,
+        assigneeId: input.assigneeId ?? null,
+        address,
+        scheduledStart: input.scheduledStart ?? null,
+        scheduledEnd: input.scheduledEnd ?? null,
+        dueAt: input.dueAt ?? defaultDue(priority),
+        checklist: defaultChecklist(input.type, input.checklist),
+        createdById: s.id,
+      })
+      .returning();
+    await this.event(tx, j, 'created', { type: 'staff', id: s.id }, null, { type: j.type });
+    if (j.assigneeId) await this.event(tx, j, 'assigned', { type: 'staff', id: s.id }, null, { assigneeId: j.assigneeId });
+    return j;
   }
 
   async update(s: StaffPrincipal, id: string, patch: JobPatch) {
@@ -306,10 +341,22 @@ export class JobsService implements OnModuleInit {
           })
           .where(and(eq(customers.id, j.customerId), or(isNull(customers.locationSource), inArray(customers.locationSource, ['install', 'customer', 'import']))));
       }
+      if (to === 'cancelled') await this.tell(tx, next, (l, sp) => l.onCancelled?.(sp, next));
       return { job: next, tellCustomer: to === 'en_route' && !!j.customerId };
     });
     if (tellCustomer) await this.tellOnTheWay(job).catch((err) => this.logger.error({ err, job: id }, 'On-the-way notice failed'));
     return this.detail(id);
+  }
+
+  /**
+   * Cancels a job because what it was for is over (the request it belongs to was cancelled). The
+   * caller has checked that the person may do that. Its listeners are not told: the caller knows.
+   */
+  async cancelIn(tx: Tx, s: StaffPrincipal, id: string, note: string) {
+    const j = await this.load(tx, id, true);
+    if (!canMove(j.status, 'cancelled')) return;
+    await tx.update(jobs).set({ status: 'cancelled', cancelledAt: new Date(), completionNotes: note }).where(eq(jobs.id, id));
+    await this.event(tx, j, 'status', { type: 'staff', id: s.id }, note, { from: j.status, to: 'cancelled' });
   }
 
   /** "Peter from Kasa Net is on the way": once per job, in the app and by SMS. */
@@ -433,7 +480,7 @@ export class JobsService implements OnModuleInit {
     const result = await this.db.tx(async (tx) => {
       const j = await this.load(tx, id, true);
       this.assertWorker(s, j);
-      if (j.status === 'done') return { ok: true as const };
+      if (j.status === 'done') return { ok: true as const, done: null };
       if (!canMove(j.status, 'done')) throw conflict('JOB_NOT_ON_SITE', 'Mark that you have arrived before finishing the job');
       let confirmedVia = j.confirmedVia;
       let confirmedAt = j.customerConfirmedAt;
@@ -453,10 +500,11 @@ export class JobsService implements OnModuleInit {
           throw unprocessable('SIGN_OFF_REQUIRED', 'Get the customer’s code (or their confirmation in the app) first');
         }
       }
-      await tx
+      const [done] = await tx
         .update(jobs)
         .set({ status: 'done', completedAt: new Date(), completionNotes: b.notes ?? null, customerConfirmedAt: confirmedAt, confirmedVia, confirmCodeHash: null, confirmCodeExpiresAt: null })
-        .where(eq(jobs.id, id));
+        .where(eq(jobs.id, id))
+        .returning();
       if (confirmedVia === 'code' && !j.customerConfirmedAt) await this.event(tx, j, 'confirmed', { type: 'staff', id: s.id }, 'Customer gave the code');
       await this.event(tx, j, 'status', { type: 'staff', id: s.id }, b.notes ?? null, { from: j.status, to: 'done' });
       // Ask the customer how the visit went; the rating counts for the technician (team performance).
@@ -474,10 +522,12 @@ export class JobsService implements OnModuleInit {
           })
           .onConflictDoNothing();
       }
-      return { ok: true as const, ref: jobRef(j.number) };
+      await this.tell(tx, done, (l, sp) => l.onDone?.(sp, done, !!confirmedAt));
+      return { ok: true as const, done };
     });
     // A wrong code is committed (attempt counted) and then refused.
     if (!result.ok) throw unprocessable('JOB_CODE_WRONG', `That code is not right. ${result.left} tries left.`);
+    if (result.done) for (const l of this.listeners) l.afterDone?.(result.done);
     await this.audit.record({ action: 'job.completed', targetType: 'job', targetId: id, metadata: { skipSignOff: !!b.skipSignOffReason } });
     return this.detail(id);
   }

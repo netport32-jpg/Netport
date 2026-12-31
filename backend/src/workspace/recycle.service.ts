@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { and, desc, eq, gte, inArray, isNotNull, isNull, lt, ne, sql } from 'drizzle-orm';
 import { DatabaseService } from '../database/database.service';
-import { auditLogs, campaigns, customers, plans, subscriptions, vouchers } from '../database/schema';
+import { auditLogs, campaigns, connectionRequests, customers, plans, referrals, subscriptions, vouchers } from '../database/schema';
 import { conflict, notFound } from '../common/errors';
 
 export type RecycleKind = 'customer' | 'plan' | 'voucher' | 'campaign';
@@ -151,8 +151,12 @@ export class RecycleService {
     );
     let n = 0;
     for (const r of rows) {
-      await this.db.withTenant(r.tenantId, (tx) =>
-        tx
+      await this.db.withTenant(r.tenantId, async (tx) => {
+        // What they wrote when they asked to be connected goes too, also from the invite they used.
+        const asked = await tx.delete(connectionRequests).where(eq(connectionRequests.customerId, r.id)).returning({ referralId: connectionRequests.referralId });
+        const invites = asked.flatMap((a) => a.referralId ?? []);
+        if (invites.length) await tx.update(referrals).set({ refereeName: null, refereeEmail: null, refereePhone: null }).where(inArray(referrals.id, invites));
+        await tx
           .update(customers)
           .set({
             fullName: 'Erased customer',
@@ -173,8 +177,8 @@ export class RecycleService {
             tags: [],
             erasedAt: new Date(),
           })
-          .where(eq(customers.id, r.id)),
-      );
+          .where(eq(customers.id, r.id));
+      });
       n++;
     }
     if (n) this.logger.log({ erased: n }, 'Erased deleted customers past the restore window');

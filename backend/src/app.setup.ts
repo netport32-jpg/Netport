@@ -47,7 +47,7 @@ const bearerIsValid = (req: Request): boolean => {
 
 // Webhook signatures are over the exact bytes received: keep them, only where needed.
 const verify = (req: IncomingMessage & { rawBody?: Buffer }, _res: unknown, buf: Buffer) => {
-  if (/^\/webhooks\/(paystack\/|paystack-platform|whatsapp)/.test(req.url ?? '')) req.rawBody = buf;
+  if (/^\/webhooks\/(paystack\/|paystack-platform|whatsapp|resend)/.test(req.url ?? '')) req.rawBody = buf;
 };
 // Nobody who calls us compresses request bodies, so none is ever unpacked: no zip bombs, no decoder bugs (415).
 const parsers = { small: json({ limit: '64kb', verify, inflate: false }), normal: json({ limit: '256kb', verify, inflate: false }), document: json({ limit: '1mb', verify, inflate: false }), csv: json({ limit: '6mb', verify, inflate: false }), batch: json({ limit: '3mb', verify, inflate: false }) };

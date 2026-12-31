@@ -19,6 +19,7 @@ import {
   ShieldAlert,
   Siren,
   ShoppingBag,
+  UserPlus,
   Wifi,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -38,6 +39,7 @@ import {
 import { toast } from "sonner";
 import { useAdminPermissions } from "@/components/admin/useAdminPermissions";
 import { TrendsSection } from "@/components/admin/today/TrendsSection";
+import { connectionRequestsApi, requestSummaryKey } from "@/lib/connection-requests-api";
 import { controlApi, type RemindWindow, type TodayData } from "@/lib/control-api";
 import { errorMessage } from "@/lib/api";
 import { relativeTime } from "@/lib/format";
@@ -55,7 +57,7 @@ type CardId = "money" | "online" | "sales" | "network" | "renewals" | "support" 
 const TITLES: Record<TodayFocus, string> = { all: "Overview", money: "Finance", network: "Network" };
 
 /**
- * Today (MASTER_PLAN §7.1). Until the ISP is live it is a setup checklist; afterwards the day's
+ * Overview (MASTER_PLAN §7.1). Until the ISP is live it is a setup checklist; afterwards the day's
  * numbers, each linking to the filtered list behind it. Cards the viewer may not see are absent.
  */
 export default function AdminTodayPage({ focus = "all" }: { focus?: TodayFocus }) {
@@ -96,6 +98,7 @@ export default function AdminTodayPage({ focus = "all" }: { focus?: TodayFocus }
         <>
           {data.mode === "setup" && focus === "all" && <SetupChecklist data={data} canInvite={can("staff.manage")} />}
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+            {focus === "all" && can("customers.view") && <NewRequestsCard />}
             {CARDS[focus].map((id) => (
               <TodayCardFor key={id} id={id} data={data} />
             ))}
@@ -301,6 +304,20 @@ function TodayCardFor({ id, data }: { id: CardId; data: TodayData }) {
         </Card>
       ) : null;
   }
+}
+
+/** Asked for on its own: if it is slow or fails, the rest of the page doesn't notice. */
+function NewRequestsCard() {
+  const { data } = useQuery({ queryKey: requestSummaryKey, queryFn: connectionRequestsApi.summary, refetchInterval: 60_000, retry: false });
+  if (!data) return null;
+  return (
+    <Card title="New requests" icon={UserPlus} to="/admin/requests" className={data.waitingTooLong ? "border-warning/40" : undefined}>
+      <div className="grid grid-cols-2 gap-3">
+        <Figure label="To call" value={data.new} to="/admin/requests?stage=new" />
+        <Figure label="Waited too long" value={data.waitingTooLong} to="/admin/requests?stage=new" tone={data.waitingTooLong ? "warning" : undefined} />
+      </div>
+    </Card>
+  );
 }
 
 function MoneyCard({ money }: { money: NonNullable<TodayData["money"]> }) {

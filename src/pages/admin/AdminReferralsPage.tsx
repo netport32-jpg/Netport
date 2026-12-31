@@ -6,7 +6,7 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Money } from "@/components/ui/money";
-import { StatusBadge } from "@/components/ui/status-badge";
+import { StatusBadge, type StatusTone } from "@/components/ui/status-badge";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { StatCard } from "@/components/admin/StatCard";
@@ -14,11 +14,14 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
 import { advancedApi } from "@/lib/advanced-api";
-import { opsApi, type ReferralProgramDto, type ReferralRewardType } from "@/lib/ops-api";
+import { opsApi, type ReferralDto, type ReferralProgramDto, type ReferralRewardType } from "@/lib/ops-api";
 import { errorMessage } from "@/lib/api";
 import { relativeTime } from "@/lib/format";
 import { toast } from "@/hooks/use-toast";
-import { useState, useEffect } from "react";
+import { Fragment, useState, useEffect } from "react";
+import { Link } from "react-router-dom";
+import { useAdminPermissions } from "@/components/admin/useAdminPermissions";
+import { REQUEST_STATUS, showPhone } from "@/lib/connection-requests-api";
 
 const REWARD_LABELS: Record<ReferralRewardType, string> = {
   discount: "% discount",
@@ -27,7 +30,27 @@ const REWARD_LABELS: Record<ReferralRewardType, string> = {
   voucher: "voucher",
 };
 
+/** Left a name or number but isn't a customer yet: a real person the team should call. */
+const isWaitingFriend = (r: ReferralDto) => !r.refereeCustomerId && !!(r.refereeName || r.refereePhone);
+
+function referralBadge(r: ReferralDto): { label: string; tone: StatusTone } {
+  switch (r.status) {
+    case "rewarded":
+      return { label: "Rewarded", tone: "success" };
+    case "qualified":
+      return { label: "Friend paid", tone: "success" };
+    case "rejected":
+      return { label: "Rejected", tone: "danger" };
+    case "expired":
+      return { label: "Expired", tone: "neutral" };
+    default:
+      if (r.refereeCustomerId) return { label: "Not paid yet", tone: "warning" };
+      return isWaitingFriend(r) ? { label: "Wants to be connected", tone: "warning" } : { label: "Link shared", tone: "neutral" };
+  }
+}
+
 export default function AdminReferralsPage() {
+  const { can } = useAdminPermissions();
   const qc = useQueryClient();
   const { data: program, isLoading, error } = useQuery({
     queryKey: ["ops", "ref-program"],
@@ -295,25 +318,28 @@ export default function AdminReferralsPage() {
               <div className="min-w-0">
                 <p className="text-sm font-semibold">
                   {r.referrerName} <span className="text-muted-foreground">→</span>{" "}
-                  {r.refereeName ?? "pending invite"}
+                  {r.refereeName ?? (isWaitingFriend(r) ? "Name not given" : "nobody has used this link yet")}
                 </p>
+                {(r.request || isWaitingFriend(r)) && (
+                  <p className="text-sm text-muted-foreground">
+                    {[
+                      r.refereePhone && <span className="num">{showPhone(r.refereePhone)}</span>,
+                      r.request && can("customers.view") && (
+                        <Link to={`/admin/requests?id=${r.request.id}`} className="font-medium text-primary hover:underline">
+                          {r.request.ref}
+                        </Link>
+                      ),
+                      r.request && <span>{REQUEST_STATUS[r.request.status]?.label}</span>,
+                    ]
+                      .filter(Boolean)
+                      .map((part, i) => <Fragment key={i}>{i > 0 && " · "}{part}</Fragment>)}
+                  </p>
+                )}
                 <p className="font-mono text-xs text-muted-foreground">
                   {r.code} · created {relativeTime(r.createdAt)}
                 </p>
               </div>
-              <StatusBadge
-                status={
-                  r.status === "rewarded"
-                    ? "success"
-                    : r.status === "qualified"
-                      ? "active"
-                      : r.status === "signed_up"
-                        ? "pending"
-                        : r.status === "rejected"
-                          ? "failed"
-                          : "expired"
-                }
-              />
+              <StatusBadge status={r.status} {...referralBadge(r)} />
             </li>
           ))}
           {!refs?.length && (

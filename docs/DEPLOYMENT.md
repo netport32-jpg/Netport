@@ -97,8 +97,9 @@ See `backend/.env.example`. Required in production:
 | --- | --- | --- |
 | Console | Local / CI only | `EMAIL_PROVIDER=console` — logs to stdout; **boot fails in production** |
 | SMTP | Render / any prod | `EMAIL_PROVIDER=smtp` + `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASS` / `EMAIL_FROM` |
+| Resend API | Render / any prod (recommended) | `EMAIL_PROVIDER=resend` + `RESEND_API_KEY` / `EMAIL_FROM`. Steps: [COMMS.md](./COMMS.md#moving-to-resend-not-done-yet) |
 
-**Recommend Resend or SES** (SMTP credentials from their dashboard; verify `EMAIL_FROM` domain):
+With SMTP, **Resend or SES** (credentials from their dashboard; verify the `EMAIL_FROM` domain):
 
 ```bash
 EMAIL_PROVIDER=smtp

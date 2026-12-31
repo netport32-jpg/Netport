@@ -12,6 +12,7 @@ export * from './resale';
 export * from './imports';
 export * from './security';
 export * from './operations';
+export * from './connections';
 export * from './assistant';
 export * from './saas';
 export * from './infrastructure';

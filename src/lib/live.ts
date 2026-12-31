@@ -15,6 +15,7 @@ const TOPIC_KEYS: Record<string, QueryKey[]> = {
   approvals: [["approvals"], ["dashboard"]],
   incidents: [["admin", "incidents"], ["network-outage-areas"], ["dashboard"]],
   jobs: [["admin", "jobs"], ["admin", "job"], ["dashboard"]],
+  requests: [["admin", "connection-requests"]],
   customers: [["admin", "customer"], ["admin", "job"], ["network-map"]],
 };
 

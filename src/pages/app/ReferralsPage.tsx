@@ -75,7 +75,7 @@ export default function ReferralsPage() {
   const handleShare = async () => {
     if (!code) return;
     const isp = branding?.appName ?? "our internet";
-    const text = `Join ${isp} with my code ${code.code}`;
+    const text = `Get internet from ${isp}. Use my invite:`;
     if (navigator.share) {
       try {
         await navigator.share({ title: `Join ${isp}`, text, url: code.shareUrl });
@@ -133,7 +133,7 @@ export default function ReferralsPage() {
       <header>
         <h1 className="text-2xl font-semibold tracking-tight">Refer a friend</h1>
         <p className="text-base text-muted-foreground">
-          {code ? `Your reward for each friend who joins and pays: ${code.rewardDescription}.` : "Share your code when friends sign up."}
+          {code ? `Your reward for each friend who joins and pays: ${code.rewardDescription}.` : "Share your link with friends who want internet."}
         </p>
       </header>
 
@@ -162,6 +162,9 @@ export default function ReferralsPage() {
                 <Share2 className="h-4 w-4" />
               </Button>
             </div>
+            <p className="mt-3 text-sm text-muted-foreground">
+              You can send the same link to many friends. They open it, pick a package and leave their number, then our team calls them.
+            </p>
           </>
         ) : null}
       </section>
@@ -180,7 +183,7 @@ export default function ReferralsPage() {
           <EmptyState
             icon={Users}
             title="No referrals yet"
-            description="Share your link — you earn the reward after a friend joins and pays. Your own plan must be active then, and there is a monthly limit."
+            description="Share your link. You get the reward after a friend joins and pays. Your own plan must be active then, and there is a monthly limit."
             className="m-4 border-0"
           />
         ) : (

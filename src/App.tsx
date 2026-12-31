@@ -37,7 +37,8 @@ const ForgotPasswordPage = lazy(() => import("@/pages/auth/ForgotPasswordPage"))
 const ResetPasswordPage = lazy(() => import("@/pages/auth/ResetPasswordPage"));
 const SetPasswordPage = lazy(() => import("@/pages/auth/SetPasswordPage"));
 const VerifyEmailPage = lazy(() => import("@/pages/auth/VerifyEmailPage"));
-const ReferralLandingPage = lazy(() => import("@/pages/public/ReferralLandingPage"));
+const ConnectPage = lazy(() => import("@/pages/public/ConnectPage"));
+const TrackPage = lazy(() => import("@/pages/public/TrackPage"));
 const AuthLayout = lazy(() => import("@/components/auth/AuthLayout").then((m) => ({ default: m.AuthLayout })));
 
 const CustomerLayout = lazy(() =>
@@ -62,6 +63,7 @@ const AdminApprovalsPage = lazy(() => import("@/pages/admin/AdminApprovalsPage")
 const AccountSecurityPage = lazy(() => import("@/pages/account/AccountSecurityPage"));
 const StepUpDialog = lazy(() => import("@/components/security/StepUpDialog").then((m) => ({ default: m.StepUpDialog })));
 const AdminCustomersPage = lazy(() => import("@/pages/admin/AdminCustomersPage"));
+const AdminRequestsPage = lazy(() => import("@/pages/admin/AdminRequestsPage"));
 const AdminCustomerDetailPage = lazy(() => import("@/pages/admin/AdminCustomerDetailPage"));
 const AdminPlansPage = lazy(() => import("@/pages/admin/AdminPlansPage"));
 const AdminDocumentsPage = lazy(() => import("@/pages/admin/AdminDocumentsPage"));
@@ -179,7 +181,9 @@ const App = () => (
               <Suspense fallback={<RouteFallback />}>
               <Routes>
               <Route path="/" element={<Index />} />
-              <Route path="/join/:code" element={<ReferralLandingPage />} />
+              <Route path="/join/:code" element={<ConnectPage />} />
+              <Route path="/connect" element={<ConnectPage />} />
+              <Route path="/track/:token" element={<TrackPage />} />
               <Route path="/status" element={<Suspense fallback={<RouteFallback />}><StatusPage /></Suspense>} />
               <Route path="/status/netport" element={<Suspense fallback={<RouteFallback />}><StatusPage /></Suspense>} />
               <Route path="/legal/privacy" element={<PrivacyPage />} />
@@ -280,6 +284,7 @@ const App = () => (
                 <Route path="customers" element={<PermissionRoute permission="customers.view"><AdminCustomersPage /></PermissionRoute>} />
                 <Route path="customers/import" element={<PermissionRoute permission="customers.import"><AdminImportPage /></PermissionRoute>} />
                 <Route path="customers/:id" element={<PermissionRoute permission="customers.search"><AdminCustomerDetailPage /></PermissionRoute>} />
+                <Route path="requests" element={<PermissionRoute permission="customers.view"><AdminRequestsPage /></PermissionRoute>} />
                 <Route path="plans" element={<PermissionRoute permission="plans.view"><AdminPlansPage /></PermissionRoute>} />
                 <Route path="portal" element={<PermissionRoute permission="portal.manage"><AdminPortalPage /></PermissionRoute>} />
                 <Route path="wifi-vouchers" element={<PermissionRoute permission="access_codes.view"><AdminWifiVouchersPage /></PermissionRoute>} />
