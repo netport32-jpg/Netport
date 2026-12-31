@@ -296,6 +296,12 @@ export class PlatformController {
     return this.platform.createTenant(o, b);
   }
 
+  @Audit('tenant.second_isp_allow', 'tenant')
+  @Post('tenants/:id/allow-second-isp')
+  allowSecondIsp(@CurrentOwner() o: PlatformOwnerPrincipal, @Param('id', ParseUUIDPipe) id: string) {
+    return this.platform.allowSecondIsp(o, id);
+  }
+
   @Audit('tenant.update', 'tenant')
   @Patch('tenants/:id')
   updateTenant(@Param('id', ParseUUIDPipe) id: string, @Body(zBody(updateTenantSchema)) b: z.infer<typeof updateTenantSchema>) {

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { currentTenantSlug, errorMessage, forgotPassword, subscriberForgotPassword } from "@/lib/api";
+import { detectHostContext, isTenantSurface } from "@/lib/tenant-host";
 import { AuthHeading, Field, FormError, SubmitButton } from "./shared";
 
 export default function ForgotPasswordPage() {
@@ -8,7 +9,6 @@ export default function ForgotPasswordPage() {
   const type = params.get("type");
   const isPlatform = type === "platform";
   const isSubscriber = type === "subscriber";
-  const [workspace, setWorkspace] = useState(currentTenantSlug() ?? "");
   const [email, setEmail] = useState("");
   const [identifier, setIdentifier] = useState("");
   const [busy, setBusy] = useState(false);
@@ -27,7 +27,7 @@ export default function ForgotPasswordPage() {
         const res = await forgotPassword(
           email.trim(),
           isPlatform ? "platform_owner" : "staff",
-          isPlatform ? undefined : workspace.trim().toLowerCase() || undefined,
+          isPlatform || !isTenantSurface(detectHostContext()) ? undefined : currentTenantSlug() ?? undefined,
         );
         setSent(res.message);
       }
@@ -63,12 +63,7 @@ export default function ForgotPasswordPage() {
               onChange={(e) => setIdentifier(e.target.value)}
             />
           ) : (
-            <>
-              {!isPlatform && (
-                <Field id="workspace" label="Workspace ID" value={workspace} autoCapitalize="none" onChange={(e) => setWorkspace(e.target.value)} />
-              )}
-              <Field id="email" label="Email" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />
-            </>
+            <Field id="email" label="Email" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />
           )}
           <FormError message={error} />
           <SubmitButton busy={busy}>Send reset link</SubmitButton>

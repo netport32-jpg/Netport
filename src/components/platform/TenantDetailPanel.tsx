@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Ban, Mail, Phone, PlayCircle, Receipt, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -114,6 +115,14 @@ export function TenantDetailPanel({ tenantId, onSuspend, onReactivate, onIssueIn
     },
     onError: (e) => toast({ title: "Could not extend grace", description: errorMessage(e), variant: "destructive" }),
   });
+  const allowSecond = useMutation({
+    mutationFn: () => platformApi.allowSecondIsp(tenantId),
+    onSuccess: () => {
+      toast({ title: "Second ISP allowed", description: "The owner gets an email with a link to open it." });
+      qc.invalidateQueries({ queryKey: ["plat"] });
+    },
+    onError: (e) => toast({ title: "Could not allow it", description: errorMessage(e), variant: "destructive" }),
+  });
   const cancelPurge = useMutation({
     mutationFn: () => platformApi.cancelTenantPurge(tenantId),
     onSuccess: () => {
@@ -159,6 +168,31 @@ export function TenantDetailPanel({ tenantId, onSuspend, onReactivate, onIssueIn
           <p className="rounded-lg border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger">
             Suspended: {tenant.suspendedReason}
           </p>
+        ) : null}
+        {tenant.secondIspWaiting || tenant.sameOwner?.length ? (
+          <div className="space-y-2 rounded-lg border border-warning/40 bg-warning-soft px-3 py-2 text-sm">
+            {tenant.sameOwner?.length ? (
+              <p>
+                Same owner contact as{" "}
+                {tenant.sameOwner.map((o, i) => (
+                  <span key={o.id}>
+                    {i > 0 ? ", " : null}
+                    <Link to={`/platform/tenants/${o.id}`} className="font-medium underline underline-offset-2">{o.name}</Link> ({o.by})
+                  </span>
+                ))}
+              </p>
+            ) : null}
+            {tenant.secondIspWaiting ? (
+              <>
+                <p>The owner&apos;s email already has an ISP, so this one stays closed until you allow it.</p>
+                {!tenant.deletedAt && (
+                  <Button size="sm" variant="outline" disabled={allowSecond.isPending} onClick={() => allowSecond.mutate()}>
+                    Allow second ISP
+                  </Button>
+                )}
+              </>
+            ) : null}
+          </div>
         ) : null}
         {tenant.scheduledPurgeAt ? (
           <p className="rounded-lg border border-danger/40 bg-danger-soft px-3 py-2 text-sm text-danger">

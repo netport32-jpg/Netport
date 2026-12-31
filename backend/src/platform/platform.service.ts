@@ -20,6 +20,7 @@ import { csvRow } from '../common/csv';
 import type { PlatformOwnerPrincipal } from '../common/principal';
 import { AuditService } from '../audit/audit.service';
 import { AuthService } from '../auth/auth.service';
+import { waitsForSecondIsp } from '../auth/second-isp';
 import { SessionService } from '../auth/session.service';
 import { MessagingCreditsService } from '../messaging/messaging-credits.service';
 import { MessagingService } from '../messaging/messaging.service';
@@ -183,12 +184,18 @@ export class PlatformService {
           (select count(*)::int from subscriptions s left join plans p on p.id = s.plan_id where s.tenant_id = t.id and s.status = 'active' and s.expires_at > now() and p.kind is distinct from 'hotspot') as home_active,
           (select max(paid_at) from platform_invoices i where i.tenant_id = t.id and i.status = 'paid') as last_payment_at,
           (select min(due_at) from platform_invoices i where i.tenant_id = t.id and i.status in ('open','overdue')) as next_due_at,
-          (select min(due_at) from platform_invoices i where i.tenant_id = t.id and i.status = 'overdue') as oldest_overdue
+          (select min(due_at) from platform_invoices i where i.tenant_id = t.id and i.status = 'overdue') as oldest_overdue,
+          exists (select 1 from staff_users s where s.tenant_id = t.id and ${waitsForSecondIsp(sql`s`)}) as second_isp_waiting,
+          -- One person, or partners sharing a phone: shown to NetPort, never blocked.
+          (select coalesce(json_agg(json_build_object('id', o.id, 'name', o.name, 'by', case when lower(o.owner_email) = lower(t.owner_email) then 'email' else 'phone' end) order by o.created_at), '[]'::json)
+             from (select * from tenants x where x.id <> t.id and x.erased_at is null
+                     and ((t.owner_email <> '' and lower(x.owner_email) = lower(t.owner_email)) or (t.owner_phone <> '' and x.owner_phone = t.owner_phone))
+                   order by x.created_at limit 10) o) as same_owner
         from tenants t where t.id in (${sql.join(ids.map((id) => sql`${id}`), sql`, `)})
       `),
     );
     const byId = new Map(
-      (stats.rows as { id: string; customer_count: number; home_active: number; last_payment_at: Date | null; next_due_at: Date | null; oldest_overdue: Date | null }[]).map((r) => [r.id, r]),
+      (stats.rows as { id: string; customer_count: number; home_active: number; last_payment_at: Date | null; next_due_at: Date | null; oldest_overdue: Date | null; second_isp_waiting: boolean; same_owner: { id: string; name: string; by: 'email' | 'phone' }[] }[]).map((r) => [r.id, r]),
     );
     return rows.map((t) => {
       const s = byId.get(t.id);
@@ -235,6 +242,8 @@ export class PlatformService {
         daysOverdue: overdue && overdue > 0 ? overdue : undefined,
         trialEndsAt: t.trialEndsAt?.toISOString(),
         emailVerified: !!t.emailVerifiedAt,
+        secondIspWaiting: s?.second_isp_waiting ?? false,
+        sameOwner: s?.same_owner ?? [],
         suspendedReason: t.suspendedReason ?? undefined,
         suspendedAt: t.suspendedAt?.toISOString(),
         scheduledPurgeAt: eraseDate(t.scheduledPurgeAt)?.toISOString(),
@@ -322,6 +331,26 @@ export class PlatformService {
       invitedById: owner.id,
     });
     return this.getTenant(res.tenantId);
+  }
+
+  /** Lets an owner whose email already has an ISP open this one too: they get an invitation, which also confirms the email. */
+  async allowSecondIsp(owner: PlatformOwnerPrincipal, id: string) {
+    const res = await this.db.tx((tx) =>
+      tx.execute(sql`select s.id, s.email, t.name from staff_users s join tenants t on t.id = s.tenant_id where t.id = ${id} and t.deleted_at is null and ${waitsForSecondIsp(sql`s`)} limit 1`),
+    );
+    const [s] = res.rows as { id: string; email: string; name: string }[];
+    if (!s) throw badRequest('NOT_WAITING', 'This ISP is not waiting for approval');
+    await this.auth.createInvite({
+      principalType: 'staff',
+      principalId: s.id,
+      tenantId: id,
+      email: s.email,
+      inviterName: owner.name,
+      workspaceName: s.name,
+      invitedByType: 'platform_owner',
+      invitedById: owner.id,
+    });
+    return this.getTenant(id);
   }
 
   async updateTenant(id: string, patch: Partial<Pick<TenantRow, 'name' | 'ownerName' | 'ownerEmail' | 'ownerPhone' | 'country' | 'notes'>>) {

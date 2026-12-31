@@ -16,7 +16,7 @@ import { describeDevice } from './device';
 const LOCK_AFTER_FAILURES = 5;
 const LOCK_MINUTES = 15;
 /** A password can't fan out over more workspaces than this in one sign-in. */
-const MAX_WORKSPACES = 20;
+export const MAX_WORKSPACES = 20;
 
 type PasskeyOptions = Awaited<ReturnType<MfaService['passkeyAuthOptions']>>;
 
@@ -85,7 +85,8 @@ export class SignInService {
     }
 
     const now = new Date();
-    const matched: typeof candidates = [];
+    let matched: typeof candidates = [];
+    const missed: typeof candidates = [];
     const lockedUntil: number[] = [];
     for (const c of candidates) {
       if (c.user.lockedUntil && c.user.lockedUntil > now) {
@@ -101,8 +102,13 @@ export class SignInService {
         continue;
       }
       if (await verifyPassword(c.user.passwordHash, password)) matched.push(c);
-      else await this.staffFailure(c.user, lower);
+      else missed.push(c);
     }
+    // The right password for one workspace is not a wrong guess at the others: counting it would lock them.
+    if (matched.length === 0) for (const c of missed) await this.staffFailure(c.user, lower);
+    // An account still waiting for its email check only comes up when there is nothing else to open.
+    const ready = matched.filter((c) => c.user.emailVerifiedAt);
+    if (ready.length) matched = ready;
 
     if (matched.length === 0) {
       if (lockedUntil.length === candidates.length) {

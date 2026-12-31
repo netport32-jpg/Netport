@@ -58,6 +58,7 @@ export const platformApi = {
   reactivateTenant: (id: string) => api.post<Tenant>(`/platform/tenants/${enc(id)}/reactivate`),
   deleteTenant: (id: string) => api.del(`/platform/tenants/${enc(id)}`),
   /** Undo a delete within 30 days, before the data is erased. */
+  allowSecondIsp: (id: string) => api.post<Tenant>(`/platform/tenants/${enc(id)}/allow-second-isp`),
   restoreTenant: (id: string) => api.post<Tenant>(`/platform/tenants/${enc(id)}/restore`),
   listTenantUsers: (id: string) => rows<TenantUser>(`/platform/tenants/${enc(id)}/users`),
 

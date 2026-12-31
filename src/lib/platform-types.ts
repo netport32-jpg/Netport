@@ -133,6 +133,10 @@ export interface Tenant {
   daysOverdue?: number;
   trialEndsAt?: ISODate;
   emailVerified: boolean;
+  /** The owner's email already has an ISP: this one opens only when NetPort allows it. */
+  secondIspWaiting?: boolean;
+  /** Other ISPs with the same owner email or phone. */
+  sameOwner?: { id: UUID; name: string; by: "email" | "phone" }[];
   suspendedReason?: string;
   suspendedAt?: ISODate;
   scheduledPurgeAt?: ISODate;

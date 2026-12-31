@@ -10,6 +10,7 @@ import { zBody, zEmail, zPassword, zSlug } from '../common/zod.pipe';
 import { badRequest, forbidden } from '../common/errors';
 import { TenantResolver } from '../tenancy/tenant-resolver.service';
 import { AuthService } from './auth.service';
+import { steadyAnswer } from './otp.service';
 import { CaptchaService } from './captcha.service';
 import { SessionService, type IssuedSession, type SessionPayload } from './session.service';
 import { SignInService } from './sign-in.service';
@@ -74,6 +75,11 @@ export class AuthController {
       return t;
     }
     return this.tenants.require(req);
+  }
+
+  /** The workspace asked for by slug or host; null when none is named, undefined when it does not exist. */
+  private async namedWorkspace(req: Request, slug?: string) {
+    return (slug ? this.tenantFrom(req, slug) : this.tenants.optional(req)).catch(() => undefined);
   }
 
   // ---------------- Subscribers ----------------
@@ -241,9 +247,10 @@ export class AuthController {
   @Post('password/forgot')
   @HttpCode(200)
   async forgot(@Req() req: Request, @Body(zBody(forgotSchema)) body: z.infer<typeof forgotSchema>) {
-    const tenant =
-      body.principal === 'staff' ? await this.tenantFrom(req, body.tenantSlug).catch(() => undefined) : undefined;
-    await this.auth.forgotPassword({ email: body.email, principal: body.principal, tenant });
+    // Email-first, as at sign-in: without a workspace, every workspace of this email. A wrong one sends nothing.
+    const tenant = body.principal === 'staff' ? await this.namedWorkspace(req, body.tenantSlug) : null;
+    if (tenant !== undefined) await this.auth.forgotPassword({ email: body.email, principal: body.principal, tenant });
+    else await steadyAnswer(undefined);
     return { success: true, message: 'If we find an account with that email, we send a reset link to it. Nothing after a few minutes? Ask your administrator or NetPort support.' };
   }
 
@@ -280,8 +287,9 @@ export class AuthController {
   @Post('email/resend')
   @HttpCode(200)
   async resend(@Req() req: Request, @Body(zBody(resendSchema)) body: z.infer<typeof resendSchema>) {
-    const tenant = await this.tenantFrom(req, body.tenantSlug).catch(() => undefined);
-    if (tenant) await this.auth.resendVerification(tenant, body.email);
+    const tenant = await this.namedWorkspace(req, body.tenantSlug);
+    if (tenant !== undefined) await this.auth.resendVerification(tenant, body.email);
+    else await steadyAnswer(undefined);
     return { success: true };
   }
 }

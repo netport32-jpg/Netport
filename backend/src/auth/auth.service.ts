@@ -23,7 +23,8 @@ import type { PublicTenant } from '../tenancy/tenant-resolver.service';
 import { hashPassword, verifyPassword } from './passwords';
 import { SessionService, type IssuedSession } from './session.service';
 import { OtpService, otpInvalid, steadyAnswer } from './otp.service';
-import { SignInService, type SignInOutcome } from './sign-in.service';
+import { MAX_WORKSPACES, SignInService, type SignInOutcome } from './sign-in.service';
+import { waitsForSecondIsp } from './second-isp';
 
 const LOCK_AFTER_FAILURES = 5;
 const LOCK_MINUTES = 15;
@@ -621,9 +622,38 @@ export class AuthService {
 
   // ======================= Email verification =======================
 
+  /**
+   * One self-registered ISP per confirmed owner email; closed ones count until they are erased.
+   * True for an owner still waiting whose email already owns another ISP, unless NetPort allowed it
+   * (its invitation to this owner is the record of that). Staff of several ISPs are not touched.
+   */
+  private async isSecondIsp(tx: Tx, staffId: string): Promise<boolean> {
+    const res = await tx.execute(sql`select ${waitsForSecondIsp(sql`s`)} as waits from staff_users s where s.id = ${staffId}`);
+    return (res.rows[0] as { waits: boolean } | undefined)?.waits === true;
+  }
+
+  /** The confirmation link, or, for an email that already owns an ISP, the way back to it. The page says the same for both. */
   async sendEmailVerification(tenantId: string, staffId: string, email: string, workspaceName: string): Promise<void> {
     const token = await this.newLinkToken({ tenantId, purpose: 'email_verify', principalType: 'staff', principalId: staffId, ttlMs: VERIFY_TTL_HOURS * 3_600_000 });
     if (!token) return;
+    if (await this.db.asSystem((tx) => this.isSecondIsp(tx, staffId))) {
+      const app = env.PUBLIC_APP_URL.replace(/\/$/, '');
+      const ask = env.EMAIL_REPLY_TO ? `write to ${env.EMAIL_REPLY_TO}` : 'contact NetPort support';
+      await this.messaging.queueEmail(
+        {
+          to: email,
+          subject: 'You already have an ISP on NetPort',
+          text:
+            `Someone used this email to register a new ISP called ${workspaceName}. This email already has an ISP on NetPort, so the new one was not opened.\n\n` +
+            `Sign in to the one you have:\n${app}/auth/staff\n\nForgot your password?\n${app}/auth/forgot-password?type=staff\n\n` +
+            `Was that ISP closed, or do you run a second one? Please ${ask} and we will help you.\n\nIf this wasn't you, you can ignore this email.`,
+          buttonLabel: ['Sign in', 'Reset password'],
+        },
+        undefined,
+        { tenantId, messageClass: 'staff', brand: 'netport', urgent: true, usefulUntil: new Date(Date.now() + VERIFY_TTL_HOURS * 3_600_000) },
+      );
+      return;
+    }
     const link = `${env.PUBLIC_APP_URL}/auth/verify-email?token=${encodeURIComponent(token)}`;
     await this.messaging.queueEmail(
       {
@@ -637,15 +667,37 @@ export class AuthService {
     );
   }
 
-  async resendVerification(tenant: PublicTenant, email: string): Promise<void> {
-    const [u] = await this.db.withTenant(tenant.id, (tx) =>
+  /** Without a workspace the email alone finds the account, as at sign-in. The answer never says whether it did. */
+  async resendVerification(tenant: PublicTenant | null, email: string): Promise<void> {
+    const send = async () => {
+      for (const u of await this.staffByEmail(email, tenant)) {
+        if (!u.verified) await this.sendEmailVerification(u.tenantId, u.id, u.email, u.workspace);
+      }
+    };
+    await steadyAnswer(send(), (err) => this.logger.error({ err }, 'Verification link failed'));
+  }
+
+  /** Active staff accounts of this email, in one workspace or in all that are open. */
+  private async staffByEmail(email: string, tenant: PublicTenant | null) {
+    const rows = await this.db.asSystem((tx) =>
       tx
-        .select()
+        .select({ id: staffUsers.id, email: staffUsers.email, tenantId: staffUsers.tenantId, verifiedAt: staffUsers.emailVerifiedAt, workspace: tenants.name })
         .from(staffUsers)
-        .where(and(sql`lower(${staffUsers.email}) = ${email.toLowerCase()}`, isNull(staffUsers.emailVerifiedAt)))
-        .limit(1),
+        .innerJoin(tenants, eq(tenants.id, staffUsers.tenantId))
+        .where(
+          and(
+            sql`lower(${staffUsers.email}) = ${email.toLowerCase()}`,
+            eq(staffUsers.status, 'active'),
+            isNull(tenants.deletedAt),
+            ne(tenants.status, 'cancelled'),
+            tenant ? eq(staffUsers.tenantId, tenant.id) : undefined,
+          ),
+        )
+        // Confirmed accounts first, so sign-ups by strangers cannot push a real one past the limit.
+        .orderBy(sql`${staffUsers.emailVerifiedAt} is null`, tenants.name)
+        .limit(MAX_WORKSPACES),
     );
-    if (u?.email) await this.sendEmailVerification(tenant.id, u.id, u.email, tenant.name);
+    return rows.map((r) => ({ id: r.id, email: r.email!, tenantId: r.tenantId, workspace: r.workspace, verified: !!r.verifiedAt }));
   }
 
   async verifyEmail(token: string): Promise<{ verified: true; tenantSlug: string | null }> {
@@ -656,6 +708,12 @@ export class AuthService {
         .where(and(eq(authTokens.tokenHash, hashToken(token)), eq(authTokens.purpose, 'email_verify'), isNull(authTokens.usedAt), gt(authTokens.expiresAt, new Date())))
         .returning();
       if (!t) throw badRequest('TOKEN_INVALID', 'This verification link is invalid or has expired');
+      // Two sign-ups waiting on the same email: only the first one confirmed opens (the lock makes them take turns).
+      const [who] = await tx.select({ email: staffUsers.email }).from(staffUsers).where(eq(staffUsers.id, t.principalId));
+      if (who?.email) await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`owner:${who.email.toLowerCase()}`}, 0))`);
+      if (await this.isSecondIsp(tx, t.principalId)) {
+        throw badRequest('EMAIL_HAS_ISP', 'This email already has an ISP on NetPort. Sign in to that one, or ask NetPort support to open a second one for you.');
+      }
       const [staff] = await tx
         .update(staffUsers)
         .set({ emailVerifiedAt: new Date() })
@@ -675,33 +733,40 @@ export class AuthService {
 
   // ======================= Password reset =======================
 
-  async forgotPassword(input: { email: string; principal: 'staff' | 'platform_owner'; tenant?: PublicTenant }): Promise<void> {
+  /**
+   * One link for each account of this email; staff of several ISPs get one per ISP, which it names.
+   * Answered after the same time for everybody, so it does not tell who has an account.
+   */
+  async forgotPassword(input: { email: string; principal: 'staff' | 'platform_owner'; tenant: PublicTenant | null }): Promise<void> {
+    await steadyAnswer(this.sendPasswordResets(input), (err) => this.logger.error({ err }, 'Password reset link failed'));
+  }
+
+  private async sendPasswordResets(input: { email: string; principal: 'staff' | 'platform_owner'; tenant: PublicTenant | null }): Promise<void> {
     const email = input.email.toLowerCase();
-    let target: { id: string; tenantId: string | null; email: string } | null = null;
+    let targets: { id: string; tenantId: string | null; email: string; workspace?: string }[] = [];
     if (input.principal === 'platform_owner') {
       const [u] = await this.db.asSystem((tx) =>
         tx.select({ id: platformUsers.id, email: platformUsers.email }).from(platformUsers).where(sql`lower(${platformUsers.email}) = ${email}`).limit(1),
       );
-      if (u) target = { ...u, tenantId: null };
-    } else if (input.tenant) {
-      const [u] = await this.db.withTenant(input.tenant.id, (tx) =>
-        tx
-          .select({ id: staffUsers.id, email: staffUsers.email })
-          .from(staffUsers)
-          .where(and(sql`lower(${staffUsers.email}) = ${email}`, eq(staffUsers.status, 'active')))
-          .limit(1),
-      );
-      if (u?.email) target = { id: u.id, email: u.email, tenantId: input.tenant.id };
+      if (u) targets = [{ ...u, tenantId: null }];
+    } else {
+      const found = await this.staffByEmail(email, input.tenant);
+      const confirmed = found.filter((u) => u.verified);
+      // An unconfirmed sign-up may be a stranger's: left out once there is a real account.
+      targets = confirmed.length ? confirmed : found;
     }
-    if (!target) return;
-    const token = await this.newLinkToken({ tenantId: target.tenantId, purpose: 'password_reset', principalType: input.principal, principalId: target.id, ttlMs: RESET_TTL_MINUTES * 60_000 });
+    for (const target of targets) await this.sendPasswordReset(input.principal, target);
+  }
+
+  private async sendPasswordReset(principal: 'staff' | 'platform_owner', target: { id: string; tenantId: string | null; email: string; workspace?: string }): Promise<void> {
+    const token = await this.newLinkToken({ tenantId: target.tenantId, purpose: 'password_reset', principalType: principal, principalId: target.id, ttlMs: RESET_TTL_MINUTES * 60_000 });
     if (!token) return;
     const link = `${env.PUBLIC_APP_URL}/auth/reset-password?token=${encodeURIComponent(token)}`;
     await this.messaging.queueEmail(
       {
         to: target.email,
-        subject: 'Reset your NetPort password',
-        text: `Someone requested a password reset for your account.\n\nReset it here (expires in ${RESET_TTL_MINUTES} minutes, single use):\n${link}\n\nIf this wasn't you, you can ignore this email.`,
+        subject: target.workspace ? `Reset your NetPort password for ${target.workspace}` : 'Reset your NetPort password',
+        text: `Someone requested a password reset for your ${target.workspace ? `account at ${target.workspace}` : 'NetPort account'}.\n\nReset it here (expires in ${RESET_TTL_MINUTES} minutes, single use):\n${link}\n\nIf this wasn't you, you can ignore this email.`,
         buttonLabel: 'Reset password',
       },
       undefined,

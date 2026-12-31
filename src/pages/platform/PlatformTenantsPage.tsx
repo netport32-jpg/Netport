@@ -280,6 +280,7 @@ export default function PlatformTenantsPage() {
                     <TableCell className="text-right"><Money amount={t.mrrKes} className="text-sm font-semibold" /></TableCell>
                     <TableCell>
                       <StatusBadge status={t.status} title={t.suspendedReason} />
+                      {t.secondIspWaiting ? <StatusBadge status="pending" label="Second ISP: needs your OK" tone="warning" /> : null}
                       {t.deletedAt && t.scheduledPurgeAt ? (
                         <div className="mt-0.5 whitespace-nowrap text-xs text-danger">Erased on {formatDate(t.scheduledPurgeAt)}</div>
                       ) : null}
