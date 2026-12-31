@@ -26,7 +26,7 @@ export default function PrivacyPage() {
   return (
     <LegalLayout
       title="Privacy notice"
-      updated="23 December 2026"
+      updated="31 December 2026"
       toc={TOC}
       intro="How NetPort handles personal data: for the internet providers who use it, their staff, and the customers they serve."
       summary={
@@ -152,7 +152,8 @@ export default function PrivacyPage() {
           <tr><td>SMS providers chosen by the ISP or NetPort</td><td>One-time codes, receipts, reminders and notices</td><td>Kenya</td></tr>
           <tr><td>Meta (WhatsApp Business Platform)</td><td>WhatsApp messages, where the ISP connects its number</td><td>Global</td></tr>
           <tr><td>Anthropic</td><td>AI assistant and summaries, where turned on</td><td>United States</td></tr>
-          <tr><td>Email delivery provider</td><td>Sign-in, invoice and alert emails</td><td>As configured</td></tr>
+          <tr><td>Resend</td><td>Sending our automatic emails, such as password links, invoices, reminders and alerts</td><td>Sent from the EU (Ireland); records kept in the United States</td></tr>
+          <tr><td>Zoho Mail</td><td>Emails people send to NetPort, such as support questions</td><td>Zoho's data centres outside Kenya</td></tr>
           <tr><td>Cloudflare (Turnstile)</td><td>Telling people from bots on sign-in pages</td><td>Global</td></tr>
           <tr><td>Map tile provider</td><td>Showing maps in the network map (receives your IP address, not customer data)</td><td>Global</td></tr>
           <tr><td>Google Maps</td><td>Only when staff press <em>Directions</em>: the home's location opens in Google Maps on their own device</td><td>Global</td></tr>

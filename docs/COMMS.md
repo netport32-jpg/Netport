@@ -55,15 +55,15 @@ Code: `backend/src/messaging/` (`email-html.ts` the look, `senders.ts` SMTP and 
 
 Held mail (`waiting` in the delivery log) goes out in the first 20 minutes of the next day. After 3 days, or when its link would have expired, it is dropped and logged as `failed`. At 80% the platform owner is warned once a day, and once a month for the monthly limit. When Resend itself says the limit is used up, queued mail waits in the same way; a sign-in code cannot wait and fails.
 
-### Moving to Resend (NOT DONE YET)
+### Moving to Resend (live since 31 December 2026)
 
-None of this has been set up. Until step 5 the platform keeps sending through the SMTP account it uses today.
+Steps 1 to 5 are done, and a real password link passed SPF, DKIM and DMARC. Still open in step 6: the test with an address that bounces. The `SMTP_*` settings stay for now as the way back.
 
 1. **Account.** Create a Resend account and add the domain `mail.netport.co.ke`. Leave open and click tracking off.
 2. **DNS** for netport.co.ke. Copy the exact names and values from Resend; they can differ from this list.
    - DKIM: TXT `resend._domainkey.mail`
-   - SPF: TXT `send.mail`, and the MX record on `send.mail` for bounces
-   - DMARC: TXT `_dmarc.mail` = `v=DMARC1; p=none; rua=mailto:support@netport.co.ke`. After two weeks of good reports change `p=none` to `p=quarantine`, later to `p=reject`.
+   - SPF and bounces: CNAMEs `rsend.mail` and `send.mail`, DNS only (Cloudflare's proxy off)
+   - DMARC: the domain's own `_dmarc` TXT record (`p=none`) also covers `mail.netport.co.ke`. After two weeks of good reports change `p=none` to `p=quarantine`, later to `p=reject`.
    - Wait until Resend shows the domain as verified.
 3. **Mailbox.** Make sure `support@netport.co.ke` receives mail: answers go there.
 4. **Webhook.** In Resend add `{API_PUBLIC_URL}/webhooks/resend` with the events `email.bounced`, `email.complained`, `email.suppressed` and `email.failed`. Copy its signing secret.
