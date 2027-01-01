@@ -96,7 +96,7 @@ import { applyBranding } from "@/lib/branding";
 import { ThemePreferenceControl } from "@/components/theme/ThemeToggle";
 import { toast } from "@/hooks/use-toast";
 import { useAuth } from "@/stores/auth";
-import { OnlineGatewaysSection, OtherWaysToPaySection } from "@/components/settings/PaymentMethodsSections";
+import { OnlineGatewaysSection, OtherWaysToPaySection, WhatCustomersSee } from "@/components/settings/PaymentMethodsSections";
 
 /** A logo linked from another site before links were dropped: it still shows, until a file replaces it. */
 const isUploadedLogo = (url: string | null | undefined) => !!url && url.includes("/public/uploads/");
@@ -208,6 +208,8 @@ export default function AdminSettingsPage() {
         logoUrl: next.logoUrl,
       });
       qc.invalidateQueries({ queryKey: ["admin", "settings"] });
+      // The app's own copy of these settings (speed test link, switches, name).
+      qc.invalidateQueries({ queryKey: ["tenant", "branding"] });
       setPending(null);
     },
     onError: (e) =>
@@ -220,7 +222,11 @@ export default function AdminSettingsPage() {
 
   const toggleProvider = useMutation({
     mutationFn: (patch: TenantConfigPatch) => adminApi.updateSettings(patch),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["admin", "settings"] }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["admin", "settings"] });
+      qc.invalidateQueries({ queryKey: ["admin", "collection-accounts"] });
+      qc.invalidateQueries({ queryKey: ["admin", "shown-pay-methods"] });
+    },
     onError: (e) =>
       toast({
         title: "Couldn't update provider",
@@ -613,6 +619,8 @@ export default function AdminSettingsPage() {
         </div>
       )}
 
+      <WhatCustomersSee />
+
       <CollectionAccountsSection accounts={collections ?? []} />
 
       <MissedPaymentsSettings />
@@ -653,7 +661,7 @@ export default function AdminSettingsPage() {
                   : "Disabled"}
               </p>
               <p className="mt-1 text-[11px] text-muted-foreground">
-                For cards, add a Paystack account under M-Pesa and card accounts above. NetPort never sees card
+                For cards, connect a provider under Online payments above. NetPort never sees card
                 numbers or bank logins.
               </p>
             </div>
@@ -1215,6 +1223,8 @@ function CollectionAccountsSection({
     onSuccess: () => {
       toast({ title: "Collection account added" });
       qc.invalidateQueries({ queryKey: ["admin", "collection-accounts"] });
+      qc.invalidateQueries({ queryKey: ["admin", "shown-pay-methods"] });
+      qc.invalidateQueries({ queryKey: ["payment-gateways"] });
       setOpen(false);
     },
     onError: (e) =>
@@ -1620,6 +1630,7 @@ function BankAccountsSection({
     onSuccess: () => {
       toast({ title: "Bank account added" });
       qc.invalidateQueries({ queryKey: ["admin", "bank-accounts"] });
+      qc.invalidateQueries({ queryKey: ["admin", "shown-pay-methods"] });
       setOpen(false);
       setForm(empty);
     },
@@ -1636,6 +1647,7 @@ function BankAccountsSection({
     onSuccess: () => {
       toast({ title: "Bank account removed" });
       qc.invalidateQueries({ queryKey: ["admin", "bank-accounts"] });
+      qc.invalidateQueries({ queryKey: ["admin", "shown-pay-methods"] });
     },
     onError: (e) =>
       toast({

@@ -465,7 +465,7 @@ export class AssistantTools {
   private async accountStatus(ctx: ToolContext): Promise<ToolOutcome> {
     return this.db.withTenant(ctx.tenantId, async (tx) => {
       const { c, sub, live, last, expired } = await this.accountFacts(tx, ctx);
-      const { account } = await this.routing.resolve(tx, ctx.tenantId, { customerId: ctx.customerId! });
+      const { prompt } = await this.routing.resolve(tx, ctx.tenantId, { customerId: ctx.customerId! });
       return ok(
         {
           name: c.fullName,
@@ -481,7 +481,7 @@ export class AssistantTools {
           online_now: live.online,
           online_since: live.sessions[0] ? fmtDateTime(live.sessions[0].startedAt) : null,
           last_disconnect: last?.endedAt ? { at: fmtDateTime(last.endedAt), reason: last.disconnectReason } : null,
-          can_send_payment_prompt: account?.collectionMode === 'stk_live',
+          can_send_payment_prompt: !!prompt,
           phone_on_file: maskPhone(c.phone),
           scheduled_package_change: sub?.scheduledChange ? { to: sub.scheduledChange.plan.name, from: fmtDateTime(sub.scheduledChange.effectiveAt) } : null,
         },

@@ -3631,6 +3631,12 @@
   },
   {
     "method": "GET",
+    "path": "/tenant/pay-methods/shown",
+    "controller": "GatewaysController",
+    "access": "staff: settings.manage"
+  },
+  {
+    "method": "GET",
     "path": "/tenant/payment-gateways",
     "controller": "GatewaysController",
     "access": "staff: settings.manage"
@@ -3656,6 +3662,12 @@
   {
     "method": "POST",
     "path": "/tenant/payment-gateways/:provider/test",
+    "controller": "GatewaysController",
+    "access": "staff: settings.manage"
+  },
+  {
+    "method": "PATCH",
+    "path": "/tenant/payment-gateways/paystack/prompt",
     "controller": "GatewaysController",
     "access": "staff: settings.manage"
   },

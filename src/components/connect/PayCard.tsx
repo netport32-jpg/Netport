@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown, CreditCard, Loader2 } from "lucide-react";
+import { ChevronDown, CreditCard, Loader2, Phone } from "lucide-react";
 import { CopyRow } from "@/components/customer/CopyRow";
+import { telHref } from "@/components/customer/helpers";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -34,6 +35,7 @@ export function PayCard({ token, t, refresh, onLatest }: {
   onLatest: (latest: NonNullable<TrackPayment["latest"]>) => Promise<void>;
 }) {
   const p = t.payment;
+  const callHref = telHref(t.supportPhone);
   const latest = p.latest;
   const [other, setOther] = useState(false);
   const [phone, setPhone] = useState("");
@@ -140,6 +142,8 @@ export function PayCard({ token, t, refresh, onLatest }: {
     } catch (e) {
       if (!answerUnknown(e)) delete checkoutKeys.current[provider];
       setError(errorMessage(e, "Couldn't open the payment page. Try again or pay another way."));
+      // The other ways show straight away.
+      setShowMore(true);
       busy.current = false;
       setOpening(null);
     }
@@ -268,7 +272,12 @@ export function PayCard({ token, t, refresh, onLatest }: {
           {details && <PayDetails p={p} reference={p.manual?.accountReference ?? t.ref} />}
         </div>
       )}
-      {!canPrompt && !gateways.length && !hasDetails && !blocked && <p>You can't pay on this page yet. Please call {t.ispName} to pay.</p>}
+      {!canPrompt && !gateways.length && !hasDetails && !blocked && (
+        <div className="space-y-3">
+          <p>You can't pay on this page right now. Please call {t.ispName} to pay.</p>
+          {callHref && <Button asChild size="lg" className="w-full"><a href={callHref}><Phone aria-hidden /> Call {t.supportPhone}</a></Button>}
+        </div>
+      )}
     </section>
   );
 }

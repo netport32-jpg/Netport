@@ -261,6 +261,25 @@ describe("following a request", () => {
     expect(screen.queryByRole("button", { name: /with M-Pesa/ })).toBeNull();
   });
 
+  it("shows the other ways straight away when a payment page will not open", async () => {
+    const gateways = [{ provider: "paystack", name: "Paystack", label: "Card or mobile money", pays: "Card, M-Pesa", currency: "KES" as const, kesPerUsd: null }];
+    answers["/public/connect/tok"] = { body: track({ status: "installed", payment: pay({ gateways }) }) };
+    answers["/public/connect/tok/checkout"] = { status: 502, body: { error: "GATEWAY_REQUEST_FAILED", message: "Paystack is not working right now. Please pay another way." } };
+    open("/track/tok");
+    fireEvent.click(await screen.findByRole("button", { name: /Card or mobile money/ }));
+    expect(await screen.findByText(/Paystack is not working right now/)).toBeTruthy();
+    expect(screen.getByText("400200")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Pay KES 2,500 with M-Pesa" })).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/email/i);
+  });
+
+  it("gives the ISP's number when nothing can take a payment", async () => {
+    answers["/public/connect/tok"] = { body: track({ status: "installed", payment: pay({ canPay: false, prompt: { available: false, phoneMasked: "" }, manual: null }) }) };
+    open("/track/tok");
+    expect(await screen.findByText(/You can't pay on this page right now/)).toBeTruthy();
+    expect(screen.getAllByRole("link", { name: /0700 111 222/ })[0].getAttribute("href")).toBe("tel:0700111222");
+  });
+
   it("shows a link that ended, and a closed request, with the ISP's number", async () => {
     answers["/public/connect/tok"] = err(404, "REQUEST_NOT_FOUND");
     open("/track/tok");

@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, CreditCard, ExternalLink, Loader2, Pencil, Plus, Trash2, Wallet } from "lucide-react";
+import { CheckCircle2, CreditCard, ExternalLink, Eye, EyeOff, Loader2, Pencil, Plus, Trash2, Wallet } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -44,6 +44,14 @@ interface GatewayView {
   webhookUrl: string | null;
   lastCheckedAt: string | null;
   lastError: string | null;
+  /** Paystack only: M-Pesa prompts sent with the same key. */
+  prompt?: { configured: boolean; enabled: boolean };
+}
+interface ShownMethod {
+  name: string;
+  detail: string | null;
+  state: "shown" | "some" | "hidden";
+  reason: string | null;
 }
 interface OfflineKind {
   id: string;
@@ -70,12 +78,71 @@ const gatewaysApi = {
   save: (provider: string, b: { enabled?: boolean; label?: string | null; secrets?: Record<string, string>; config?: Record<string, string | number | null> }) =>
     api.put<GatewayView>(`/tenant/payment-gateways/${provider}`, b),
   toggle: (provider: string, enabled: boolean) => api.patch<GatewayView>(`/tenant/payment-gateways/${provider}`, { enabled }),
+  paystackPrompt: (enabled: boolean) => api.patch<GatewayView>("/tenant/payment-gateways/paystack/prompt", { enabled }),
+  shown: () => api.get<{ methods: ShownMethod[] }>("/tenant/pay-methods/shown"),
   remove: (provider: string) => api.del(`/tenant/payment-gateways/${provider}`),
   test: (provider: string) => api.post<{ ok: boolean; error: string | null; ms: number }>(`/tenant/payment-gateways/${provider}/test`),
   offline: () => api.get<{ catalog: OfflineKind[]; methods: OfflineMethod[] }>("/tenant/pay-methods"),
   saveOffline: (id: string | null, b: Omit<OfflineMethod, "id">) => (id ? api.put<OfflineMethod>(`/tenant/pay-methods/${id}`, b) : api.post<OfflineMethod>("/tenant/pay-methods", b)),
   removeOffline: (id: string) => api.del(`/tenant/pay-methods/${id}`),
 };
+
+/** Every saved change here can change what customers see. */
+const SHOWN_KEY = ["admin", "shown-pay-methods"];
+
+/** Settings → Payments: what customers see right now, and why anything is missing. */
+export function WhatCustomersSee() {
+  const q = useQuery({ queryKey: SHOWN_KEY, queryFn: gatewaysApi.shown, staleTime: 0 });
+  const methods = q.data?.methods ?? [];
+  const seen = methods.filter((m) => m.state !== "hidden");
+  const hidden = methods.filter((m) => m.state === "hidden");
+  return (
+    <article className="rounded-xl border border-border bg-card p-6 shadow-xs">
+      <h2 className="flex items-center gap-2 text-lg font-semibold"><Eye className="h-5 w-5" aria-hidden /> What customers see</h2>
+      <p className="mb-4 text-sm text-muted-foreground">
+        The same list shows in your app, on the page for new requests and when someone pays to reconnect. Hotspot pages use the M-Pesa prompt only.
+      </p>
+      {q.isLoading ? (
+        <Skeleton className="h-32 w-full" />
+      ) : q.error ? (
+        <div className="flex flex-wrap items-center gap-3 text-sm">
+          <p>{errorMessage(q.error, "Couldn't load the list.")}</p>
+          <Button size="sm" variant="outline" onClick={() => void q.refetch()}>Try again</Button>
+        </div>
+      ) : (
+        <div className="grid gap-6 md:grid-cols-2">
+          <div>
+            <h3 className="mb-2 text-sm font-semibold">Showing</h3>
+            {!seen.length ? (
+              <p className="rounded-lg bg-warning-soft p-3 text-sm text-warning">Nothing. Customers are asked to call you to pay. Switch on at least one way to pay below.</p>
+            ) : (
+              <ul className="space-y-2">{seen.map((m, i) => <ShownLine key={i} m={m} />)}</ul>
+            )}
+          </div>
+          {hidden.length > 0 && (
+            <div>
+              <h3 className="mb-2 text-sm font-semibold">Not showing</h3>
+              <ul className="space-y-2">{hidden.map((m, i) => <ShownLine key={i} m={m} />)}</ul>
+            </div>
+          )}
+        </div>
+      )}
+    </article>
+  );
+}
+
+function ShownLine({ m }: { m: ShownMethod }) {
+  const Icon = m.state === "hidden" ? EyeOff : CheckCircle2;
+  return (
+    <li className="flex gap-2 text-sm">
+      <Icon className={`mt-0.5 h-4 w-4 shrink-0 ${m.state === "hidden" ? "text-muted-foreground" : "text-success"}`} aria-hidden />
+      <div className="min-w-0">
+        <p className="break-words font-medium">{m.name}{m.detail && <span className="font-normal text-muted-foreground"> · {m.detail}</span>}</p>
+        {m.reason && <p className="break-words text-muted-foreground">{m.reason}</p>}
+      </div>
+    </li>
+  );
+}
 
 // ---------------------------------------------------------------- online
 
@@ -84,9 +151,24 @@ export function OnlineGatewaysSection() {
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ["payment-gateways"], queryFn: gatewaysApi.list });
   const [editing, setEditing] = useState<GatewayInfo | null>(null);
-  const refresh = () => qc.invalidateQueries({ queryKey: ["payment-gateways"] });
+  const refresh = () => {
+    void qc.invalidateQueries({ queryKey: ["admin", "collection-accounts"] });
+    void qc.invalidateQueries({ queryKey: SHOWN_KEY });
+    return qc.invalidateQueries({ queryKey: ["payment-gateways"] });
+  };
+  const prompt = useMutation({
+    mutationFn: gatewaysApi.paystackPrompt,
+    onSuccess: () => void refresh(),
+    onError: (e) => toast.error(errorMessage(e)),
+  });
   const toggle = useMutation({
     mutationFn: (a: { provider: string; enabled: boolean }) => gatewaysApi.toggle(a.provider, a.enabled),
+    onSuccess: () => void refresh(),
+    onError: (e) => toast.error(errorMessage(e)),
+  });
+  /** The key is saved for prompts already: the page opens with the same one. */
+  const share = useMutation({
+    mutationFn: () => gatewaysApi.save("paystack", { enabled: true }),
     onSuccess: () => void refresh(),
     onError: (e) => toast.error(errorMessage(e)),
   });
@@ -121,7 +203,7 @@ export function OnlineGatewaysSection() {
                     <p className="font-semibold">{g.name}</p>
                     <p className="text-xs text-muted-foreground">{g.pays}</p>
                   </div>
-                  {v?.configured && (
+                  {v?.configured && !v.prompt && (
                     <label className="flex items-center gap-2 text-xs">
                       <Switch checked={v.enabled} onCheckedChange={(on) => toggle.mutate({ provider: g.id, enabled: on })} aria-label={`Offer ${g.name} to customers`} />
                       {v.enabled ? "On" : "Off"}
@@ -129,6 +211,23 @@ export function OnlineGatewaysSection() {
                   )}
                 </div>
                 <p className="mt-2 flex-1 text-xs text-muted-foreground">{g.blurb}</p>
+                {v?.prompt && (v.configured || v.prompt.configured) && (
+                  <div className="mt-3 divide-y divide-border rounded-md border border-border text-sm">
+                    <label className="flex min-h-11 items-center justify-between gap-3 px-3 py-2">
+                      <span>M-Pesa prompt on the phone</span>
+                      <Switch checked={v.prompt.enabled} disabled={prompt.isPending} onCheckedChange={(on) => prompt.mutate(on)} aria-label="M-Pesa prompt on the phone" />
+                    </label>
+                    <label className="flex min-h-11 items-center justify-between gap-3 px-3 py-2">
+                      <span>Card and mobile money page</span>
+                      <Switch
+                        checked={v.enabled}
+                        disabled={toggle.isPending || share.isPending}
+                        onCheckedChange={(on) => (v.configured ? toggle.mutate({ provider: g.id, enabled: on }) : share.mutate())}
+                        aria-label="Card and mobile money page"
+                      />
+                    </label>
+                  </div>
+                )}
                 {v?.configured && (
                   <p className={`mt-2 text-xs ${v.lastError ? "text-danger" : "text-success"}`}>
                     {v.lastError ? v.lastError : <span className="inline-flex items-center gap-1"><CheckCircle2 className="h-3 w-3" /> Connected{v.secretsHint ? ` · key …${v.secretsHint}` : ""}</span>}
@@ -139,7 +238,7 @@ export function OnlineGatewaysSection() {
                   {v?.configured && (
                     <>
                       <Button size="sm" variant="ghost" onClick={() => test.mutate(g.id)} disabled={test.isPending}>Test</Button>
-                      <Button size="sm" variant="ghost" className="text-danger" onClick={() => confirm(`Disconnect ${g.name}? Customers will no longer see it.`) && remove.mutate(g.id)}>Disconnect</Button>
+                      <Button size="sm" variant="ghost" className="text-danger" onClick={() => confirm(v.prompt?.enabled ? `Disconnect the ${g.name} payment page? M-Pesa prompts stay on until you switch them off.` : `Disconnect ${g.name}? Customers will no longer see it.`) && remove.mutate(g.id)}>Disconnect</Button>
                     </>
                   )}
                 </div>
@@ -159,6 +258,7 @@ function GatewayDialog({ info, view, onClose, onSaved }: { info: GatewayInfo; vi
     Object.fromEntries(info.fields.filter((f) => !f.secret).map((f) => [f.key, view?.config[f.key] != null ? String(view.config[f.key]) : (f.options?.[0]?.value ?? "")])),
   );
   const [label, setLabel] = useState(view?.label ?? "");
+  const keySaved = view?.configured || view?.prompt?.configured;
   const save = useMutation({
     mutationFn: () =>
       gatewaysApi.save(info.id, {
@@ -194,8 +294,8 @@ function GatewayDialog({ info, view, onClose, onSaved }: { info: GatewayInfo; vi
                   type="password"
                   autoComplete="off"
                   value={secrets[f.key] ?? ""}
-                  placeholder={view?.configured ? "Saved. Leave blank to keep it" : f.placeholder}
-                  required={f.required && !view?.configured}
+                  placeholder={keySaved ? "Saved. Leave blank to keep it" : f.placeholder}
+                  required={f.required && !keySaved}
                   onChange={(e) => setSecrets((s) => ({ ...s, [f.key]: e.target.value }))}
                 />
               ) : (
@@ -240,7 +340,10 @@ export function OtherWaysToPaySection() {
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ["pay-methods"], queryFn: gatewaysApi.offline });
   const [editing, setEditing] = useState<OfflineMethod | "new" | null>(null);
-  const refresh = () => qc.invalidateQueries({ queryKey: ["pay-methods"] });
+  const refresh = () => {
+    void qc.invalidateQueries({ queryKey: SHOWN_KEY });
+    return qc.invalidateQueries({ queryKey: ["pay-methods"] });
+  };
   const toggle = useMutation({
     mutationFn: (m: OfflineMethod) => gatewaysApi.saveOffline(m.id, { ...m, enabled: !m.enabled }),
     onSuccess: () => void refresh(),

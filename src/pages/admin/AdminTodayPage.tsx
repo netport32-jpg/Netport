@@ -197,6 +197,11 @@ function Figure({ label, value, to, tone }: { label: string; value: React.ReactN
   );
 }
 
+/** Side by side while every amount fits on its own line; a long one moves to a line of its own. */
+function Figures({ children }: { children: React.ReactNode }) {
+  return <div className="flex flex-wrap gap-x-6 gap-y-4 [&>*]:shrink-0 [&>*]:grow [&>*]:basis-20">{children}</div>;
+}
+
 function TodayCardFor({ id, data }: { id: CardId; data: TodayData }) {
   switch (id) {
     case "money":
@@ -206,11 +211,11 @@ function TodayCardFor({ id, data }: { id: CardId; data: TodayData }) {
     case "sales":
       return data.sales ? (
         <Card title="Sales today" icon={ShoppingBag}>
-          <div className="grid grid-cols-3 gap-3">
+          <Figures>
             <Figure label="Hotspot sold" value={data.sales.hotspotSold} to="/admin/payments?status=success" />
             <Figure label="Vouchers used" value={data.sales.vouchersRedeemed} to="/admin/wifi-vouchers" />
             <Figure label="New customers" value={data.sales.newCustomers} to="/admin/customers" />
-          </div>
+          </Figures>
         </Card>
       ) : null;
     case "network":
@@ -263,11 +268,11 @@ function TodayCardFor({ id, data }: { id: CardId; data: TodayData }) {
     case "support":
       return data.support ? (
         <Card title="Support" icon={LifeBuoy} to="/admin/tickets">
-          <div className="grid grid-cols-3 gap-3">
+          <Figures>
             <Figure label="Open" value={data.support.open} to="/admin/tickets?status=open" />
             <Figure label="Past SLA" value={data.support.slaBreached} to="/admin/tickets?status=open" tone={data.support.slaBreached ? "danger" : undefined} />
             <Figure label="Assigned to me" value={data.support.mine} to="/admin/tickets" />
-          </div>
+          </Figures>
           {data.support.oldestWaitingSince && <p className="mt-3 text-xs text-muted-foreground">Oldest waiting since {relativeTime(data.support.oldestWaitingSince)}</p>}
         </Card>
       ) : null;
@@ -280,7 +285,7 @@ function TodayCardFor({ id, data }: { id: CardId; data: TodayData }) {
     case "balances":
       return data.balances ? (
         <Card title="Balances" icon={MessageSquare} to="/admin/billing">
-          <div className="grid grid-cols-2 gap-3">
+          <Figures>
             <Figure
               label={data.balances.sms?.low ? "Message balance · running low" : "Message balance"}
               value={data.balances.sms ? <Money amount={data.balances.sms.balanceKes} decimals /> : "—"}
@@ -292,16 +297,16 @@ function TodayCardFor({ id, data }: { id: CardId; data: TodayData }) {
               value={data.balances.saasInvoice ? <Money amount={data.balances.saasInvoice.amount} /> : "Paid up"}
               to="/admin/billing"
             />
-          </div>
+          </Figures>
         </Card>
       ) : null;
     case "security":
       return data.security && (data.security.staffWithoutMfa > 0 || data.security.credentialRevealsToday > 0) ? (
         <Card title="Security" icon={ShieldAlert} to="/admin/staff">
-          <div className="grid grid-cols-2 gap-3">
+          <Figures>
             <Figure label="Staff yet to set up two-step" value={data.security.staffWithoutMfa} to="/admin/staff" tone={data.security.staffWithoutMfa ? "warning" : undefined} />
             <Figure label="Passwords revealed today" value={data.security.credentialRevealsToday} to="/admin/audit" />
-          </div>
+          </Figures>
         </Card>
       ) : null;
   }
@@ -313,10 +318,10 @@ function NewRequestsCard() {
   if (!data) return null;
   return (
     <Card title="New requests" icon={UserPlus} to="/admin/requests" className={data.waitingTooLong ? "border-warning/40" : undefined}>
-      <div className="grid grid-cols-2 gap-3">
+      <Figures>
         <Figure label="To call" value={data.new} to="/admin/requests?stage=new" />
         <Figure label="Waited too long" value={data.waitingTooLong} to="/admin/requests?stage=new" tone={data.waitingTooLong ? "warning" : undefined} />
-      </div>
+      </Figures>
     </Card>
   );
 }
@@ -388,10 +393,10 @@ function OnlineCard({ online }: { online: NonNullable<TodayData["online"]> }) {
   const series = online.last24h.map((p) => ({ ...p, label: new Intl.DateTimeFormat("en-KE", { hour: "numeric" }).format(new Date(p.at)) }));
   return (
     <Card title="Online now" icon={Wifi} to="/admin/routers">
-      <div className="grid grid-cols-2 gap-3">
+      <Figures>
         <Figure label="Hotspot" value={online.hotspot} />
         <Figure label={`PPPoE · of ${online.pppoeActive} active`} value={online.pppoe} to="/admin/customers?status=active" />
-      </div>
+      </Figures>
       <div className="mt-3 h-14" role="img" aria-label={`Sessions over the last 24 hours, peak ${Math.max(0, ...online.last24h.map((p) => p.n))}`}>
         <ResponsiveContainer width="100%" height="100%">
           <AreaChart data={series} margin={{ top: 4, right: 0, bottom: 0, left: 0 }}>
@@ -420,10 +425,10 @@ function RenewalsCard({ renewals }: { renewals: NonNullable<TodayData["renewals"
   const [window, setWindow] = useState<RemindWindow | null>(null);
   return (
     <Card title="Renewals due" icon={BellRing} to="/admin/customers?status=active">
-      <div className="grid grid-cols-2 gap-3">
+      <Figures>
         <Figure label="Expire today" value={renewals.expiringToday} to="/admin/customers?status=active" tone={renewals.expiringToday ? "warning" : undefined} />
         <Figure label="Expire tomorrow" value={renewals.expiringTomorrow} to="/admin/customers?status=active" />
-      </div>
+      </Figures>
       {renewals.canRemind && (renewals.expiringToday > 0 || renewals.expiringTomorrow > 0) && (
         <div className="mt-4 flex flex-wrap gap-2">
           {renewals.expiringToday > 0 && (

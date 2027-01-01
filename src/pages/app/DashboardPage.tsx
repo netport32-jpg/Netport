@@ -210,7 +210,7 @@ export default function DashboardPage() {
         ))}
       </section>
 
-      {!routerSelfService && <RouterActionsCard canReboot={false} managed={false} speedTestUrl={features?.speedTestUrl} />}
+      <RouterActionsCard canReboot={false} managed={false} speedTestUrl={features?.speedTestUrl} />
 
       <section className="rounded-xl border border-border bg-card p-5">
         <div className="flex items-center justify-between">

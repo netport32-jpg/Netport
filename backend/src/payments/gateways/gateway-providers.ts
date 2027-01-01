@@ -122,13 +122,16 @@ export const GATEWAYS: GatewayInfo[] = [
 ];
 
 export const GATEWAY_IDS = GATEWAYS.map((g) => g.id) as [GatewayProvider, ...GatewayProvider[]];
+/** They refuse a payment without an email. */
+export const NEEDS_EMAIL: ReadonlySet<GatewayProvider> = new Set<GatewayProvider>(['paystack', 'flutterwave']);
 export const gatewayInfo = (id: GatewayProvider) => GATEWAYS.find((g) => g.id === id)!;
 
 export interface StartInput {
   /** Our reference for this payment (unique). */
   reference: string;
   amountKes: number;
-  email: string;
+  /** Null when we hold none and the provider does not need one. */
+  email: string | null;
   phone: string;
   name: string;
   description: string;
@@ -300,7 +303,7 @@ const pesapal = {
           callback_url: i.returnUrl,
           cancellation_url: i.cancelUrl,
           notification_id: ipnId,
-          billing_address: { email_address: i.email, phone_number: i.phone, first_name: first ?? '', last_name: rest.join(' ') },
+          billing_address: { ...(i.email ? { email_address: i.email } : {}), phone_number: i.phone, first_name: first ?? '', last_name: rest.join(' ') },
         },
       },
       'Pesapal',

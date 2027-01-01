@@ -75,7 +75,7 @@ describe('Paystack rail', () => {
     const { customer, payment, ref } = await buyPlan(a);
     const sent = paystack.charges.at(-1)!;
     expect(sent).toMatchObject({ secretKey: SK, amount: a.planPrice, phone: customer.phone, reference: ref });
-    expect(sent.email).toMatch(/@customers\.test\.invalid$/);
+    expect(sent.email).toMatch(/^[a-z0-9]+\.[a-z0-9]+@pay\.netport\.co\.ke$/);
     expect(await statusOf(payment.id)).toMatchObject({ status: 'processing', provider: 'paystack' });
 
     const event = charge(ref, a.planPrice);

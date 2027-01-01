@@ -626,11 +626,13 @@
 | POST | `/tenant/pay-methods` | staff: settings.manage |
 | DELETE | `/tenant/pay-methods/:id` | staff: settings.manage |
 | PUT | `/tenant/pay-methods/:id` | staff: settings.manage |
+| GET | `/tenant/pay-methods/shown` | staff: settings.manage |
 | GET | `/tenant/payment-gateways` | staff: settings.manage |
 | DELETE | `/tenant/payment-gateways/:provider` | staff: settings.manage |
 | PATCH | `/tenant/payment-gateways/:provider` | staff: settings.manage |
 | PUT | `/tenant/payment-gateways/:provider` | staff: settings.manage |
 | POST | `/tenant/payment-gateways/:provider/test` | staff: settings.manage |
+| PATCH | `/tenant/payment-gateways/paystack/prompt` | staff: settings.manage |
 | GET | `/tenant/service-policies` | staff: settings.manage |
 | PUT | `/tenant/service-policies` | staff: settings.manage |
 | POST | `/tenant/service-policies/username-preview` | staff: settings.manage |

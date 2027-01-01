@@ -146,7 +146,7 @@ export class PortalService {
         device: known,
         /** Name the router's login page answers to, if it is not a local one: the only other place credentials may go. */
         loginHost: nas.config?.hotspot?.dnsName ?? null,
-        payments: { stk: route.account?.collectionMode === 'stk_live' },
+        payments: { stk: !!route.prompt },
         /** Outage on this router: the portal shows it above the packages (§8.2 step 2). */
         notice: await this.incidents.noticeForNas(tx, nasId),
       };

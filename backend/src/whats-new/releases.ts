@@ -15,6 +15,19 @@ export interface ReleaseNote {
 
 export const RELEASES: ReleaseNote[] = [
   {
+    id: '2027-01-pay-methods',
+    date: '2027-01-02T13:00:00+03:00',
+    title: 'See exactly how customers can pay, and no email needed for Paystack',
+    audience: 'isp',
+    items: [
+      { text: 'What customers see lists every way to pay that shows now, and why the others do not.', link: '/admin/settings?tab=payments' },
+      { text: 'Paystack is set up once, with two switches: the M-Pesa prompt on the phone and the card page. It works beside your Paybill.', link: '/admin/settings?tab=payments' },
+      { text: 'Customers without an email can pay with Paystack and every other provider. They are never asked for one.' },
+      { text: 'If a provider stops working, customers see your other ways to pay and you get an email.' },
+      { text: 'Your speed test link shows on Home and on My router in the customer app.', link: '/admin/settings' },
+    ],
+  },
+  {
     id: '2027-01-money-control',
     date: '2027-01-02T12:00:00+03:00',
     title: 'Large credits need a second person, and every payment shows its steps',

@@ -1,13 +1,15 @@
 import { HttpStatus, Injectable, Logger } from '@nestjs/common';
-import { and, eq } from 'drizzle-orm';
-import { DatabaseService } from '../../database/database.service';
-import { offlinePayMethods, paymentGateways, payments, type GatewayProvider } from '../../database/schema';
-import { decryptSecret, encryptSecret, randomAlnum } from '../../common/crypto';
+import { and, asc, desc, eq } from 'drizzle-orm';
+import { DatabaseService, type Tx } from '../../database/database.service';
+import { offlinePayMethods, paymentGateways, payments, tenantCollectionAccounts, type GatewayProvider } from '../../database/schema';
+import { decryptSecret, encryptSecret, last4, randomAlnum, randomToken } from '../../common/crypto';
 import { AppError, badRequest, notFound } from '../../common/errors';
 import { env } from '../../config/env';
+import { callbackUrlsFor } from '../../tenancy/tenant-settings.service';
+import { standInEmail, withPayerEmail } from '../payer-email';
 import { PaymentLedger, noNotices, splitAmount } from '../payment-ledger.service';
 import { ReversalsService } from '../reversals.service';
-import { ADAPTERS, GATEWAYS, GatewayError, OFFLINE_KINDS, gatewayInfo, refsFromWebhook, type Config, type Secrets, type StartResult } from './gateway-providers';
+import { ADAPTERS, GATEWAYS, GatewayError, NEEDS_EMAIL, OFFLINE_KINDS, gatewayInfo, refsFromWebhook, type Config, type Secrets, type StartResult } from './gateway-providers';
 
 export interface GatewayView {
   provider: GatewayProvider;
@@ -19,6 +21,8 @@ export interface GatewayView {
   webhookUrl: string | null;
   lastCheckedAt: string | null;
   lastError: string | null;
+  /** Paystack only: M-Pesa prompts sent with the same key. */
+  prompt?: { configured: boolean; enabled: boolean };
 }
 
 export interface SaveGateway {
@@ -30,6 +34,18 @@ export interface SaveGateway {
 }
 
 type Row = typeof paymentGateways.$inferSelect;
+type Account = typeof tenantCollectionAccounts.$inferSelect;
+
+/** The provider was down when we looked: no reason to take the method away from customers. */
+const isOutage = (error: string) => /could not (be reached|check)|HTTP 5\d\d/i.test(error);
+
+/** Why customers do not see a connected provider; null when they do. */
+export function hiddenReason(r: Pick<Row, 'provider' | 'enabled' | 'config' | 'lastError'>): string | null {
+  if (!r.enabled) return 'Switched off';
+  if (r.provider === 'paypal' && !(Number(r.config.kesPerUsd) > 0)) return 'Set the shillings-per-dollar rate first';
+  if (r.lastError && !isOutage(r.lastError)) return `The last check failed. ${r.lastError}`;
+  return null;
+}
 
 const webhookUrlOf = (token: string) => `${env.API_PUBLIC_URL.replace(/\/$/, '')}/webhooks/gateways/${token}`;
 /** Pesapal's IPN also names an exact URL; the same one serves every provider. */
@@ -53,6 +69,26 @@ export class GatewaysService {
     return GATEWAYS;
   }
 
+  private paystackAccounts(tx: Tx, tenantId: string): Promise<Account[]> {
+    return tx
+      .select()
+      .from(tenantCollectionAccounts)
+      .where(and(eq(tenantCollectionAccounts.tenantId, tenantId), eq(tenantCollectionAccounts.type, 'paystack')))
+      .orderBy(desc(tenantCollectionAccounts.isDefault), asc(tenantCollectionAccounts.createdAt));
+  }
+
+  private viewWithPrompt(provider: GatewayProvider, r: Row | undefined, accounts: Account[]): GatewayView {
+    const v = this.view(provider, r);
+    if (provider !== 'paystack') return v;
+    const keyed = accounts.filter((a) => a.paystackSecretKeyEnc);
+    return {
+      ...v,
+      prompt: { configured: keyed.length > 0, enabled: keyed.some((a) => a.isActive && a.collectionMode === 'stk_live') },
+      // Paystack keeps one address per account. This one is signed and serves prompts and pages.
+      webhookUrl: keyed[0] ? callbackUrlsFor(keyed[0].webhookToken).paystack : v.webhookUrl,
+    };
+  }
+
   private view(provider: GatewayProvider, r: Row | undefined): GatewayView {
     return {
       provider,
@@ -68,8 +104,8 @@ export class GatewaysService {
   }
 
   async list(tenantId: string): Promise<GatewayView[]> {
-    const rows = await this.db.withTenant(tenantId, (tx) => tx.select().from(paymentGateways));
-    return GATEWAYS.map((g) => this.view(g.id, rows.find((r) => r.provider === g.id)));
+    const [rows, accounts] = await this.db.withTenant(tenantId, async (tx) => [await tx.select().from(paymentGateways), await this.paystackAccounts(tx, tenantId)] as const);
+    return GATEWAYS.map((g) => this.viewWithPrompt(g.id, rows.find((r) => r.provider === g.id), accounts));
   }
 
   private secretsOf(r: Row): Secrets {
@@ -84,6 +120,14 @@ export class GatewaysService {
     );
     const secrets: Secrets = existing ? this.secretsOf(existing) : {};
     const config: Config = { ...(existing?.config ?? {}) };
+    const accounts = provider === 'paystack' ? await this.db.withTenant(tenantId, (tx) => this.paystackAccounts(tx, tenantId)) : [];
+    const keyOf = (a: Account) => (a.paystackSecretKeyEnc ? decryptSecret(a.paystackSecretKeyEnc, tenantId) : null);
+    const oldKey = secrets.secretKey;
+    if (provider === 'paystack' && !existing) {
+      // One Paystack account: the key already saved for prompts opens the payment page too.
+      const shared = accounts.map(keyOf).find(Boolean);
+      if (shared) secrets.secretKey = shared;
+    }
     for (const f of info.fields) {
       if (f.secret) {
         const v = input.secrets?.[f.key]?.trim();
@@ -124,7 +168,51 @@ export class GatewaysService {
             .values({ tenantId, provider, webhookToken: randomAlnum(32), sort: GATEWAYS.findIndex((g) => g.id === provider), ...values })
             .returning(),
     );
-    return this.view(provider, row);
+    if (oldKey && secrets.secretKey !== oldKey) {
+      // The same key was sending prompts: it changes there as well.
+      for (const a of accounts.filter((x) => keyOf(x) === oldKey)) {
+        await this.db.withTenant(tenantId, (tx) =>
+          tx
+            .update(tenantCollectionAccounts)
+            .set({ paystackSecretKeyEnc: encryptSecret(secrets.secretKey, tenantId), paystackSecretKeyLast4: last4(secrets.secretKey) })
+            .where(eq(tenantCollectionAccounts.id, a.id)),
+        );
+      }
+    }
+    return this.viewWithPrompt(provider, row, accounts);
+  }
+
+  /** M-Pesa prompts through the connected Paystack account, on or off. */
+  async setPaystackPrompt(tenantId: string, enabled: boolean): Promise<GatewayView> {
+    await this.db.withTenant(tenantId, async (tx) => {
+      const accounts = await this.paystackAccounts(tx, tenantId);
+      if (!enabled) {
+        for (const a of accounts) await tx.update(tenantCollectionAccounts).set({ isActive: false }).where(eq(tenantCollectionAccounts.id, a.id));
+        return;
+      }
+      const keyed = accounts.filter((a) => a.paystackSecretKeyEnc);
+      for (const a of keyed) await tx.update(tenantCollectionAccounts).set({ isActive: true, collectionMode: 'stk_live' }).where(eq(tenantCollectionAccounts.id, a.id));
+      if (keyed.length) return;
+      const [gw] = await tx.select().from(paymentGateways).where(and(eq(paymentGateways.tenantId, tenantId), eq(paymentGateways.provider, 'paystack')));
+      if (!gw) throw notFound('Payment method', 'GATEWAY_NOT_FOUND');
+      const key = this.secretsOf(gw).secretKey;
+      const secret = { paystackSecretKeyEnc: encryptSecret(key, tenantId), paystackSecretKeyLast4: last4(key) };
+      if (accounts[0]) {
+        await tx.update(tenantCollectionAccounts).set({ ...secret, isActive: true, collectionMode: 'stk_live' }).where(eq(tenantCollectionAccounts.id, accounts[0].id));
+        return;
+      }
+      const [any] = await tx.select({ id: tenantCollectionAccounts.id }).from(tenantCollectionAccounts).where(eq(tenantCollectionAccounts.tenantId, tenantId)).limit(1);
+      await tx.insert(tenantCollectionAccounts).values({
+        tenantId,
+        type: 'paystack',
+        displayName: 'Paystack',
+        collectionMode: 'stk_live',
+        webhookToken: randomToken(24),
+        isDefault: !any,
+        ...secret,
+      });
+    });
+    return (await this.list(tenantId)).find((v) => v.provider === 'paystack')!;
   }
 
   async setEnabled(tenantId: string, provider: GatewayProvider, enabled: boolean): Promise<GatewayView> {
@@ -168,7 +256,7 @@ export class GatewaysService {
   /** What a subscriber may choose at checkout. */
   async enabledFor(tenantId: string) {
     const rows = await this.db.withTenant(tenantId, (tx) => tx.select().from(paymentGateways).where(eq(paymentGateways.enabled, true)).orderBy(paymentGateways.sort));
-    return rows.map((r) => {
+    return rows.filter((r) => !hiddenReason(r)).map((r) => {
       const info = gatewayInfo(r.provider);
       return { provider: r.provider, name: info.name, label: r.label ?? info.defaultLabel, pays: info.pays, currency: r.provider === 'paypal' ? 'USD' : 'KES', kesPerUsd: r.provider === 'paypal' ? Number(r.config.kesPerUsd) || null : null };
     });
@@ -176,7 +264,7 @@ export class GatewaysService {
 
   async assertEnabled(tenantId: string, provider: GatewayProvider): Promise<Row> {
     const r = await this.row(tenantId, provider).catch(() => null);
-    if (!r?.enabled) throw badRequest('GATEWAY_NOT_ENABLED', 'This payment method is not available');
+    if (!r || hiddenReason(r)) throw badRequest('GATEWAY_NOT_ENABLED', 'This payment method is not available');
     return r;
   }
 
@@ -184,14 +272,13 @@ export class GatewaysService {
   async start(
     tenantId: string,
     provider: GatewayProvider,
-    input: { paymentId: string; amountKes: number; email: string; phone: string; name: string; description: string; ispName: string; returnOrigin: string },
+    input: { paymentId: string; amountKes: number; email: string | null; accountNumber: string; ispSlug: string; phone: string; name: string; description: string; ispName: string; returnOrigin: string },
   ): Promise<StartResult> {
     const r = await this.assertEnabled(tenantId, provider);
     const back = `${input.returnOrigin}/pay/return?payment=${input.paymentId}`;
-    const res = await ADAPTERS[provider].start(this.secretsOf(r), r.config, {
+    const base = {
       reference: `np_${input.paymentId.replace(/-/g, '')}`,
       amountKes: input.amountKes,
-      email: input.email,
       phone: input.phone,
       name: input.name,
       description: input.description,
@@ -199,7 +286,9 @@ export class GatewaysService {
       returnUrl: back,
       cancelUrl: `${back}&cancelled=1`,
       webhookUrl: webhookUrlOf(r.webhookToken),
-    });
+    };
+    const instead = NEEDS_EMAIL.has(provider) ? standInEmail(input.accountNumber, input.ispSlug) : null;
+    const res = await withPayerEmail(input.email, instead, (email) => ADAPTERS[provider].start(this.secretsOf(r), r.config, { ...base, email }));
     if (res.configPatch) {
       await this.db.withTenant(tenantId, (tx) => tx.update(paymentGateways).set({ config: { ...r.config, ...res.configPatch } }).where(eq(paymentGateways.id, r.id)));
     }
@@ -327,18 +416,20 @@ export class GatewaysService {
     }));
   }
 
-  /** Webhook or IPN from any provider: find the checkout it names and verify it. */
-  async webhook(token: string, body: unknown, query: Record<string, unknown>) {
-    if (!/^[A-Za-z0-9]{16,64}$/.test(token)) return { ok: false };
+  /** Webhook or IPN from any provider: verifies the checkout it names. Answers with the phone prompts it names, for the caller to check. */
+  async webhook(token: string, body: unknown, query: Record<string, unknown>): Promise<{ tenantId: string; prompts: string[] } | null> {
+    if (!/^[A-Za-z0-9]{16,64}$/.test(token)) return null;
     const gw = await this.db.asSystem(async (tx) => (await tx.select().from(paymentGateways).where(eq(paymentGateways.webhookToken, token)))[0]);
-    if (!gw) return { ok: false };
+    if (!gw) return null;
+    const prompts: string[] = [];
     const refs = refsFromWebhook(body, query).slice(0, 5);
     for (const ref of refs) {
       const p = await this.db.withTenant(gw.tenantId, async (tx) =>
-        (await tx.select({ id: payments.id }).from(payments).where(and(eq(payments.checkoutRequestId, ref), eq(payments.provider, gw.provider))))[0],
+        (await tx.select({ id: payments.id, method: payments.method }).from(payments).where(and(eq(payments.checkoutRequestId, ref), eq(payments.provider, gw.provider))))[0],
       );
-      if (p) await this.verify(gw.tenantId, p.id, true);
+      if (p?.method === 'stk') prompts.push(p.id);
+      else if (p) await this.verify(gw.tenantId, p.id, true);
     }
-    return { ok: true };
+    return { tenantId: gw.tenantId, prompts };
   }
 }

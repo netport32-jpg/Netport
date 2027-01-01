@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { and, asc, desc, eq, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, isNotNull, sql } from 'drizzle-orm';
 import type { Tx } from '../database/database.service';
 import { customers, type PaymentRouteSource } from '../database/schema/billing';
 import { nasDevices, sites } from '../database/schema/network';
@@ -11,23 +11,30 @@ export type CollectionAccountRow = typeof tenantCollectionAccounts.$inferSelect;
 export interface PaymentRoute {
   account: CollectionAccountRow | null;
   source: PaymentRouteSource | null;
+  /** Sends M-Pesa prompts: `account`, or the ISP's Paystack account when that one cannot. */
+  prompt: CollectionAccountRow | null;
+  /** Paybill or Till to pay to by hand: `account`, or the ISP's own when that one is Paystack. */
+  manual: CollectionAccountRow | null;
   /** Router the payment is attributed to (explicit, or the customer's service router). */
   nasId: string | null;
 }
 
 /** The account an STK prompt is sent from, or the reason none can be (no account / prompts off). */
 export function stkAccountOf(route: PaymentRoute): CollectionAccountRow {
+  if (route.prompt) return route.prompt;
   const account = route.account;
   if (!account) throw unprocessable('COLLECTION_NOT_CONFIGURED', 'This ISP has not configured an M-Pesa collection account yet');
-  if (account.collectionMode !== 'stk_live') {
-    throw unprocessable('STK_DISABLED', 'M-Pesa prompts are not enabled. Pay using the Paybill/Till instructions.', { collectionMode: account.collectionMode });
-  }
-  return account;
+  throw unprocessable('STK_DISABLED', 'M-Pesa prompts are not enabled. Pay using the Paybill/Till instructions.', { collectionMode: account.collectionMode });
 }
+
+const canPrompt = (a: CollectionAccountRow) => a.collectionMode === 'stk_live';
+const hasNumber = (a: CollectionAccountRow) => a.type !== 'paystack';
 
 /**
  * Which ISP-owned account a payment goes to (MASTER_PLAN §4.7). First active match wins:
  *   customer override → router → router's site → tenant default.
+ * The ISP's default may be a Paybill without prompts next to a Paystack account with them, or the
+ * other way round: customers get both. An account set for a router, site or customer stands alone.
  * Money never leaves the ISP's own accounts; this only chooses among them. All reads run in the
  * caller's tenant-scoped transaction, so a pointer can only ever resolve to the same tenant.
  */
@@ -69,8 +76,25 @@ export class PaymentRoutingService {
     ];
     for (const [source, id] of chain) {
       const account = id ? byId.get(id) : undefined;
-      if (account) return { account, source, nasId };
+      if (account) return { account, source, nasId, prompt: canPrompt(account) ? account : null, manual: hasNumber(account) ? account : null };
     }
-    return { account: active[0] ?? null, source: active[0] ? 'default' : null, nasId };
+    const account = active[0] ?? null;
+    if (!account) return { account, source: null, nasId, prompt: null, manual: null };
+    const others = active.length > 1 && !(canPrompt(account) && hasNumber(account)) ? await this.assigned(tx, tenantId) : new Set<string>();
+    const spare = active.filter((a) => a.id !== account.id && !others.has(a.id));
+    return {
+      account,
+      source: 'default',
+      nasId,
+      prompt: canPrompt(account) ? account : (spare.find((a) => a.type === 'paystack' && canPrompt(a)) ?? null),
+      manual: hasNumber(account) ? account : (spare.find(hasNumber) ?? null),
+    };
+  }
+
+  /** Accounts kept for a router or a site: not for everyone. */
+  async assigned(tx: Tx, tenantId: string): Promise<Set<string>> {
+    const routers = await tx.select({ id: nasDevices.collectionAccountId }).from(nasDevices).where(and(eq(nasDevices.tenantId, tenantId), isNotNull(nasDevices.collectionAccountId)));
+    const places = await tx.select({ id: sites.collectionAccountId }).from(sites).where(and(eq(sites.tenantId, tenantId), isNotNull(sites.collectionAccountId)));
+    return new Set([...routers, ...places].map((r) => r.id!));
   }
 }

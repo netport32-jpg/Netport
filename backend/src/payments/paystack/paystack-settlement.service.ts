@@ -4,6 +4,7 @@ import { DatabaseService, type Tx } from '../../database/database.service';
 import { payments, tenantCollectionAccounts } from '../../database/schema';
 import { decryptSecret } from '../../common/crypto';
 import { PaymentLedger, noNotices, splitAmount, type PaymentNotices, type PaymentRow } from '../payment-ledger.service';
+import { GatewaysService } from '../gateways/gateways.service';
 import { ReversalsService } from '../reversals.service';
 import { verifyPaystackSignature } from './paystack-signature';
 import { toTransaction, type PaystackTransaction } from './paystack.client';
@@ -26,6 +27,7 @@ export class PaystackSettlement {
     private readonly db: DatabaseService,
     private readonly ledger: PaymentLedger,
     private readonly reversals: ReversalsService,
+    private readonly gateways: GatewaysService,
   ) {}
 
   /** Applies a verified transaction to its payment. Caller holds the tenant transaction. */
@@ -103,13 +105,17 @@ export class PaystackSettlement {
     if (event.event === 'charge.failed' && t.status === 'success') return 'rejected';
 
     const notices = noNotices();
+    let page: string | null = null;
     const result = await this.db.withTenant(account.tenantId, async (tx) => {
       const [p] = await tx.select().from(payments).where(eq(payments.checkoutRequestId, t.reference)).for('update');
       // RLS scopes the lookup; the payment must also belong to this exact account.
+      if (p?.method === 'checkout' && p.provider === 'paystack') page = p.id;
       if (!p || p.collectionAccountId !== account.id) return 'ignored' as const;
       return this.apply(tx, p, t, notices);
     });
     await this.ledger.deliver(account.tenantId, notices);
+    // Paystack keeps one address per account, so payment pages are reported here too: ask about it with its own key.
+    if (page) return (await this.gateways.verify(account.tenantId, page, true)) === 'final' ? 'accepted' : 'ignored';
     return result;
   }
 

@@ -13,11 +13,11 @@ import { csvRow } from '../common/csv';
 import { BillingService } from '../billing/billing.service';
 import { TenantSettingsService, asDarajaAccount, callbackUrlsFor, type DarajaAccountRow } from '../tenancy/tenant-settings.service';
 import { decryptSecret } from '../common/crypto';
-import { env } from '../config/env';
 import { PaystackClient, PaystackError } from './paystack/paystack.client';
 import { PaystackSettlement, paystackReference } from './paystack/paystack-settlement.service';
 import { GatewaysService } from './gateways/gateways.service';
-import { GatewayError } from './gateways/gateway-providers';
+import { GatewayError, gatewayInfo } from './gateways/gateway-providers';
+import { standInEmail, withPayerEmail } from './payer-email';
 import type { GatewayProvider } from '../database/schema';
 import type { CollectionAccountRow } from './payment-routing.service';
 import { QUEUES, QueueService } from '../queues/queue.service';
@@ -242,8 +242,8 @@ export class PaymentsService {
           throw conflict('PAYMENT_CONFLICT', 'Could not create payment');
         }
         await this.ledger.event(tx, made[0], 'created', 'pending', { amount, gateway: opts.gateway.provider });
-        const [t] = await tx.select({ name: tenants.name }).from(tenants).where(eq(tenants.id, tenantId));
-        return { kind: 'checkout' as const, payment: made[0], customer, ispName: t?.name ?? 'Internet' };
+        const [t] = await tx.select({ name: tenants.name, slug: tenants.slug }).from(tenants).where(eq(tenants.id, tenantId));
+        return { kind: 'checkout' as const, payment: made[0], customer, ispName: t?.name ?? 'Internet', ispSlug: t?.slug ?? '' };
       }
 
       const route = await this.routing.resolve(tx, tenantId, { customerId, nasId: input.nasId });
@@ -318,28 +318,24 @@ export class PaymentsService {
       this.logger.warn({ paymentId: payment.id, err: message }, 'STK push failed');
       void this.alerts.noteStkFailure(`push:${message}`, tenantId);
       await this.db.withTenant(tenantId, (tx) => this.ledger.fail(tx, payment.id, 'failed', message));
+      if (err instanceof PaystackError) await this.tellIspItFailed(tenantId, 'Paystack', message);
       throw new AppError(HttpStatus.BAD_GATEWAY, 'MPESA_REQUEST_FAILED', `M-Pesa request failed: ${message}`);
     }
   }
 
   private async openCheckout(
     tenantId: string,
-    prepared: { payment: typeof payments.$inferSelect; customer: typeof customers.$inferSelect; ispName: string },
+    prepared: { payment: typeof payments.$inferSelect; customer: typeof customers.$inferSelect; ispName: string; ispSlug: string },
     gateway: { provider: GatewayProvider; returnOrigin: string },
   ): Promise<PaymentDto> {
     const { payment, customer } = prepared;
-    const placeholder = env.PAYSTACK_PLACEHOLDER_EMAIL_DOMAIN
-      ? `${customer.accountNumber.toLowerCase().replace(/[^a-z0-9]/g, '')}@${env.PAYSTACK_PLACEHOLDER_EMAIL_DOMAIN}`
-      : '';
     try {
-      const email = customer.email ?? placeholder;
-      if (!email && gateway.provider !== 'paypal' && gateway.provider !== 'stripe') {
-        throw new GatewayError('Add an email address to your profile to pay this way');
-      }
       const res = await this.gateways.start(tenantId, gateway.provider, {
         paymentId: payment.id,
         amountKes: payment.amount,
-        email,
+        email: customer.email,
+        accountNumber: customer.accountNumber,
+        ispSlug: prepared.ispSlug,
         phone: customer.phone,
         name: customer.fullName,
         description: payment.description || 'Internet',
@@ -368,8 +364,23 @@ export class PaymentsService {
       const message = err instanceof GatewayError || err instanceof AppError ? err.message : 'Could not reach the payment provider';
       this.logger.warn({ paymentId: payment.id, gateway: gateway.provider, err: message }, 'Checkout start failed');
       await this.db.withTenant(tenantId, (tx) => this.ledger.fail(tx, payment.id, 'failed', message));
-      throw new AppError(HttpStatus.BAD_GATEWAY, 'GATEWAY_REQUEST_FAILED', message);
+      if (err instanceof AppError) throw new AppError(HttpStatus.BAD_GATEWAY, 'GATEWAY_REQUEST_FAILED', message);
+      const name = gatewayInfo(gateway.provider).name;
+      await this.tellIspItFailed(tenantId, name, message);
+      // The provider's own words are about keys and settings: staff see them, customers get a way forward.
+      throw new AppError(HttpStatus.BAD_GATEWAY, 'GATEWAY_REQUEST_FAILED', `${name} is not working right now. Nothing was taken and your bill is the same. Please pay another way.`);
     }
+  }
+
+  /** One email a day for each way to pay that stops working. */
+  private async tellIspItFailed(tenantId: string, name: string, reason: string) {
+    const n = noNotices();
+    n.isp.push({
+      key: `pay-failed-${tenantId}-${name.toLowerCase()}-${new Date().toISOString().slice(0, 10)}`,
+      subject: `A customer could not pay with ${name}`,
+      text: `A customer tried to pay with ${name} and it did not work. They were shown your other ways to pay.\n\nWhat ${name} said: ${reason}\n\nOpen Settings, then Payments, and press Test next to ${name}. If the key is wrong, save the right one. If you no longer use it, switch it off.`,
+    });
+    await this.ledger.deliver(tenantId, n);
   }
 
   /** Return page and status checks: ask the provider now (subscriber or public, by payment id). */
@@ -400,20 +411,16 @@ export class PaymentsService {
     customer: Pick<typeof customers.$inferSelect, 'email' | 'accountNumber'>,
   ) {
     if (!account.paystackSecretKeyEnc) throw new PaystackError('Paystack secret key is not configured');
-    const placeholder = env.PAYSTACK_PLACEHOLDER_EMAIL_DOMAIN
-      ? `${customer.accountNumber.toLowerCase().replace(/[^a-z0-9]/g, '')}@${env.PAYSTACK_PLACEHOLDER_EMAIL_DOMAIN}`
-      : null;
-    const email = customer.email ?? placeholder;
-    if (!email) throw new PaystackError('Paystack needs an email address for this customer');
+    const [t] = await this.db.withTenant(account.tenantId, (tx) => tx.select({ slug: tenants.slug }).from(tenants).where(eq(tenants.id, account.tenantId)));
     const reference = paystackReference(payment.id);
-    const res = await this.paystack.chargeMpesa({
+    const charge = {
       secretKey: decryptSecret(account.paystackSecretKeyEnc, account.tenantId),
       amount: payment.amount,
       phone: payment.phone!,
-      email,
       reference,
       metadata: { paymentId: payment.id, accountNumber: customer.accountNumber },
-    });
+    };
+    const res = await withPayerEmail(customer.email, standInEmail(customer.accountNumber, t?.slug ?? ''), (email) => this.paystack.chargeMpesa({ ...charge, email }));
     return { reference, merchantRequestId: null, customerMessage: res.displayText ?? 'Check your phone to approve the M-Pesa prompt.' };
   }
 

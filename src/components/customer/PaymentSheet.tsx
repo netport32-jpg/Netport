@@ -19,7 +19,7 @@ import { Money } from "@/components/ui/money";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { CopyRow } from "@/components/customer/CopyRow";
 import {
-  buildPayInstructionsText, buildReceiptText, copyText, formatAppDate, formatKesPlain,
+  buildPayInstructionsText, buildReceiptText, copyText, formatAppDate, formatKesPlain, telHref,
 } from "@/components/customer/helpers";
 import { mpesaPhoneSchema, type MpesaPhoneInput } from "@/lib/validators";
 import {
@@ -188,8 +188,9 @@ export function PaymentSheet({ plan, onClose }: Props) {
   const payNow = chosen ?? payable;
   const payOutside = chosen ?? change?.toPayOutside ?? payable;
   const blockedByPendingChange = isApiError(changeError) && changeError.code === "PLAN_CHANGE_PENDING";
-  const stkLive = instr?.mpesa?.collectionMode === "stk_live" && !!instr?.mpesa?.stkEnabled;
+  const stkLive = !!instr?.mpesa?.stkEnabled;
   const ispName = branding?.appName || tenant?.name || "your ISP";
+  const callHref = telHref(branding?.supportPhone);
 
   const applyVoucher = async (code: string) => {
     setVoucherError(null);
@@ -616,9 +617,10 @@ export function PaymentSheet({ plan, onClose }: Props) {
                         </li>
                       );
                     })}
-                    {!instr?.mpesa && !instr?.banks?.length && (
-                      <li className="rounded-xl bg-surface-sunken p-4 text-sm text-muted-foreground">
-                        Your provider hasn't published payment details yet. Open Support to get help.
+                    {methods.length === 1 && (
+                      <li className="rounded-xl bg-surface-sunken p-4 text-sm">
+                        {ispName} can't take payments here right now.{" "}
+                        {callHref ? <>Call <a href={callHref} className="font-medium underline">{branding?.supportPhone}</a> to pay.</> : "Open Support to get help."}
                       </li>
                     )}
                   </ul>
@@ -655,7 +657,7 @@ export function PaymentSheet({ plan, onClose }: Props) {
                     ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Sending prompt…</>
                     : <>Send <Money amount={payNow} /> prompt</>}
                 </Button>
-                {instr?.mpesa && (
+                {isManualMpesa(instr?.mpesa ?? null) && (
                   <Button
                     type="button"
                     variant="outline"

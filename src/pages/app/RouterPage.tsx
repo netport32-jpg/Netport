@@ -191,6 +191,7 @@ export default function RouterPage() {
           <h1 className="text-2xl font-semibold tracking-tight">My router</h1>
         </header>
         <ConnectionCheckCard />
+        <RouterActionsCard canReboot={false} managed={false} speedTestUrl={features?.speedTestUrl} />
         <EmptyState
           variant="page"
           icon={WifiOff}
@@ -213,6 +214,7 @@ export default function RouterPage() {
           <h1 className="text-2xl font-semibold tracking-tight">My router</h1>
         </header>
         <ConnectionCheckCard />
+        <RouterActionsCard canReboot={false} managed={false} speedTestUrl={features?.speedTestUrl} />
         <Alert variant="destructive">
           <AlertTitle>Couldn't load your router</AlertTitle>
           <AlertDescription className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -234,6 +236,7 @@ export default function RouterPage() {
           <p className="text-base text-muted-foreground">Change your Wi-Fi password from here.</p>
         </header>
         <ConnectionCheckCard />
+        <RouterActionsCard canReboot={false} managed={false} speedTestUrl={features?.speedTestUrl} />
         <EmptyState
           variant="page"
           icon={Router}

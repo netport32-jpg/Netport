@@ -35,7 +35,7 @@ describe('Signals (e2e)', () => {
     open = new Set();
     watch = new SignalsService(ctx.app.get(DatabaseService), { notify, resolve, open: () => Promise.resolve(open) } as unknown as AlertsService);
     // Files of one run share a database: other tests left rows here that point at these.
-    await sql('truncate mpesa_callbacks, payments, message_delivery_logs, assistant_conversations, router_hubs, nas_devices cascade');
+    await sql('truncate mpesa_callbacks, invoices, payments, message_delivery_logs, assistant_conversations, router_hubs, nas_devices cascade');
   });
   afterEach(() => (env.DATABASE_STORAGE_GB = undefined));
   afterAll(() => ctx?.close());

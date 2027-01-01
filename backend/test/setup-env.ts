@@ -33,7 +33,6 @@ Object.assign(process.env, {
   OTP_MAX_SENDS_PER_HOUR: '1000',
   ROUTER_TUNNEL_CIDR: '10.64.0.0/16',
   PAYSTACK_DRIVER: 'mock',
-  PAYSTACK_PLACEHOLDER_EMAIL_DOMAIN: 'customers.test.invalid',
   HUB_API_TOKEN: 'test-hub-token-test-hub-token-0123456789',
   // SMS connector tests talk to a fake provider on 127.0.0.1 over http (refused in production).
   OUTBOUND_ALLOW_PRIVATE: 'true',

@@ -12,6 +12,7 @@ import { DatabaseService } from '../../database/database.service';
 import { payments } from '../../database/schema';
 import { PaymentsService } from '../payments.service';
 import { GATEWAY_IDS, OFFLINE_KIND_IDS } from './gateway-providers';
+import { PayMethodsService } from '../pay-methods.service';
 import { GatewaysService } from './gateways.service';
 
 const zProvider = z.enum(GATEWAY_IDS);
@@ -65,6 +66,7 @@ export class GatewaysController {
   constructor(
     private readonly gateways: GatewaysService,
     private readonly paymentsSvc: PaymentsService,
+    private readonly payMethods: PayMethodsService,
     private readonly db: DatabaseService,
   ) {}
 
@@ -92,6 +94,15 @@ export class GatewaysController {
     return this.gateways.setEnabled(s.tenantId, zProvider.parse(provider), b.enabled);
   }
 
+  /** M-Pesa prompts with the same Paystack key, so it is typed in once. */
+  @RequirePermissions('settings.manage')
+  @RequireStepUp()
+  @Audit('payment_gateway.paystack_prompt', 'payment_gateway')
+  @Patch('tenant/payment-gateways/paystack/prompt')
+  paystackPrompt(@CurrentStaff() s: StaffPrincipal, @Body(zBody(z.object({ enabled: z.boolean() }).strict())) b: { enabled: boolean }) {
+    return this.gateways.setPaystackPrompt(s.tenantId, b.enabled);
+  }
+
   @RequirePermissions('settings.manage')
   @RequireStepUp()
   @Audit('payment_gateway.remove', 'payment_gateway')
@@ -105,6 +116,13 @@ export class GatewaysController {
   @Post('tenant/payment-gateways/:provider/test')
   test(@CurrentStaff() s: StaffPrincipal, @Param('provider') provider: string) {
     return this.gateways.test(s.tenantId, zProvider.parse(provider));
+  }
+
+  /** What customers see, and why anything is hidden. */
+  @RequirePermissions('settings.manage')
+  @Get('tenant/pay-methods/shown')
+  async shown(@CurrentStaff() s: StaffPrincipal) {
+    return { methods: await this.payMethods.shownToCustomers(s.tenantId) };
   }
 
   // ---------- Pay outside the app ----------
@@ -170,7 +188,8 @@ export class GatewaysController {
   @Post('webhooks/gateways/:token')
   @HttpCode(200)
   async webhookPost(@Param('token') token: string, @Body() body: unknown, @Query() q: Record<string, unknown>) {
-    await this.gateways.webhook(token, body, q);
+    const named = await this.gateways.webhook(token, body, q);
+    for (const id of named?.prompts ?? []) await this.paymentsSvc.queryStk(named!.tenantId, id);
     return { received: true };
   }
 

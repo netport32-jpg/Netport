@@ -133,11 +133,11 @@ const schema = z
     VAPID_SUBJECT: z.string().default('mailto:support@netport.app'),
     PAYSTACK_DRIVER: z.enum(['http', 'mock']).default('http'),
     PAYSTACK_API_URL: z.string().url().default('https://api.paystack.co'),
-    /** Paystack needs an email per charge; customers without one get <account>@<this domain>. */
+    /** Paystack needs an email per charge; customers without one get <account>.<isp>@<this domain>. */
     PAYSTACK_PLACEHOLDER_EMAIL_DOMAIN: z
       .string()
       .regex(/^[a-z0-9.-]+\.[a-z]{2,}$/i)
-      .optional(),
+      .default('pay.netport.co.ke'),
     MPESA_PLATFORM_CONSUMER_KEY: z.string().optional(),
     MPESA_PLATFORM_CONSUMER_SECRET: z.string().optional(),
     MPESA_CALLBACK_IP_ALLOWLIST: csv,

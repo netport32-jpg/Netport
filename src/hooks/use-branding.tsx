@@ -43,7 +43,9 @@ export function useBranding() {
       return profile;
     },
     enabled: !!signedInTenant || needsPublicFetch,
-    staleTime: 5 * 60 * 1000,
+    // Coming back to the app picks up what the ISP changed (speed test link, switches) after a minute.
+    staleTime: 60_000,
+    refetchOnWindowFocus: true,
     retry: false,
   });
 

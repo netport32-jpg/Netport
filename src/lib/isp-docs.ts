@@ -189,6 +189,17 @@ export const ISP_DOC_GUIDES: DocGuide[] = [
         heading: "Turning payment methods on or off",
         intro: "Settings → Business settings → Ways customers can pay switches a whole method on or off for every customer, for example if you don't take card payments.",
       },
+      {
+        heading: "See what customers see",
+        intro: "Settings → Business settings → Payments opens with What customers see: every way to pay that shows now, and the reason beside each one that does not.",
+        points: [
+          "A method shows when it is connected, switched on and its last check passed. The same list is in your app, on the page for new requests and when someone pays to reconnect. Hotspot pages use the M-Pesa prompt only.",
+          "Paystack is set up once, under Online payments. It has two switches: the M-Pesa prompt on the phone, and the card and mobile money page.",
+          "You can keep your Paybill and use Paystack for prompts. Customers then get both.",
+          "Customers are never asked for an email to pay. When a provider needs one and you have none for them, NetPort fills in a stand-in address.",
+          "If a provider stops working, customers see your other ways to pay and you get an email.",
+        ],
+      },
     ],
     fixes: [
       { problem: "Payments arrive in M-Pesa but not in NetPort.", fix: "Check the keys under M-Pesa collection accounts, and that you used production keys, not sandbox ones. Then look at the Unmatched payments tab: payments with a wrong account number wait there. If they are not there either, import your M-Pesa statement with Finance → Payments → Import statement." },
@@ -447,7 +458,7 @@ export const ISP_DOC_GUIDES: DocGuide[] = [
           "Change their Wi-Fi password: on supported routers they change the home Wi-Fi name and password themselves.",
           "Pause their plan: for holidays or travel. Internet stops and the days left are added back when they resume. Set the longest pause and how many pauses a year. Staff can always pause from the customer's page.",
           "Restart their router: saves a call when the router hangs (managed routers only).",
-          "Speed test link: shows a “Test my speed” button. Use your own speed test server or a public one.",
+          "Speed test link: shows a “Test my speed” button on Home and on My router. Use your own speed test server or a public one.",
           "Refer a friend, and Offers in the app (your running campaigns as banners).",
         ],
       },
