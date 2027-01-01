@@ -11,7 +11,7 @@ import { assertStagingDatabase, dataFingerprint, markStagingDatabase } from '../
 function owner(): Pool {
   const connectionString = process.env.MIGRATION_DATABASE_URL || process.env.DATABASE_URL;
   if (!connectionString) throw new Error('MIGRATION_DATABASE_URL or DATABASE_URL is required');
-  const ssl = ['true', '1', 'yes'].includes(process.env.DATABASE_SSL ?? '') ? { rejectUnauthorized: false } : undefined;
+  const ssl = ['true', '1', 'yes'].includes(process.env.DATABASE_SSL ?? '') ? { rejectUnauthorized: false } : undefined; // security-check: the database is on a private network and signs its own certificate
   return new Pool({ connectionString, ssl, max: 1, connectionTimeoutMillis: 10_000 });
 }
 

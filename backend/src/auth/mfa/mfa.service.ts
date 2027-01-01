@@ -52,8 +52,8 @@ export interface MfaStatus {
 
 const CHALLENGE_MAX_ATTEMPTS = 5;
 const RECOVERY_CODE_COUNT = 10;
-/** Grace for staff who must use MFA but haven't set it up (platform owners get none). */
-export const MFA_GRACE_DAYS = 7;
+/** Grace for staff who must use MFA but haven't set it up (platform owners and ISP owners get none). */
+export const MFA_GRACE_DAYS = 3;
 const MAX_FACTORS = 10;
 
 /** 10 chars of base32 (50 bits), shown as xxxxx-xxxxx. */
@@ -136,6 +136,13 @@ export class MfaService {
         .limit(1);
       return !!held;
     });
+  }
+
+  /** ISP owners can do everything, so they set it up before they get in. */
+  async isIspOwner(who: MfaSubject): Promise<boolean> {
+    if (who.type !== 'staff') return false;
+    const [u] = await this.db.withTenant(who.tenantId!, (tx) => tx.select({ isOwner: staffUsers.isOwner }).from(staffUsers).where(eq(staffUsers.id, who.id)).limit(1));
+    return !!u?.isOwner;
   }
 
   async listFactors(who: MfaSubject) {

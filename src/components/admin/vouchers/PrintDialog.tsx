@@ -95,6 +95,7 @@ export function PrintDialog({
     const w = window.open("", "_blank");
     if (!w) return toast({ title: "Allow pop-ups to print", description: "Your browser blocked the print window.", variant: "destructive" });
     w.document.open();
+    // security-check: voucherSheetHtml escapes every value
     w.document.write(voucherSheetHtml(cards, options));
     w.document.close();
     // Give the logo a moment to load, then open the print dialog (Save as PDF lives there).

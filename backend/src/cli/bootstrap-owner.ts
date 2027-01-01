@@ -16,6 +16,7 @@ import { createPool } from '../database/database.service';
 import * as schema from '../database/schema';
 import { hashPassword } from '../auth/passwords';
 import { zEmail, zPassword } from '../common/zod.pipe';
+import { assertGoodPassword, STAFF_MIN } from '../auth/password-rules';
 
 function arg(name: string): string | undefined {
   const i = process.argv.indexOf(`--${name}`);
@@ -38,7 +39,8 @@ async function promptHidden(question: string): Promise<string> {
 async function main() {
   const email = zEmail.parse(arg('email') ?? process.env.NETPORT_OWNER_EMAIL);
   const fullName = (arg('name') ?? process.env.NETPORT_OWNER_NAME ?? 'Platform Owner').trim();
-  const password = zPassword.parse(process.env.NETPORT_OWNER_PASSWORD ?? (await promptHidden('Password (min 10 chars, letters + numbers): ')));
+  const password = zPassword.parse(process.env.NETPORT_OWNER_PASSWORD ?? (await promptHidden(`Password (at least ${STAFF_MIN} characters; a few plain words work well): `)));
+  await assertGoodPassword(password, STAFF_MIN);
 
   const pool = createPool(env.MIGRATION_DATABASE_URL ?? env.DATABASE_URL);
   const db = drizzle(pool, { schema });

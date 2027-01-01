@@ -10,6 +10,7 @@ import { PERMISSION_CODES, type RoleLimits } from '../common/permissions';
 import { offsetOf, paged } from '../common/pagination';
 import { AuthService } from '../auth/auth.service';
 import { SessionService } from '../auth/session.service';
+import { AccountNoticesService } from '../auth/account-notices.service';
 import { MfaService } from '../auth/mfa/mfa.service';
 
 type StaffRow = typeof staffUsers.$inferSelect;
@@ -73,6 +74,7 @@ export class StaffService {
     private readonly auth: AuthService,
     private readonly sessions: SessionService,
     private readonly mfa: MfaService,
+    private readonly notices: AccountNoticesService,
     private readonly entitlements: EntitlementsService,
   ) {}
 
@@ -287,6 +289,7 @@ export class StaffService {
     // They must enrol at their next sign-in, without the grace period.
     await this.db.tx((tx) => tx.update(staffUsers).set({ mfaGraceUntil: new Date() }).where(eq(staffUsers.id, s.id)));
     await this.sessions.revokeAllFor('staff', s.id, 'mfa_reset');
+    void this.notices.changed({ type: 'staff', id: s.id, tenantId: s.tenantId }, 'two_step_reset');
     return { success: true };
   }
 

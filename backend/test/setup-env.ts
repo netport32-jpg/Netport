@@ -23,6 +23,8 @@ Object.assign(process.env, {
   TOKEN_HASH_SECRET: 'test-token-hash-secret-test-token-hash-0123456789',
   DATA_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString('base64'),
   COOKIE_SECURE: 'false',
+  // Tests never call the internet; test/sign-in-hardening answers for the service itself.
+  PASSWORD_LEAK_CHECK: 'false',
   SMS_PROVIDER: 'console',
   EMAIL_PROVIDER: 'console',
   MPESA_DRIVER: 'mock',

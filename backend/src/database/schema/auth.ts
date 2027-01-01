@@ -168,3 +168,16 @@ export const googleSignIns = pgTable(
     index('google_sign_ins_invite_id_fk_idx').on(t.inviteId),
   ],
 );
+
+/** Passwords tried for one sign-in name from one address (`*` = all addresses), within 15 minutes. System access only. */
+export const signInGuesses = pgTable(
+  'sign_in_guesses',
+  {
+    id: pk(),
+    accountHash: text('account_hash').notNull(),
+    address: text('address').notNull(),
+    tries: integer('tries').notNull().default(1),
+    startedAt: ts('started_at').notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex('sign_in_guesses_uq').on(t.accountHash, t.address), index('sign_in_guesses_started_idx').on(t.startedAt)],
+);

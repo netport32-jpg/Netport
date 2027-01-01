@@ -144,9 +144,8 @@ export async function setupTenant(ctx: TestContext, opts: { planPrice?: number; 
   expect(unverified.status).toBe(403);
 
   await ctx.http().post('/auth/email/verify').send({ token: tokenFromEmail(ctx.queue, ownerEmail, 'verify-email') }).expect(200);
+  // Owners set up two-step sign-in before they get in; that also counts as a fresh step-up.
   const ownerToken = await staffLogin(ctx, slug, ownerEmail, PASSWORD);
-  // Owners must use two-step sign-in (§7.3); enrolling also counts as a fresh step-up.
-  await enrollTotp(ctx, ownerToken, ownerEmail);
 
   // OTP sign-in is off by default (password-first). These suites exercise OTP flows, so opt in explicitly.
   await ctx.http().patch('/tenant/config').set(auth(ownerToken)).send({ auth: { otpLogin: true } }).expect(200);
@@ -194,8 +193,18 @@ export async function staffLogin(ctx: TestContext, slug: string, email: string, 
       .send({ challenge: res.body.challenge, proof: { method: 'totp', code: nextTotp(secret) } })
       .expect(200);
   }
+  if (res.body.step === 'enroll') res = await enrollAtSignIn(ctx, res.body.challenge as string, email);
   expect(res.body.role).toBeDefined();
   return res.body.accessToken as string;
+}
+
+/** First sign-in of someone who must have two-step sign-in: adds an authenticator app and gets in. */
+export async function enrollAtSignIn(ctx: TestContext, challenge: string, email: string) {
+  const start = await ctx.http().post('/auth/login/enroll/totp').send({ challenge }).expect(200);
+  const secret = start.body.secret as string;
+  const res = await ctx.http().post('/auth/login/enroll/totp/confirm').send({ challenge, factorId: start.body.factorId, code: nextTotp(secret) }).expect(200);
+  totpSecrets.set(email.toLowerCase(), secret);
+  return res;
 }
 
 /** TOTP secrets of test accounts, by email, so later sign-ins and step-ups can produce codes. */

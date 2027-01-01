@@ -219,12 +219,16 @@ const schema = z
     TRIAL_SUBSCRIBER_CAP: z.coerce.number().int().min(1).optional(),
 
     /**
-     * Captcha for staff/platform password login.
-     * `none` = skip (pilot default). `turnstile` requires CAPTCHA_SECRET (Cloudflare).
+     * Robot check (Cloudflare Turnstile) on sign-in, sign-up, login codes and new requests.
+     * `none` = off. `turnstile` requires CAPTCHA_SECRET and CAPTCHA_SITE_KEY.
      */
     CAPTCHA_PROVIDER: z.enum(['none', 'turnstile']).default('none'),
     CAPTCHA_SECRET: z.string().optional(),
     CAPTCHA_SITE_KEY: z.string().optional(),
+    /** ISPs' own addresses that were also added to the widget at Cloudflare, comma-separated. NetPort's own are known. */
+    CAPTCHA_HOSTS: csv,
+    /** Refuse new passwords found in known leaks (Have I Been Pwned; only 5 characters of a hash are sent). */
+    PASSWORD_LEAK_CHECK: bool(true),
 
     /**
      * Outbound ops/security alerts + SMS-credit low notices (platform SMTP).
@@ -326,6 +330,9 @@ const schema = z
     }
     if (env.CAPTCHA_PROVIDER === 'turnstile' && !env.CAPTCHA_SECRET) {
       issue('CAPTCHA_SECRET', 'required when CAPTCHA_PROVIDER=turnstile');
+    }
+    if (env.CAPTCHA_PROVIDER === 'turnstile' && !env.CAPTCHA_SITE_KEY) {
+      issue('CAPTCHA_SITE_KEY', 'required when CAPTCHA_PROVIDER=turnstile: without it the page cannot show the check');
     }
   });
 

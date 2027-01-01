@@ -6,6 +6,7 @@ import { errorMessage, isApiError, requestOtp, verifyOtp } from "@/lib/api";
 import { useAuth } from "@/stores/auth";
 import { safeRedirect } from "@/components/auth/guards";
 import { toast } from "@/hooks/use-toast";
+import { CAPTCHA_FIRST, useCaptcha } from "@/components/auth/useCaptcha";
 import { AuthHeading, FormError, SubmitButton } from "./shared";
 
 /** Subscriber sign-in, step 2: enter the 6-digit code. */
@@ -18,6 +19,8 @@ export default function VerifyOtpPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [resendIn, setResendIn] = useState(state.resendAfter ?? 45);
+
+  const resendCheck = useCaptcha("login-code", resendIn <= 0);
 
   useEffect(() => {
     if (!pendingIdentifier) navigate("/auth/login", { replace: true });
@@ -49,14 +52,17 @@ export default function VerifyOtpPage() {
 
   const onResend = async () => {
     if (!pendingIdentifier || resendIn > 0) return;
+    if (resendCheck.missing) return setError(CAPTCHA_FIRST);
     try {
-      const res = await requestOtp(pendingIdentifier);
+      const res = await requestOtp(pendingIdentifier, resendCheck.token);
       toast({
         title: "Request received",
         description: "If that account is registered, a new code is on its way. Check SMS or email.",
       });
       setResendIn(res.resendAfterSeconds || 45);
+      resendCheck.after();
     } catch (err) {
+      resendCheck.after(err);
       if (isApiError(err) && err.retryAfter) setResendIn(err.retryAfter);
       setError(errorMessage(err));
     }
@@ -116,6 +122,7 @@ export default function VerifyOtpPage() {
         </SubmitButton>
       </form>
 
+      {resendCheck.widget}
       <p className="text-center text-sm text-muted-foreground">
         Didn't get it?{" "}
         <button

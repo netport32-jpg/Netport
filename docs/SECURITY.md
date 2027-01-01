@@ -12,12 +12,20 @@
 | Principal | Method |
 | --- | --- |
 | Subscriber | SMS OTP (hashed, TTL, attempt + send limits). Console SMS adapter **dev only**. |
-| Staff | Email + Argon2id, invites, password reset, email verify; **5 failures → 15 min lock** |
-| Platform owner | Email + Argon2id; created only via `bootstrap:owner` CLI; same lockout |
+| Staff | Email + Argon2id, invites, password reset, email verify; see *Wrong passwords* below |
+| Platform owner | Email + Argon2id; created only via `bootstrap:owner` CLI; same limits |
 
 Access JWT short-lived; refresh httpOnly, rotated, reuse → family revoke.
 
-Optional **Cloudflare Turnstile** on staff/platform password login (`CAPTCHA_PROVIDER=turnstile`). Security events (`security.*`) are listed at `/platform/security` — see [SECURITY_OPS.md](./SECURITY_OPS.md).
+**Wrong passwords** are counted per account name and per address, before the password is looked at (`sign_in_guesses`). Five in 15 minutes stop that address for that name; twenty from everywhere stop the name, except for an address that person signed in from in the last 30 days. So a stranger cannot lock the real person out. The answer is always the same, also for a name that does not exist. Staff and platform owners get an email. Setting a new password clears the count. Five wrong second-step codes lock the account for 15 minutes; only someone with the right password is told.
+
+**New passwords**: 15 characters for staff, 12 with two-step sign-in, 10 for customers and resellers. Four plain words are fine. Each is checked against Have I Been Pwned with the first five characters of its hash only; if that service is away, a built-in list is used. Nobody is locked out for an older, shorter one.
+
+**Robot check** (Cloudflare Turnstile, off until `CAPTCHA_PROVIDER=turnstile`): staff, platform and sign-up forms, sign-in codes, new-customer requests, and customer passwords after three wrong tries. The token must come from the page's own address and the right form. If Cloudflare is away, our key is wrong, or an ISP's own address is not in `CAPTCHA_HOSTS`, ten tries per address in 15 minutes go through without it.
+
+**An email follows every change** of password, two-step method, recovery codes or a customer's sign-in details (to the old address). A password change asks for the second step again. `/auth/refresh` and `/auth/logout` refuse pages that are not ours or an ISP's.
+
+Security events (`security.*`) are listed at `/platform/security` — see [SECURITY_OPS.md](./SECURITY_OPS.md).
 
 ### Staff sign-in and two-step (S6)
 
@@ -25,7 +33,7 @@ Optional **Cloudflare Turnstile** on staff/platform password login (`CAPTCHA_PRO
 - **Reset and confirmation links are email-first too.** One link per ISP of that email, each naming its ISP. The answer and its timing are the same whether or not an account exists. A password that is right for one ISP does not count as a failure at the others.
 - **One self-registered ISP per confirmed owner email.** A second sign-up looks normal on the page, but its owner gets an email pointing to the ISP they have, and it stays closed until NetPort presses **Allow second ISP** on its page (`POST /platform/tenants/:id/allow-second-isp`). Closed ISPs count until erased. Unconfirmed emails never count, and staff and customers are not limited. A shared phone is only shown to NetPort. ISPs that NetPort creates itself are not limited.
 - **Factors.** TOTP (RFC 6238, SHA-1/6 digits/30 s, ±1 step, a step is never accepted twice; secret encrypted per tenant) and WebAuthn passkeys (`@simplewebauthn/server`, RP ID = the tenant base domain or the ISP's custom host, origin checked against the CORS allow-list). 10 recovery codes, SHA-256 hashed, single use; signing in with one sends an email.
-- **Who must.** Platform owners always. Staff who are the owner or hold `payments.approve`, `payments.refund`, `settings.manage`, `staff.manage` or `roles.manage` (or everyone, if the ISP sets `auth.staffMfa = 'all'`): 7-day grace from the first sign-in that needed it, then enrolment is part of sign-in. The last factor of a required user can't be removed. Adding the first factor needs the password; later ones need step-up.
+- **Who must.** Platform owners always. Staff who are the owner or hold `payments.approve`, `payments.refund`, `settings.manage`, `staff.manage`, `roles.manage`, `payments.export`, `compliance.export`, `credentials.reveal`, `network.manage` or `network.updates` (or everyone, if the ISP sets `auth.staffMfa = 'all'`): 3-day grace (none for an ISP's owner) from the first sign-in that needed it, then enrolment is part of sign-in. The last factor of a required user can't be removed. Adding the first factor needs the password; later ones need step-up.
 - **Step-up.** `@RequireStepUp()` routes answer `403 STEP_UP_REQUIRED` unless the session's last second factor is under 5 minutes old; the console prompts and retries. Five wrong step-up attempts revoke the session family.
 - **Sessions.** Each sign-in records methods, MFA and step-up times. Users list and end their own sessions; `staff.manage` can sign a teammate out everywhere or reset their two-step (not their own, not the owner's: the owner's goes through NetPort support). New-device sign-ins send an email. Suspending staff revokes their sessions.
 - **Subscriber temporary passwords** (sent by SMS, never shown to staff) set `must_change_password`; until changed, the API only serves `/auth/*` (`403 PASSWORD_CHANGE_REQUIRED`).
@@ -150,7 +158,7 @@ Webhook paths: `/webhooks/lnm/...` (no forbidden Daraja path tokens). The addres
 
 ## Limits that hold under attack and behind shared addresses
 
-- Failed sign-ins and one-time code tries are counted inside the database, so guesses sent at the same moment each count (5 failures lock for 15 minutes).
+- Failed sign-ins and one-time code tries are counted inside the database, so guesses sent at the same moment each count.
 - Rate limits count per signed-in person, then per account or device at an address, with a higher ceiling per address (`src/common/throttle`). One address can serve a whole ISP behind CGNAT. If Redis is away they are counted in memory per instance.
 - Every query has a time limit. A database that is down or frozen gives `503 TEMPORARILY_UNAVAILABLE` with `Retry-After`, not a hanging request.
 - New tables with a required `tenant_id` must use the policy `tenant_id >= app_rls_lo() AND tenant_id <= app_rls_hi()`; a test fails otherwise. The older `bypass OR …` form made every ISP's queries read all ISPs' rows.

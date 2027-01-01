@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { errorMessage, resetPassword, subscriberResetPassword } from "@/lib/api";
-import { AuthHeading, Field, FormError, SubmitButton, passwordProblem } from "./shared";
+import { AuthHeading, CUSTOMER_MIN, CUSTOMER_PASSWORD_HINT, Field, FormError, STAFF_MIN_TWO_STEP, SubmitButton, passwordProblem } from "./shared";
 
 export default function ResetPasswordPage() {
   const [params] = useSearchParams();
@@ -16,7 +16,7 @@ export default function ResetPasswordPage() {
 
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const pw = passwordProblem(password);
+    const pw = passwordProblem(password, forSubscriber ? CUSTOMER_MIN : STAFF_MIN_TWO_STEP);
     if (pw) return setError(pw);
     if (password !== confirm) return setError("Passwords don't match.");
     setBusy(true);
@@ -72,7 +72,7 @@ export default function ResetPasswordPage() {
           autoComplete="new-password"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
-          hint="At least 10 characters, with letters and numbers."
+          hint={forSubscriber ? CUSTOMER_PASSWORD_HINT : "At least 15 characters, or 12 if you use two-step sign-in. Three or four plain words work well."}
         />
         <Field id="confirm" label="Confirm password" type="password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} />
         <FormError message={!token ? "This reset link is missing its token." : error} />

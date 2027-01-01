@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
+import { passwordProblem } from "@/pages/auth/shared";
 import { errorMessage, logout } from "@/lib/api";
 import { resellerAppApi, type ResellerMe } from "@/lib/resale-api";
 import { cn } from "@/lib/utils";
@@ -32,7 +33,8 @@ function ChangePassword({ onDone }: { onDone: () => void }) {
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (next.length < 10 || !/[a-zA-Z]/.test(next) || !/\d/.test(next)) return setError("Use at least 10 characters with letters and numbers.");
+    const problem = passwordProblem(next);
+    if (problem) return setError(problem);
     if (next !== confirm) return setError("The two new passwords don't match.");
     setBusy(true);
     setError(null);

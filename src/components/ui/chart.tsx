@@ -67,6 +67,7 @@ const ChartStyle = ({ id, config }: { id: string; config: ChartConfig }) => {
 
   return (
     <style
+      // security-check: colours written in our own code
       dangerouslySetInnerHTML={{
         __html: Object.entries(THEMES)
           .map(

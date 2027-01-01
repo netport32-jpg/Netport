@@ -58,19 +58,15 @@ Local docker already splits roles (`netport` owner + `netport_app` NOBYPASSRLS).
 3. **Production recommendation:** always set this. When non-empty, non-matching IPs are **ignored** (fail closed; still HTTP 200 Accepted).
 4. Empty = accept from any IP + warn in logs (pilot / sandbox only).
 
-## Turnstile (staff / platform login)
+## Turnstile (robot check)
 
-1. Create a Cloudflare Turnstile widget; copy site key + secret.
-2. Set `CAPTCHA_PROVIDER=turnstile`, `CAPTCHA_SECRET`, `CAPTCHA_SITE_KEY` on the API.
-3. Optionally set `VITE_CAPTCHA_SITE_KEY` on Vercel (SPA also fetches `GET /auth/captcha`).
+See step 9 of [ENV_SETUP_GUIDELINES.md](./ENV_SETUP_GUIDELINES.md).
 
 ## Frontend env (Vercel)
 
 ```
 VITE_API_URL=https://api.netport.co.ke
 VITE_TENANT_BASE_DOMAIN=netport.co.ke
-# Optional when CAPTCHA_PROVIDER=turnstile (else SPA uses GET /auth/captcha):
-# VITE_CAPTCHA_SITE_KEY=...
 ```
 
 `VITE_APP_ENV` and `APP_ENV` belong only on the test copy ([STAGING.md](./STAGING.md)). Never set them on the live services.

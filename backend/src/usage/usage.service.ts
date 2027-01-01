@@ -169,7 +169,7 @@ export class UsageService {
    */
   chart(tenantId: string, customerId: string, granularity: UsageGranularity) {
     const span = SPAN[granularity];
-    const unit = sql.raw(`'${span.unit}'`);
+    const unit = sql.raw(`'${span.unit}'`); // security-check: day, week or month only
     const trunc = sql.raw(`'${granularity}'`);
     return this.db.withTenant(tenantId, async (tx) => {
       await this.assertCustomer(tx, customerId);

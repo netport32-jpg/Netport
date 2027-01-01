@@ -15,6 +15,7 @@ import { verifyPassword } from './passwords';
 import { respondWithOutcome } from './sign-in.response';
 import { SignInService, type AuthenticationResponseJSON, type RegistrationResponseJSON } from './sign-in.service';
 import { MfaService, type MfaProof, type MfaSubject } from './mfa/mfa.service';
+import { AccountNoticesService } from './account-notices.service';
 import { SessionService } from './session.service';
 
 const challenge = z.string().min(20).max(200);
@@ -63,6 +64,7 @@ export class SecurityController {
     private readonly sessions: SessionService,
     private readonly audit: AuditService,
     private readonly db: DatabaseService,
+    private readonly notices: AccountNoticesService,
   ) {}
 
   // ----------------------------------------------------------------- sign-in steps (no session yet)
@@ -195,6 +197,7 @@ export class SecurityController {
   async remove(@CurrentPrincipal() p: Me, @Param('id', ParseUUIDPipe) id: string) {
     await this.mfa.removeFactor(subjectOf(p), id);
     await this.record(p, 'security.mfa_removed', { factorId: id });
+    void this.notices.changed(subjectOf(p), 'two_step_removed');
     return { success: true };
   }
 
@@ -206,6 +209,7 @@ export class SecurityController {
   async recoveryCodes(@CurrentPrincipal() p: Me) {
     const codes = await this.mfa.regenerateRecoveryCodes(subjectOf(p));
     await this.record(p, 'security.recovery_codes_regenerated', {});
+    void this.notices.changed(subjectOf(p), 'recovery_codes');
     return { recoveryCodes: codes };
   }
 
@@ -303,6 +307,7 @@ export class SecurityController {
 
   private async added(p: Me, method: string) {
     await this.record(p, 'security.mfa_enrolled', { method });
+    void this.notices.changed(subjectOf(p), 'two_step_added');
     // Adding a factor is itself proof of one: count it as a step-up.
     await this.sessions.markStepUp(p.sessionId);
   }

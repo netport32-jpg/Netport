@@ -64,6 +64,7 @@ export function TotpSetupPanel({ start, confirm }: { start: () => Promise<TotpSe
           <p className="font-medium">1. Scan this with Google Authenticator, Microsoft Authenticator, 1Password or similar</p>
           <div className="mt-3 flex flex-col items-center gap-3 sm:flex-row sm:items-start">
             {/* SVG is generated locally from the otpauth URI: no user HTML. */}
+            {/* security-check: a QR code drawn in this browser from the setup key */}
             {svg && <div className="h-40 w-40 shrink-0 rounded-md border bg-white p-1" dangerouslySetInnerHTML={{ __html: svg }} />}
             <div className="space-y-1 text-muted-foreground">
               <p>Can't scan? Enter this key in the app:</p>

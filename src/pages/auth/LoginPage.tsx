@@ -4,6 +4,7 @@ import { ArrowRight, ShieldCheck } from "lucide-react";
 import {
   currentTenantSlug,
   errorMessage,
+  isApiError,
   requestOtp,
   subscriberLogin,
 } from "@/lib/api";
@@ -12,7 +13,8 @@ import { useBranding } from "@/hooks/use-branding";
 import { SITE } from "@/config/site";
 import { phoneOrAccountSchema } from "@/lib/validators";
 import { safeRedirect } from "@/components/auth/guards";
-import { AuthHeading, Field, FormError, SubmitButton } from "./shared";
+import { CAPTCHA_FIRST, useCaptcha } from "@/components/auth/useCaptcha";
+import { AuthHeading, Field, FormError, SubmitButton, TRIES_BEFORE_HELP, WrongTriesHelp } from "./shared";
 
 /** Subscriber sign-in: password-first; OTP only when the tenant enables otpLogin. */
 export default function LoginPage() {
@@ -28,6 +30,10 @@ export default function LoginPage() {
   const [mode, setMode] = useState<"password" | "otp">("password");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [wrong, setWrong] = useState(0);
+  // A code costs the ISP an SMS, so it asks every time; a password only after a few wrong tries.
+  const codeCheck = useCaptcha("login-code", mode === "otp");
+  const passwordCheck = useCaptcha("customer-login", wrong >= TRIES_BEFORE_HELP);
 
   useEffect(() => {
     if (!auth.passwordLogin && auth.otpLogin) setMode("otp");
@@ -54,13 +60,16 @@ export default function LoginPage() {
     const parsed = phoneOrAccountSchema.safeParse({ identifier });
     if (!parsed.success) return setError(parsed.error.issues[0]?.message ?? "Enter your phone number");
     if (!password) return setError("Enter your password");
+    if (passwordCheck.missing) return setError(CAPTCHA_FIRST);
     setBusy(true);
     try {
-      const session = await subscriberLogin(parsed.data.identifier, password);
+      const session = await subscriberLogin(parsed.data.identifier, password, passwordCheck.token);
       login(session);
       navigate(safeRedirect("subscriber", (location.state as { from?: string } | null)?.from), { replace: true });
     } catch (err) {
       setError(errorMessage(err));
+      if (isApiError(err) && err.code === "INVALID_CREDENTIALS") setWrong((n) => n + 1);
+      passwordCheck.after(err);
     } finally {
       setBusy(false);
     }
@@ -74,15 +83,17 @@ export default function LoginPage() {
     }
     const parsed = phoneOrAccountSchema.safeParse({ identifier });
     if (!parsed.success) return setError(parsed.error.issues[0]?.message ?? "Enter your phone number");
+    if (codeCheck.missing) return setError(CAPTCHA_FIRST);
     setBusy(true);
     try {
-      await requestOtp(parsed.data.identifier);
+      await requestOtp(parsed.data.identifier, codeCheck.token);
       setPendingIdentifier(parsed.data.identifier);
       navigate("/auth/verify", {
         state: { ...(location.state as object | null) },
       });
     } catch (err) {
       setError(errorMessage(err));
+      codeCheck.after(err);
     } finally {
       setBusy(false);
     }
@@ -164,7 +175,9 @@ export default function LoginPage() {
             onChange={(e) => setPassword(e.target.value)}
           />
         )}
+        {usingOtp ? codeCheck.widget : passwordCheck.widget}
         <FormError message={error} />
+        {!usingOtp && <WrongTriesHelp tries={wrong} />}
         <SubmitButton busy={busy} busyLabel={usingOtp ? "Sending code…" : "Signing in…"}>
           {usingOtp ? (
             <>

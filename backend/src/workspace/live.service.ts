@@ -128,6 +128,7 @@ export class LiveService implements OnModuleDestroy {
   /** One LISTEN connection per server, opened when the first console connects; reconnects on loss. */
   private ensureListener() {
     if (this.listener) return;
+    // security-check: the database is on a private network and signs its own certificate
     const client = new Client({ connectionString: env.DATABASE_URL, ssl: env.DATABASE_SSL ? { rejectUnauthorized: false } : undefined, application_name: 'netport-live', keepAlive: true });
     this.listener = client;
     const lost = (err?: Error) => {

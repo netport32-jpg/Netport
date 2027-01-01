@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { errorMessage, subscriberSetPassword } from "@/lib/api";
 import { useAuth } from "@/stores/auth";
-import { AuthHeading, Field, FormError, SubmitButton, passwordProblem } from "./shared";
+import { AuthHeading, CUSTOMER_PASSWORD_HINT, Field, FormError, SubmitButton, passwordProblem } from "./shared";
 
 /** First-time / imported subscribers set a password from an emailed or SMS magic link. */
 export default function SetPasswordPage() {
@@ -48,7 +48,7 @@ export default function SetPasswordPage() {
           autoComplete="new-password"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
-          hint="At least 10 characters, with letters and numbers."
+          hint={CUSTOMER_PASSWORD_HINT}
         />
         <Field
           id="confirm"

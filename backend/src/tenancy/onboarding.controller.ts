@@ -8,6 +8,7 @@ import { zBody, zEmail, zPassword, zPhone, zSlug } from '../common/zod.pipe';
 import type { Request } from 'express';
 import { AuthService } from '../auth/auth.service';
 import { CaptchaService } from '../auth/captcha.service';
+import { assertGoodPassword, STAFF_MIN } from '../auth/password-rules';
 import { hashPassword } from '../auth/passwords';
 import { AuditService } from '../audit/audit.service';
 import { ProvisioningService } from './provisioning.service';
@@ -54,7 +55,8 @@ export class OnboardingController {
   @Post('signup')
   async signup(@Req() req: Request, @Body(zBody(signupSchema)) body: z.infer<typeof signupSchema>) {
     if (!env.SIGNUP_ENABLED) throw forbidden('Self-service signup is currently closed', 'SIGNUP_CLOSED');
-    await this.captcha.verify(body.captchaToken, req.ip);
+    await assertGoodPassword(body.password, STAFF_MIN);
+    await this.captcha.verify(req, body.captchaToken, 'signup');
     const result = await this.provisioning.provision({
       name: body.companyName,
       slug: body.slug,

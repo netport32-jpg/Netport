@@ -26,6 +26,7 @@ import {
 import { badRequest, conflict, notFound } from '../common/errors';
 import type { StaffPrincipal } from '../common/principal';
 import { offsetOf, paged } from '../common/pagination';
+import { AccountNoticesService } from '../auth/account-notices.service';
 import { AuthService } from '../auth/auth.service';
 import { BillingService, pricedPlan } from '../billing/billing.service';
 import { ACTIVE_CUSTOMER } from '../billing/suspension';
@@ -75,6 +76,7 @@ export class CustomersService {
     private readonly entitlements: EntitlementsService,
     private readonly webhooks: WebhookEvents,
     private readonly locations: CustomerLocationService,
+    private readonly notices: AccountNoticesService,
   ) {}
 
   private async tenantMeta(tenantId: string): Promise<{ name: string; slug: string }> {
@@ -335,7 +337,7 @@ export class CustomersService {
   }
 
   async update(id: string, patch: Partial<Omit<CreateCustomerInput, 'planId'>>) {
-    return this.db.tx(async (tx) => {
+    const { dto, before } = await this.db.tx(async (tx) => {
       const current = await this.load(tx, id);
       const { customFields: rawCustom, ...rest } = patch;
       const custom = rawCustom !== undefined ? await this.customFields.validate(tx, 'customer', rawCustom, current.customFields) : undefined;
@@ -345,8 +347,16 @@ export class CustomersService {
         .where(eq(customers.id, id))
         .returning();
       await this.webhooks.emit(tx, c.tenantId, 'customer.updated', { ...webhookCustomer(c), changed: Object.keys(patch) });
-      return toCustomerDto(c);
+      return { dto: toCustomerDto(c), before: current };
     });
+    this.signInChanged(before, dto);
+    return dto;
+  }
+
+  /** Customers sign in with their phone or email: tell the address they had until now. */
+  signInChanged(before: Pick<typeof customers.$inferSelect, 'id' | 'tenantId' | 'email' | 'phone'>, after: { email: string | null; phone: string }): void {
+    const same = (before.email ?? '').toLowerCase() === (after.email ?? '').toLowerCase() && before.phone === after.phone;
+    if (!same && before.email) void this.notices.changed({ type: 'subscriber', id: before.id, tenantId: before.tenantId }, 'sign_in_address', before.email);
   }
 
   /**

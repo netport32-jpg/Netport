@@ -14,6 +14,7 @@ const STALE_REQUEST = sql`updated_at < now() - interval '90 days' and (status = 
  */
 const RULES: { table: string; where: SQL }[] = [
   { table: 'otp_codes', where: sql`expires_at < now() - interval '7 days'` },
+  { table: 'sign_in_guesses', where: sql`started_at < now() - interval '1 day'` },
   {
     table: 'sessions',
     where: sql`expires_at < now() - interval '30 days' or revoked_at < now() - interval '90 days'`,

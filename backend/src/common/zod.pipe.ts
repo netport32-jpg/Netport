@@ -48,11 +48,13 @@ export const zSlug = z
   .toLowerCase()
   .regex(/^[a-z0-9](?:[a-z0-9-]{1,30}[a-z0-9])$/, 'Use 3-32 lowercase letters, numbers or dashes');
 
+/** What every new password must meet. Length for staff and known leaks: auth/password-rules.ts. */
 export const zPassword = z
   .string()
   .min(10, 'Use at least 10 characters')
   .max(128)
-  .refine((p) => /[a-zA-Z]/.test(p) && /\d/.test(p), 'Include letters and numbers');
+  // A few plain words are harder to guess than a short mix, and easier to remember.
+  .refine((p) => p.length >= 15 || (/[a-zA-Z]/.test(p) && /\d/.test(p)), 'Include letters and numbers, or use at least 15 characters');
 
 /**
  * PATCH body from a create schema: every field optional and NO defaults. zod v4 still fills a

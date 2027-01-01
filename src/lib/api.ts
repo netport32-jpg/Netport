@@ -543,8 +543,8 @@ export interface CaptchaConfig {
 const authPost = <T>(path: string, body: unknown) => request<T>(path, { method: "POST", body, noRefresh: true });
 
 /** Subscriber password login (tenant from X-Tenant-Slug / Host). */
-export const subscriberLogin = (identifier: string, password: string) =>
-  authPost<Session>("/auth/subscriber/login", { identifier, password });
+export const subscriberLogin = (identifier: string, password: string, captchaToken?: string) =>
+  authPost<Session>("/auth/subscriber/login", { identifier, password, ...(captchaToken ? { captchaToken } : {}) });
 export const subscriberForgotPassword = (identifier: string) =>
   authPost<{ success: true; message: string }>("/auth/subscriber/forgot-password", { identifier });
 export const subscriberResetPassword = (token: string, password: string) =>
@@ -556,10 +556,11 @@ export const subscriberSetPassword = (token: string, password: string) =>
 export const resellerLogin = (phone: string, password: string) => authPost<Session>("/auth/reseller/login", { phone, password });
 
 /** Subscriber OTP (only when tenant auth.otpLogin is on). */
-export const requestOtp = (identifier: string) => authPost<OtpRequestResult>("/auth/otp/request", { identifier });
+export const requestOtp = (identifier: string, captchaToken?: string) =>
+  authPost<OtpRequestResult>("/auth/otp/request", { identifier, ...(captchaToken ? { captchaToken } : {}) });
 export const verifyOtp = (identifier: string, code: string) => authPost<Session>("/auth/otp/verify", { identifier, code });
 
-/** Public captcha config for staff/platform login widgets. */
+/** Whether this address shows the robot check. */
 export const getCaptchaConfig = () => request<CaptchaConfig>("/auth/captcha", { noRefresh: true });
 
 /** ISP staff (tenant via `tenantSlug` or X-Tenant-Slug). */

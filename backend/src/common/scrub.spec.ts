@@ -9,7 +9,7 @@ describe('scrubText', () => {
     ['password=hunter2&x=1', 'password=[removed]&x=1'],
     ['{"apiKey":"abc 123","n":1}', '{"apiKey":"[removed]","n":1}'],
     ['connect redis://u:p4ss@host:6379', 'connect redis://[removed]@host:6379'],
-    ['key sk_live_0123456789abcdef0123', 'key [token]'],
+    ['key sk_live_0123456789abcdef0123', 'key [token]'], // security-check: a made-up key for this test
     ['Key (phone)=(Jane) already exists', 'Key (phone)=([removed]) already exists'],
     ['Failed query: update t set a = $1\nparams: Jane,secret', 'Failed query: update t set a = $1\nparams: [removed]'],
   ])('%s', (from, to) => expect(scrubText(from)).toBe(to));

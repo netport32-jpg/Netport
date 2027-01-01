@@ -12,7 +12,10 @@ import { verifyPassword } from './passwords';
 import { SessionService, type IssuedSession, type SessionProof } from './session.service';
 import { MFA_GRACE_DAYS, MfaService, type MfaMethod, type MfaProof, type MfaSubject } from './mfa/mfa.service';
 import { describeDevice } from './device';
+import { AccountNoticesService } from './account-notices.service';
+import { GuessesService, type GuessedAccount } from './guesses.service';
 
+/** Wrong second-step codes. Only someone who already has the password can enter one. */
 const LOCK_AFTER_FAILURES = 5;
 const LOCK_MINUTES = 15;
 /** A password can't fan out over more workspaces than this in one sign-in. */
@@ -47,6 +50,8 @@ export class SignInService {
     private readonly mfa: MfaService,
     private readonly audit: AuditService,
     private readonly messaging: MessagingService,
+    private readonly guesses: GuessesService,
+    private readonly notices: AccountNoticesService,
   ) {}
 
   // ----------------------------------------------------------------- staff
@@ -75,49 +80,37 @@ export class SignInService {
         .limit(MAX_WORKSPACES),
     );
 
-    if (candidates.length === 0) {
+    // Counted for the email alone, whichever workspace was named and whether or not it exists.
+    const name: GuessedAccount = { kind: 'staff', name: lower };
+    const guess = await this.guesses.take(name, { type: 'staff', ids: candidates.map((c) => c.user.id) });
+    const incorrect = () => unauthorized('Incorrect email or password', 'INVALID_CREDENTIALS');
+    if (!guess.allowed || candidates.length === 0) {
       await verifyPassword(null, password);
       await this.audit.record({
-        action: 'security.login_failed',
+        action: guess.allowed ? 'security.login_failed' : 'security.login_blocked',
         targetType: 'staff_user',
+        targetId: candidates.length === 1 ? candidates[0].user.id : undefined,
         tenantId: tenant?.id ?? null,
         scope: tenant ? 'tenant' : 'platform',
-        metadata: { email: lower, unknownUser: true },
+        metadata: { email: lower, ...(candidates.length ? { reason: 'locked' } : { unknownUser: true }) },
       });
-      throw unauthorized('Incorrect email or password', 'INVALID_CREDENTIALS');
+      throw incorrect();
     }
 
-    const now = new Date();
     let matched: typeof candidates = [];
-    const missed: typeof candidates = [];
-    const lockedUntil: number[] = [];
-    for (const c of candidates) {
-      if (c.user.lockedUntil && c.user.lockedUntil > now) {
-        lockedUntil.push(c.user.lockedUntil.getTime());
-        await this.audit.record({
-          action: 'security.login_blocked',
-          targetType: 'staff_user',
-          targetId: c.user.id,
-          tenantId: c.user.tenantId,
-          scope: 'tenant',
-          metadata: { reason: 'locked', email: lower },
-        });
-        continue;
-      }
-      if (await verifyPassword(c.user.passwordHash, password)) matched.push(c);
-      else missed.push(c);
+    for (const c of candidates) if (await verifyPassword(c.user.passwordHash, password)) matched.push(c);
+    // The right password for one workspace is not a wrong guess at the others.
+    if (matched.length === 0) {
+      for (const c of candidates) await this.staffFailure(c.user, lower, guess.last);
+      if (guess.last) void this.notices.guessing({ type: 'staff', id: candidates[0].user.id, tenantId: candidates[0].user.tenantId });
+      throw incorrect();
     }
-    // The right password for one workspace is not a wrong guess at the others: counting it would lock them.
-    if (matched.length === 0) for (const c of missed) await this.staffFailure(c.user, lower);
     // An account still waiting for its email check only comes up when there is nothing else to open.
     const ready = matched.filter((c) => c.user.emailVerifiedAt);
-    if (ready.length) matched = ready;
-
-    if (matched.length === 0) {
-      if (lockedUntil.length === candidates.length) {
-        throw tooMany('Account temporarily locked after failed attempts', Math.ceil((Math.min(...lockedUntil) - Date.now()) / 1000));
-      }
-      throw unauthorized('Incorrect email or password', 'INVALID_CREDENTIALS');
+    // Anyone can sign up with someone else's email: such an account must not hand out new guesses at the real one.
+    if (ready.length) {
+      matched = ready;
+      await this.guesses.forgive(name);
     }
     return this.openWorkspaces(matched, 'pwd');
   }
@@ -167,19 +160,19 @@ export class SignInService {
     if (user.status !== 'active') throw forbidden('Accept your invitation first', 'INVITE_PENDING');
     if (!user.emailVerifiedAt) throw forbidden('Verify your email address to continue', 'EMAIL_NOT_VERIFIED');
     const who: MfaSubject = { type: 'staff', id: user.id, tenantId: user.tenantId };
-    if (first === 'google') await this.assertNotLocked(who);
+    // Only wrong codes lock an account, and whoever got here has the password: nothing is given away.
+    await this.assertNotLocked(who);
     return this.secondStep(who, user.mfaGraceUntil, first);
   }
 
-  private async staffFailure(user: StaffRow, email: string) {
-    const locked = await this.db.withTenant(user.tenantId, (tx) => this.recordFailure(tx, staffUsers, user.id, user.failedLoginCount));
+  private async staffFailure(user: StaffRow, email: string, locked: boolean) {
     await this.audit.record({
       action: locked ? 'security.account_locked' : 'security.login_failed',
       targetType: 'staff_user',
       targetId: user.id,
       tenantId: user.tenantId,
       scope: 'tenant',
-      metadata: { email, failures: user.failedLoginCount + 1 },
+      metadata: { email },
     });
   }
 
@@ -188,27 +181,23 @@ export class SignInService {
   async platform(email: string, password: string): Promise<SignInOutcome> {
     const lower = email.toLowerCase();
     const [user] = await this.db.asSystem((tx) => tx.select().from(platformUsers).where(sql`lower(${platformUsers.email}) = ${lower}`).limit(1));
-    if (user?.lockedUntil && user.lockedUntil > new Date()) {
-      await this.audit.record({ action: 'security.login_blocked', targetType: 'platform_user', targetId: user.id, scope: 'platform', metadata: { reason: 'locked', email: lower } });
-      throw tooMany('Account temporarily locked after failed attempts', Math.ceil((user.lockedUntil.getTime() - Date.now()) / 1000));
-    }
-    const ok = await verifyPassword(user?.passwordHash, password);
+    const name: GuessedAccount = { kind: 'platform', name: lower };
+    const guess = await this.guesses.take(name, { type: 'platform_owner', ids: user ? [user.id] : [] });
+    const ok = await verifyPassword(guess.allowed ? user?.passwordHash : null, password);
     if (!user || !ok) {
-      if (user) {
-        const locked = await this.db.asSystem((tx) => this.recordFailure(tx, platformUsers, user.id, user.failedLoginCount));
-        await this.audit.record({
-          action: locked ? 'security.account_locked' : 'security.login_failed',
-          targetType: 'platform_user',
-          targetId: user.id,
-          scope: 'platform',
-          metadata: { email: lower, failures: user.failedLoginCount + 1 },
-        });
-      } else {
-        await this.audit.record({ action: 'security.login_failed', targetType: 'platform_user', scope: 'platform', metadata: { email: lower, unknownUser: true } });
-      }
+      await this.audit.record({
+        action: !guess.allowed ? 'security.login_blocked' : user && guess.last ? 'security.account_locked' : 'security.login_failed',
+        targetType: 'platform_user',
+        targetId: user?.id,
+        scope: 'platform',
+        metadata: { email: lower, ...(user ? {} : { unknownUser: true }) },
+      });
+      if (user && guess.allowed && guess.last) void this.notices.guessing({ type: 'platform_owner', id: user.id, tenantId: null });
       throw unauthorized('Incorrect email or password', 'INVALID_CREDENTIALS');
     }
+    await this.guesses.forgive(name);
     if (user.status !== 'active') throw forbidden('Account disabled', 'ACCOUNT_DISABLED');
+    await this.assertNotLocked({ type: 'platform_owner', id: user.id, tenantId: null });
     return this.secondStep({ type: 'platform_owner', id: user.id, tenantId: null }, user.mfaGraceUntil);
   }
 
@@ -222,7 +211,7 @@ export class SignInService {
   /**
    * Enrolled → ask for the factor. Required but not enrolled → staff get a grace period
    * (counted from the first sign-in that needed it), then must enrol to get in; platform
-   * owners must enrol straight away.
+   * owners and ISP owners must enrol straight away.
    */
   private async secondStep(who: MfaSubject, graceUntil: Date | null, first: FirstProof = 'pwd'): Promise<SignInOutcome> {
     const status = await this.mfa.status(who);
@@ -236,7 +225,7 @@ export class SignInService {
       return { kind: 'mfa', challenge, methods, passkey };
     }
     if (status.required) {
-      if (who.type === 'platform_owner') return { kind: 'enroll', challenge: await this.mfa.createChallenge(who, 'enroll', { first }, 1800) };
+      if (who.type === 'platform_owner' || (await this.mfa.isIspOwner(who))) return { kind: 'enroll', challenge: await this.mfa.createChallenge(who, 'enroll', { first }, 1800) };
       if (!graceUntil) {
         graceUntil = new Date(Date.now() + MFA_GRACE_DAYS * 86_400_000);
         await this.db.withTenant(who.tenantId!, (tx) =>
@@ -263,7 +252,7 @@ export class SignInService {
     } catch (err) {
       // Counts toward the account lock, like a wrong password: whoever knows the password must
       // not be able to try codes by starting the sign-in over and over.
-      await this.withUser(ch.subject, (tx, table) => this.recordFailure(tx, table, ch.subject.id, 0));
+      if (await this.withUser(ch.subject, (tx, table) => this.recordFailure(tx, table, ch.subject.id, 0))) void this.notices.codeGuessing(ch.subject);
       await this.audit.record({
         action: 'security.mfa_failed',
         targetType: this.targetType(ch.subject),
@@ -317,6 +306,7 @@ export class SignInService {
       scope: ch.subject.tenantId ? 'tenant' : 'platform',
       metadata: { method },
     });
+    void this.notices.changed(ch.subject, 'two_step_added');
     const now = new Date();
     return { kind: 'session', session: await this.finish(ch.subject, { mfaAt: now, stepUpAt: now, methods: [firstProof(ch.data), method] }), recoveryCodes };
   }
@@ -329,7 +319,7 @@ export class SignInService {
 
   private async assertNotLocked(who: MfaSubject): Promise<void> {
     const [u] = await this.withUser(who, (tx, table) => tx.select({ lockedUntil: table.lockedUntil }).from(table).where(eq(table.id, who.id)).limit(1));
-    if (u?.lockedUntil && u.lockedUntil > new Date()) throw tooMany('Account temporarily locked after failed attempts', Math.ceil((u.lockedUntil.getTime() - Date.now()) / 1000));
+    if (u?.lockedUntil && u.lockedUntil > new Date()) throw tooMany('Too many wrong codes. Wait 15 minutes, then sign in again.', Math.ceil((u.lockedUntil.getTime() - Date.now()) / 1000));
   }
 
   /** Issues the session, records the sign-in and warns the person about a new browser. */

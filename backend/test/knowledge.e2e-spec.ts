@@ -90,10 +90,10 @@ describe('Assistant knowledge and providers (e2e)', () => {
 
   it('lets an ISP bring a key for another provider, checked against that provider', async () => {
     const set = (body: Record<string, unknown>) => ctx.http().patch('/assistant/settings').set(auth(a.ownerToken)).send(body);
-    const wrong = await set({ byoProvider: 'xai', keyMode: 'byo', byoKey: 'sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123' });
+    const wrong = await set({ byoProvider: 'xai', keyMode: 'byo', byoKey: 'sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123' }); // security-check: a made-up key for this test
     expect({ status: wrong.status, error: wrong.body.error }).toEqual({ status: 422, error: 'BYO_KEY_INVALID' });
 
-    const ok = await set({ byoProvider: 'openai', keyMode: 'byo', byoKey: 'sk-proj-abcdefghijklmnopqrstuvwxyz0123' }).expect(200);
+    const ok = await set({ byoProvider: 'openai', keyMode: 'byo', byoKey: 'sk-proj-abcdefghijklmnopqrstuvwxyz0123' }).expect(200); // security-check: a made-up key for this test
     expect(ok.body).toMatchObject({ byoProvider: 'openai', keyMode: 'byo', byoKeySet: true, byoModel: 'gpt-5-mini', model: 'gpt-5-mini' });
     expect(JSON.stringify(ok.body)).not.toContain('abcdefghijklmnop');
     expect(ok.body.providers.map((p: { id: string }) => p.id)).toEqual(['anthropic', 'openai', 'gemini', 'xai', 'deepseek', 'mistral', 'openrouter']);

@@ -16,11 +16,15 @@ import {
 } from '../database/schema';
 import { randomBytes } from 'node:crypto';
 import { hashToken, randomToken } from '../common/crypto';
-import { badRequest, forbidden, tooMany, unauthorized } from '../common/errors';
+import { badRequest, forbidden, unauthorized } from '../common/errors';
 import { normalizeKePhone } from '../common/zod.pipe';
 import { MessagingService } from '../messaging/messaging.service';
 import { AuditService } from '../audit/audit.service';
 import type { PublicTenant } from '../tenancy/tenant-resolver.service';
+import { AccountNoticesService, type AccountRef } from './account-notices.service';
+import { GuessesService, type GuessedAccount } from './guesses.service';
+import { MfaService } from './mfa/mfa.service';
+import { assertGoodPassword, CUSTOMER_MIN, STAFF_MIN, STAFF_MIN_TWO_STEP } from './password-rules';
 import { hashPassword, verifyPassword } from './passwords';
 import { BLOCKED_MESSAGE, signInAccess } from './pay-only.rules';
 import { SessionService, type IssuedSession } from './session.service';
@@ -28,8 +32,6 @@ import { OtpService, otpInvalid, steadyAnswer } from './otp.service';
 import { MAX_WORKSPACES, SignInService, type SignInOutcome } from './sign-in.service';
 import { waitsForSecondIsp } from './second-isp';
 
-const LOCK_AFTER_FAILURES = 5;
-const LOCK_MINUTES = 15;
 const INVITE_TTL_HOURS = 72;
 const RESET_TTL_MINUTES = 60;
 const SET_PASSWORD_TTL_HOURS = 72;
@@ -52,8 +54,6 @@ type CustomerAuthRow = {
   status: string;
   suspensionReason: SuspensionReason | null;
   passwordHash: string | null;
-  failedLoginCount: number;
-  lockedUntil: Date | null;
   passwordSetAt: Date | null;
 };
 
@@ -81,6 +81,9 @@ export class AuthService {
     private readonly audit: AuditService,
     private readonly otp: OtpService,
     private readonly signIn: SignInService,
+    private readonly mfa: MfaService,
+    private readonly guesses: GuessesService,
+    private readonly notices: AccountNoticesService,
   ) {}
 
   // ======================= Tenant auth settings =======================
@@ -94,6 +97,47 @@ export class AuthService {
 
   // ======================= Subscriber password login =======================
 
+  /** As typed, so that a phone number and the account number of the same person count apart and say nothing about each other. */
+  private customerName(tenantId: string, identifier: string): GuessedAccount {
+    return { kind: 'customer', tenantId, name: normalizeKePhone(identifier) ?? identifier };
+  }
+
+  /** Wrong tries for this name from this address: after a few, the page also asks for the robot check. */
+  customerWrongTries(tenantId: string, identifier: string): Promise<number> {
+    return this.guesses.wrongTries(this.customerName(tenantId, identifier));
+  }
+
+  /** Every name this person can sign in with, so a new password works at once. */
+  private async clearGuesses(who: AccountRef): Promise<void> {
+    if (who.type === 'platform_owner') {
+      const [u] = await this.db.asSystem((tx) => tx.select({ email: platformUsers.email }).from(platformUsers).where(eq(platformUsers.id, who.id)));
+      if (u) await this.guesses.clear([{ kind: 'platform', name: u.email }]);
+    } else if (who.type === 'staff') {
+      const [u] = await this.db.asSystem((tx) => tx.select({ email: staffUsers.email }).from(staffUsers).where(eq(staffUsers.id, who.id)));
+      if (u?.email) await this.guesses.clear([{ kind: 'staff', name: u.email }]);
+    } else if (who.type === 'subscriber' && who.tenantId) {
+      const [c] = await this.db.asSystem((tx) => tx.select({ phone: customers.phone, email: customers.email, account: customers.accountNumber }).from(customers).where(eq(customers.id, who.id)));
+      if (c) await this.guesses.clear([c.phone, c.email, c.account].filter((n): n is string => !!n).map((n) => this.customerName(who.tenantId!, n)));
+    }
+  }
+
+  /** The shortest password this person may choose now. */
+  private async minLength(who: AccountRef): Promise<number> {
+    if (who.type === 'subscriber' || who.type === 'reseller') return CUSTOMER_MIN;
+    return (await this.mfa.isEnrolled({ type: who.type, id: who.id, tenantId: who.tenantId })) ? STAFF_MIN_TWO_STEP : STAFF_MIN;
+  }
+
+  /** Whose link this is, so the new password can be checked before the link is used up. */
+  private async linkOwner(token: string, purpose: 'password_reset' | 'password_set'): Promise<AccountRef | null> {
+    const [row] = await this.db.asSystem((tx) =>
+      tx
+        .select({ type: authTokens.principalType, id: authTokens.principalId, tenantId: authTokens.tenantId })
+        .from(authTokens)
+        .where(and(eq(authTokens.tokenHash, hashToken(token)), eq(authTokens.purpose, purpose), isNull(authTokens.usedAt), gt(authTokens.expiresAt, new Date()))),
+    );
+    return row ?? null;
+  }
+
   /** Identifier + password. Honours tenant auth.passwordLogin and identifier toggles. */
   async subscriberLogin(tenant: PublicTenant, identifier: string, password: string): Promise<IssuedSession> {
     if (tenant.status === 'suspended' || tenant.status === 'purge_scheduled' || tenant.status === 'cancelled') {
@@ -106,41 +150,21 @@ export class AuthService {
     if (!auth.passwordLogin) throw forbidden('Password login is disabled for this provider', 'PASSWORD_LOGIN_DISABLED');
 
     const customer = await this.db.withTenant(tenant.id, (tx) => this.findCustomerByIdentifier(tx, tenant.id, identifier.trim(), auth));
-    if (customer?.lockedUntil && customer.lockedUntil > new Date()) {
+    const name = this.customerName(tenant.id, identifier);
+    const guess = await this.guesses.take(name, { type: 'subscriber', ids: customer ? [customer.id] : [] });
+    const ok = await verifyPassword(guess.allowed ? customer?.passwordHash : null, password);
+    if (!customer || !ok) {
       await this.audit.record({
-        action: 'security.login_blocked',
+        action: !guess.allowed ? 'security.login_blocked' : customer && guess.last ? 'security.account_locked' : 'security.login_failed',
         targetType: 'customer',
-        targetId: customer.id,
+        targetId: customer?.id,
         tenantId: tenant.id,
         scope: 'tenant',
-        metadata: { reason: 'locked' },
+        metadata: customer ? {} : { unknownUser: true },
       });
-      throw tooMany('Account temporarily locked after failed attempts', Math.ceil((customer.lockedUntil.getTime() - Date.now()) / 1000));
-    }
-
-    const ok = await verifyPassword(customer?.passwordHash, password);
-    if (!customer || !ok) {
-      if (customer) {
-        const locked = await this.db.withTenant(tenant.id, (tx) => this.recordCustomerFailure(tx, customer.id, customer.failedLoginCount));
-        await this.audit.record({
-          action: locked ? 'security.account_locked' : 'security.login_failed',
-          targetType: 'customer',
-          targetId: customer.id,
-          tenantId: tenant.id,
-          scope: 'tenant',
-          metadata: { failures: customer.failedLoginCount + 1 },
-        });
-      } else {
-        await this.audit.record({
-          action: 'security.login_failed',
-          targetType: 'customer',
-          tenantId: tenant.id,
-          scope: 'tenant',
-          metadata: { unknownUser: true },
-        });
-      }
       throw unauthorized('Incorrect account or password', 'INVALID_CREDENTIALS');
     }
+    await this.guesses.forgive(name);
     if (signInAccess(customer) === 'blocked') throw forbidden(BLOCKED_MESSAGE, 'ACCOUNT_SUSPENDED');
     if (!customer.passwordHash || !customer.passwordSetAt) {
       throw forbidden('Set a password using the link from your provider before signing in', 'PASSWORD_NOT_SET');
@@ -233,6 +257,9 @@ export class AuthService {
 
   /** Consume a password_set token (first-time / imported customers) and issue a session. */
   async setSubscriberPassword(token: string, password: string): Promise<IssuedSession> {
+    const owner = await this.linkOwner(token, 'password_set');
+    if (!owner) throw badRequest('TOKEN_INVALID', 'This set-password link is invalid or has expired');
+    await assertGoodPassword(password, CUSTOMER_MIN);
     const passwordHash = await hashPassword(password);
     const row = await this.db.asSystem(async (tx) => {
       const [t] = await tx
@@ -265,6 +292,7 @@ export class AuthService {
       if (!c) throw badRequest('TOKEN_INVALID', 'This set-password link is invalid or has expired');
       return t;
     });
+    await this.clearGuesses({ type: 'subscriber', id: row.principalId, tenantId: row.tenantId });
     await this.sessions.revokeAllFor('subscriber', row.principalId, 'password_set');
     await this.audit.record({
       action: 'password.set',
@@ -343,6 +371,7 @@ export class AuthService {
         .set({ passwordHash, passwordSetAt: new Date(), mustChangePassword: true, failedLoginCount: 0, lockedUntil: null })
         .where(eq(customers.id, input.customerId)),
     );
+    await this.clearGuesses({ type: 'subscriber', id: input.customerId, tenantId: input.tenantId });
     await this.sessions.revokeAllFor('subscriber', input.customerId, 'temporary_password');
     const r = await this.messaging
       .sendAuthSms({
@@ -445,8 +474,6 @@ export class AuthService {
         status: customers.status,
         suspensionReason: customers.suspensionReason,
         passwordHash: customers.passwordHash,
-        failedLoginCount: customers.failedLoginCount,
-        lockedUntil: customers.lockedUntil,
         passwordSetAt: customers.passwordSetAt,
       })
       .from(customers)
@@ -454,19 +481,6 @@ export class AuthService {
       .limit(1);
     if (c && isEmail && !c.email) return null;
     return c ?? null;
-  }
-
-  private async recordCustomerFailure(tx: Tx, id: string, previous: number): Promise<boolean> {
-    // Counted in the database: guesses sent at the same moment must each count.
-    const [row] = await tx
-      .update(customers)
-      .set({
-        failedLoginCount: sql`${customers.failedLoginCount} + 1`,
-        lockedUntil: sql`case when ${customers.failedLoginCount} + 1 >= ${LOCK_AFTER_FAILURES} then now() + make_interval(mins => ${LOCK_MINUTES}) end`,
-      })
-      .where(eq(customers.id, id))
-      .returning({ count: customers.failedLoginCount });
-    return (row?.count ?? previous + 1) >= LOCK_AFTER_FAILURES;
   }
 
   private async subscriberPortalBase(tenant: PublicTenant): Promise<string> {
@@ -598,6 +612,11 @@ export class AuthService {
 
   /** Accepts an invitation; the person then goes through the same second-factor rules as a sign-in. */
   async acceptInvite(token: string, password: string, fullName?: string): Promise<SignInOutcome> {
+    const [open] = await this.db.asSystem((tx) =>
+      tx.select({ type: invites.principalType, id: invites.principalId, tenantId: invites.tenantId }).from(invites).where(and(eq(invites.tokenHash, hashToken(token)), isNull(invites.usedAt), isNull(invites.revokedAt), gt(invites.expiresAt, new Date()))),
+    );
+    if (!open) throw badRequest('INVITE_INVALID', 'This invitation link is invalid or has expired');
+    await assertGoodPassword(password, await this.minLength(open));
     const passwordHash = await hashPassword(password);
     const inv = await this.db.asSystem(async (tx) => {
       const [i] = await tx
@@ -789,6 +808,9 @@ export class AuthService {
   }
 
   async resetPassword(token: string, password: string): Promise<void> {
+    const owner = await this.linkOwner(token, 'password_reset');
+    if (!owner) throw badRequest('TOKEN_INVALID', 'This reset link is invalid or has expired');
+    await assertGoodPassword(password, await this.minLength(owner));
     const passwordHash = await hashPassword(password);
     const t = await this.db.asSystem(async (tx) => {
       const [row] = await tx
@@ -817,7 +839,10 @@ export class AuthService {
       }
       return row;
     });
+    const who: AccountRef = { type: t.principalType, id: t.principalId, tenantId: t.tenantId };
+    await this.clearGuesses(who);
     await this.sessions.revokeAllFor(t.principalType, t.principalId, 'password_reset');
+    void this.notices.changed(who, 'password');
     await this.audit.record({
       action: 'password.reset',
       targetType: t.principalType === 'subscriber' ? 'customer' : t.principalType,
@@ -837,6 +862,7 @@ export class AuthService {
     sessionId: string,
   ): Promise<void> {
     await this.replacePassword(type, id, tenantId, current, next);
+    void this.notices.changed({ type, id, tenantId }, 'password');
     await this.db.asSystem((tx) => this.voidPasswordLinks(tx, id));
     await this.sessions.revokeOthers(type, id, sessionId, 'password_changed');
   }
@@ -848,6 +874,7 @@ export class AuthService {
         tx.select({ passwordHash: customers.passwordHash }).from(customers).where(eq(customers.id, id)).limit(1),
       );
       if (!(await verifyPassword(u?.passwordHash, current))) throw badRequest('INVALID_CREDENTIALS', 'Current password is incorrect');
+      await assertGoodPassword(next, CUSTOMER_MIN);
       const passwordHash = await hashPassword(next);
       await this.db.withTenant(tenantId, (tx) =>
         tx.update(customers).set({ passwordHash, passwordSetAt: new Date(), mustChangePassword: false }).where(eq(customers.id, id)),
@@ -858,6 +885,7 @@ export class AuthService {
     const run = <T>(fn: (tx: Tx) => Promise<T>) => (tenantId ? this.db.withTenant(tenantId, fn) : this.db.asSystem(fn));
     const [u] = await run((tx) => tx.select({ passwordHash: table.passwordHash }).from(table).where(eq(table.id, id)).limit(1));
     if (!(await verifyPassword(u?.passwordHash, current))) throw badRequest('INVALID_CREDENTIALS', 'Current password is incorrect');
+    await assertGoodPassword(next, await this.minLength({ type, id, tenantId }));
     const passwordHash = await hashPassword(next);
     await run((tx) => tx.update(table).set({ passwordHash }).where(eq(table.id, id)));
   }

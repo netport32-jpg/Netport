@@ -1,3 +1,4 @@
+import { CAPTCHA_FIRST, useCaptcha } from "@/components/auth/useCaptcha";
 import { useEffect, useRef, useState, type ComponentProps, type FormEvent, type ReactNode } from "react";
 import { ChevronDown, Loader2 } from "lucide-react";
 import { LocationField, type Spot } from "@/components/connect/LocationField";
@@ -65,6 +66,7 @@ export function ConnectForm({
   const [sending, setSending] = useState(false);
   const [slow, setSlow] = useState(false);
   const [problem, setProblem] = useState<ReactNode>(null);
+  const captcha = useCaptcha("new-request");
   const busy = useRef(false);
   const form = useRef<HTMLFormElement>(null);
 
@@ -99,6 +101,7 @@ export function ConnectForm({
     const errs = checkForm(values);
     if (Object.keys(errs).length) return show(errs);
     setErrors({});
+    if (captcha.missing) return setProblem(CAPTCHA_FIRST);
     busy.current = true;
     setSending(true);
     const phone = cleanPhone(f.phone)!;
@@ -115,10 +118,12 @@ export function ConnectForm({
         ...(f.preferredDate ? { preferredDate: f.preferredDate } : {}),
         ...(f.notes.trim() ? { notes: f.notes.trim() } : {}),
         idempotencyKey: requestKey(`${code ?? ""}:${phone}`),
+        ...(captcha.token ? { captchaToken: captcha.token } : {}),
       });
       dropKey();
       onDone(r);
     } catch (err) {
+      captcha.after(err);
       if (answerUnknown(err)) {
         setProblem("We could not confirm that your request was sent. Check your connection and tap the button again. You will not send it twice.");
         return;
@@ -188,6 +193,7 @@ export function ConnectForm({
         )}
       </div>
 
+      {captcha.widget}
       {problem && (
         <Alert variant="destructive">
           <AlertDescription>{problem}</AlertDescription>

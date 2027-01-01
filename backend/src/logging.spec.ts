@@ -12,7 +12,7 @@ describe('server logs', () => {
 
   it('hold no phone number, payment code or key, wherever they appear', () => {
     const err = Object.assign(new Error('Failed query: insert\nparams: Jane "J" Wanjiru,0712345678'), { detail: 'Key (code)=(TLV8H2K9QX)' });
-    logger.error({ err, to: 254712345678, note: 'sent to 0712345678' }, 'Could not pay TLV8H2K9QX with sk_live_0123456789abcdef0123');
+    logger.error({ err, to: 254712345678, note: 'sent to 0712345678' }, 'Could not pay TLV8H2K9QX with sk_live_0123456789abcdef0123'); // security-check: a made-up key for this test
     expect(lines).toHaveLength(1);
     expect(lines[0]).not.toMatch(/Jane|712345678|TLV8H2K9QX|0123456789abcdef/);
     expect(JSON.parse(lines[0])).toMatchObject({ msg: 'Could not pay [code] with [token]', note: 'sent to [phone]', err: { type: 'Error' } });

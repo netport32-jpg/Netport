@@ -17,7 +17,7 @@
 | No. | Step | Stop if |
 | --- | --- | --- |
 | 1 | The change is on its own branch and somebody has read it | A test is missing |
-| 2 | The GitHub check **Release gate** is green. It needs the documents, website and server checks, and that database changes can be released and undone | Anything is red |
+| 2 | The GitHub check **Release gate** is green. It needs the documents, website and server checks, no leaked secret, risky code or unsafe package (`node scripts/security-check.mjs`), and that database changes can be released and undone | Anything is red |
 | 3 | The change ran on staging, and its acceptance list was tried there ([STAGING.md](./STAGING.md)) | Any line fails |
 | 4 | For a database change on existing data: it was tried on a restored copy in the recovery room | It is slow, or the version before no longer works |
 | 5 | The undo is written down in one line: what to switch off, or which version to return to | Nobody knows how to undo it |

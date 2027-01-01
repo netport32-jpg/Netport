@@ -30,6 +30,7 @@ export interface ConnectInput {
   preferredDate?: string;
   notes?: string;
   idempotencyKey: string;
+  captchaToken?: string;
 }
 
 export type ConnectResult =

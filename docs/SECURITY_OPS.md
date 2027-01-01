@@ -11,7 +11,7 @@ What NetPort monitors, what you see in the console, and what to do when somethin
 | Argon2id passwords; SMS OTP hashed + TTL + attempt/send caps | Auth |
 | OTP anti-enumeration | Identical request response; no delivery-failure existence leak |
 | Brute-force lockout | Staff + platform: **5 failures → 15 min lock** |
-| Captcha | `CAPTCHA_PROVIDER=none\|turnstile` — SPA loads Turnstile on staff/platform login when enabled |
+| Captcha | `CAPTCHA_PROVIDER=none\|turnstile` — shown on public forms when enabled; see SECURITY.md |
 | Secrets at rest | Daraja / BYO AT / router passwords — **AES-256-GCM + tenant AAD** (`DATA_ENCRYPTION_KEY`) |
 | Tenant isolation | Shared Postgres + **RLS**; runtime role `netport_app` **NOBYPASSRLS** |
 | M-Pesa webhooks | Per-account token in URL; optional IP allowlist (fail-closed when set) |
@@ -40,7 +40,7 @@ Console remains available: **`/platform/security`** (`GET /platform/security`).
 | --- | --- |
 | `security.login_failed` | Wrong password (staff or platform). Burst = credential stuffing. |
 | `security.account_locked` | Hit lockout threshold (5 failures). |
-| `security.login_blocked` | Login attempted while still locked. |
+| `security.login_blocked` | Tried again after too many wrong passwords. |
 | `security.webhook_anomaly` | Daraja callback with unknown/invalid webhook token (probe or misconfig). |
 
 ## What we do **not** store
@@ -54,7 +54,7 @@ Application rate limits are a soft line. For volumetric DDoS and bot floods:
 
 1. Put **Cloudflare** (or equivalent) in front of Vercel + the Render API hostname.
 2. Rely on **Render / Vercel** platform protections.
-3. Enable **Turnstile** on staff/platform login (`CAPTCHA_PROVIDER=turnstile` + secrets). SPA fetches `/auth/captcha` (or `VITE_CAPTCHA_SITE_KEY`).
+3. Enable **Turnstile** on staff/platform login (`CAPTCHA_PROVIDER=turnstile` + secrets). Steps: [ENV_SETUP_GUIDELINES.md](./ENV_SETUP_GUIDELINES.md), step 9.
 
 See [DEPLOYMENT.md](./DEPLOYMENT.md).
 
@@ -63,7 +63,7 @@ See [DEPLOYMENT.md](./DEPLOYMENT.md).
 For a real incident follow [SECURITY_INCIDENT.md](./SECURITY_INCIDENT.md). This is the short daily check.
 
 1. Open `/platform/security` — note volume, IPs, tenants; check alert email.
-2. If login burst: confirm lockouts firing; enable Turnstile; temporarily tighten Cloudflare WAF / challenge.
+2. If login burst: confirm `security.login_blocked` appears; enable Turnstile; temporarily tighten Cloudflare WAF / challenge.
 3. If webhook anomalies: rotate collection-account webhook tokens if leaked; verify Daraja callback URLs; confirm `MPESA_CALLBACK_IP_ALLOWLIST`.
 4. If tenant compromise suspected: suspend staff user, rotate Daraja credentials (re-save → new AAD ciphertext), review tenant audit log.
 5. Record outcome in the platform audit / your runbook.

@@ -232,11 +232,11 @@ describe('Failure and recovery', () => {
       ),
     );
     const { rows } = await ctx.admin.query(
-      'select failed_login_count n, locked_until > now() locked from staff_users where email = $1 and tenant_id = $2',
-      [email, b.tenantId],
+      `select count(*) filter (where action <> 'security.login_blocked')::int tried, count(*)::int n from audit_logs
+       where metadata->>'email' = $1 and action in ('security.login_failed', 'security.account_locked', 'security.login_blocked')`,
+      [email],
     );
-    expect(rows[0].n).toBeGreaterThanOrEqual(5);
-    expect(rows[0].locked).toBe(true);
+    expect(rows[0]).toEqual({ tried: 5, n: 8 });
   });
 
   it('code guesses sent at the same moment cannot exceed the allowed tries', async () => {

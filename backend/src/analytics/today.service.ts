@@ -17,6 +17,7 @@ type Row = Record<string, string | number | boolean | null>;
 const num = (v: unknown) => Number(v ?? 0);
 
 /** "Live" = accounting heard from the session in the last 15 minutes. `a` is a fixed table alias. */
+// security-check: a fixed table name
 const live = (a: 's') => sql.raw(`(${a}.stopped_at is null and ${a}.updated_at > now() - interval '15 minutes')`);
 
 /**

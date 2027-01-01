@@ -150,7 +150,7 @@ describe('Staff sign-in security (e2e)', () => {
     const acct = await inviteStaff(ctx, a, 'accounting');
     const me = await ctx.http().get('/auth/me').set(auth(acct.token)).expect(200);
     expect(me.body.security).toMatchObject({ mfaEnrolled: false, mfaRequired: true });
-    expect(new Date(me.body.security.mfaSetupBy).getTime()).toBeGreaterThan(Date.now() + 6 * 86_400_000);
+    expect(new Date(me.body.security.mfaSetupBy).getTime()).toBeGreaterThan(Date.now() + 2.9 * 86_400_000);
 
     // Without a factor there is nothing to step up with.
     const opts = await ctx.http().post('/auth/step-up/options').set(auth(acct.token)).expect(200);

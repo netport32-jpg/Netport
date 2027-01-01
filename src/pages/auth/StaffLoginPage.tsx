@@ -17,8 +17,8 @@ import { detectHostContext, isTenantSurface } from "@/lib/tenant-host";
 import { safeRedirect } from "@/components/auth/guards";
 import { GoogleButton } from "@/components/auth/GoogleButton";
 import { googleApi } from "@/lib/google";
-import { useCaptcha } from "@/components/auth/useCaptcha";
-import { AuthHeading, Field, FormError, SubmitButton } from "./shared";
+import { CAPTCHA_FIRST, useCaptcha } from "@/components/auth/useCaptcha";
+import { AuthHeading, Field, FormError, SubmitButton, WrongTriesHelp } from "./shared";
 
 /**
  * Email-first sign-in for ISP staff (`variant="staff"`) and NetPort platform owners
@@ -45,7 +45,8 @@ export default function StaffLoginPage({ variant = "staff" }: { variant?: "staff
   const [error, setError] = useState<string | null>(null);
   const [unverified, setUnverified] = useState(false);
   const [busy, setBusy] = useState(false);
-  const captcha = useCaptcha();
+  const [wrong, setWrong] = useState(0);
+  const captcha = useCaptcha(isPlatform ? "platform-login" : "staff-login");
 
   useEffect(() => {
     if (queryTenant && /^[a-z0-9-]{2,40}$/.test(queryTenant)) rememberTenantSlug(queryTenant);
@@ -59,7 +60,7 @@ export default function StaffLoginPage({ variant = "staff" }: { variant?: "staff
     setError(null);
     setUnverified(false);
     if (!email || !password) return setError("Enter your email and password");
-    if (captcha.missing) return setError("Complete the captcha and try again");
+    if (captcha.missing) return setError(CAPTCHA_FIRST);
     setBusy(true);
     try {
       const result = isPlatform
@@ -70,8 +71,9 @@ export default function StaffLoginPage({ variant = "staff" }: { variant?: "staff
       else finish(result);
     } catch (err) {
       if (isApiError(err) && err.code === "EMAIL_NOT_VERIFIED") setUnverified(true);
+      if (isApiError(err) && err.code === "INVALID_CREDENTIALS") setWrong((n) => n + 1);
       setError(errorMessage(err, "Invalid email or password"));
-      captcha.reset();
+      captcha.after(err);
     } finally {
       setBusy(false);
     }
@@ -90,7 +92,7 @@ export default function StaffLoginPage({ variant = "staff" }: { variant?: "staff
         onSession={finish}
         onRestart={(reason) => {
           setNext(null);
-          captcha.reset();
+          captcha.after();
           setError(reason ?? null);
         }}
       />
@@ -132,6 +134,7 @@ export default function StaffLoginPage({ variant = "staff" }: { variant?: "staff
         />
         {captcha.widget}
         <FormError message={error} />
+        <WrongTriesHelp tries={wrong} />
         {unverified && (
           <button type="button" onClick={onResend} className="text-sm font-medium text-primary hover:underline">
             Resend verification email

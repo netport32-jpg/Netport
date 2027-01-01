@@ -144,6 +144,7 @@ export class SignalsService implements OnApplicationShutdown {
   /** Questions across all ISPs: read only, and stopped when slow. */
   read<T>(work: (tx: Tx) => Promise<T>): Promise<T> {
     return this.db.asSystem(async (tx) => {
+      // security-check: a fixed number from this file
       await tx.execute(sql.raw(`set local transaction_read_only = on; set local statement_timeout = ${QUERY_LIMIT_MS}`));
       return work(tx);
     });

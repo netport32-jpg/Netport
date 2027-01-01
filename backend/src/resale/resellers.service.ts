@@ -17,8 +17,10 @@ import {
   tenants,
 } from '../database/schema';
 import { randomChars } from '../common/crypto';
-import { badRequest, conflict, forbidden, isUniqueViolation, notFound, tooMany, unauthorized } from '../common/errors';
+import { badRequest, conflict, forbidden, isUniqueViolation, notFound, unauthorized } from '../common/errors';
 import { normalizeKePhone, zPatch } from '../common/zod.pipe';
+import { GuessesService, type GuessedAccount } from '../auth/guesses.service';
+import { assertGoodPassword, CUSTOMER_MIN } from '../auth/password-rules';
 import { hashPassword, verifyPassword } from '../auth/passwords';
 import { AuditService } from '../audit/audit.service';
 import { SessionService, type IssuedSession } from '../auth/session.service';
@@ -28,8 +30,6 @@ import { env } from '../config/env';
 import { AccessVouchersService, maskPhone, toVoucherDto, type BatchInput } from './access-vouchers.service';
 import { ResellerWalletService, type LedgerActor, type ResellerRow } from './reseller-wallet.service';
 
-const LOCK_AFTER_FAILURES = 5;
-const LOCK_MINUTES = 15;
 const TEMP_PASSWORD_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
 
 export const resellerInputSchema = z
@@ -79,6 +79,7 @@ export class ResellersService {
     private readonly audit: AuditService,
     private readonly messaging: MessagingService,
     private readonly entitlements: EntitlementsService,
+    private readonly guesses: GuessesService,
   ) {}
 
   // ------------------------------------------------------------------ ISP side
@@ -157,6 +158,7 @@ export class ResellersService {
       if (!row) throw notFound('Reseller', 'RESELLER_NOT_FOUND');
       return row;
     });
+    await this.guesses.clear([{ kind: 'reseller', tenantId: r.tenantId, name: r.phone }]);
     await this.sessions.revokeAllFor('reseller', r.id, 'password_reset');
     await this.sendWelcome(r, temporaryPassword);
     return { temporaryPassword };
@@ -436,31 +438,21 @@ export class ResellersService {
     }
     const phone = normalizeKePhone(phoneRaw);
     const r = phone ? await this.db.withTenant(tenant.id, async (tx) => (await tx.select().from(resellers).where(eq(resellers.phone, phone)))[0]) : undefined;
-    if (r?.lockedUntil && r.lockedUntil > new Date()) {
-      throw tooMany('Account temporarily locked after failed attempts', Math.ceil((r.lockedUntil.getTime() - Date.now()) / 1000));
-    }
-    const ok = await verifyPassword(r?.passwordHash, password);
+    const name: GuessedAccount = { kind: 'reseller', tenantId: tenant.id, name: phone ?? phoneRaw };
+    const guess = await this.guesses.take(name, { type: 'reseller', ids: r ? [r.id] : [] });
+    const ok = await verifyPassword(guess.allowed ? r?.passwordHash : null, password);
     if (!r || !ok) {
-      if (r) {
-        // Counted in the database: guesses sent at the same moment must each count.
-        const [after] = await this.db.withTenant(tenant.id, (tx) =>
-          tx
-            .update(resellers)
-            .set({
-              failedLoginCount: sql`${resellers.failedLoginCount} + 1`,
-              lockedUntil: sql`case when ${resellers.failedLoginCount} + 1 >= ${LOCK_AFTER_FAILURES} then now() + make_interval(mins => ${LOCK_MINUTES}) end`,
-            })
-            .where(eq(resellers.id, r.id))
-            .returning({ failures: resellers.failedLoginCount }),
-        );
-        const failures = after?.failures ?? r.failedLoginCount + 1;
-        const locked = failures >= LOCK_AFTER_FAILURES;
-        await this.audit.record({ action: locked ? 'security.account_locked' : 'security.login_failed', targetType: 'reseller', targetId: r.id, tenantId: tenant.id, scope: 'tenant', metadata: { failures } });
-      } else {
-        await this.audit.record({ action: 'security.login_failed', targetType: 'reseller', tenantId: tenant.id, scope: 'tenant', metadata: { unknownUser: true } });
-      }
+      await this.audit.record({
+        action: !guess.allowed ? 'security.login_blocked' : r && guess.last ? 'security.account_locked' : 'security.login_failed',
+        targetType: 'reseller',
+        targetId: r?.id,
+        tenantId: tenant.id,
+        scope: 'tenant',
+        metadata: r ? {} : { unknownUser: true },
+      });
       throw unauthorized('Incorrect phone or password', 'INVALID_CREDENTIALS');
     }
+    await this.guesses.forgive(name);
     if (r.status !== 'active') throw forbidden('Your reseller account is paused. Contact your provider.', 'ACCOUNT_SUSPENDED');
     await this.db.withTenant(tenant.id, (tx) => tx.update(resellers).set({ failedLoginCount: 0, lockedUntil: null, lastLoginAt: new Date() }).where(eq(resellers.id, r.id)));
     return this.sessions.issue('reseller', r.id, tenant.id);
@@ -470,6 +462,7 @@ export class ResellersService {
     const [r] = await this.db.withTenant(tenantId, (tx) => tx.select().from(resellers).where(eq(resellers.id, id)));
     if (!(await verifyPassword(r?.passwordHash, current))) throw badRequest('INVALID_CREDENTIALS', 'Current password is incorrect');
     if (current === next) throw badRequest('PASSWORD_REUSED', 'Choose a new password');
+    await assertGoodPassword(next, CUSTOMER_MIN);
     const passwordHash = await hashPassword(next);
     await this.db.withTenant(tenantId, (tx) => tx.update(resellers).set({ passwordHash, passwordMustChange: false }).where(eq(resellers.id, id)));
     await this.sessions.revokeOthers('reseller', id, sessionId, 'password_changed');

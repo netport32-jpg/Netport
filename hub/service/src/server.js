@@ -133,7 +133,7 @@ function relay(req, res) {
     timeout: cfg.relayTimeoutMs,
     headers: { 'content-type': 'application/json', authorization: `Basic ${Buffer.from(`${user}:${pass}`).toString('base64')}` },
     // Inside WireGuard the router's self-signed certificate is expected.
-    ...(tls ? { rejectUnauthorized: false } : {}),
+    ...(tls ? { rejectUnauthorized: false } : {}), // security-check: the router's own certificate, inside the tunnel
   };
   // `sent: false` = the router never got the request, so another hub may safely try it.
   let connected = false;

@@ -62,7 +62,7 @@ describe('staging guard', () => {
 
   it('refuses a live payment key, also one saved earlier', async () => {
     const client = axios.create({ baseURL: 'https://api.paystack.co' });
-    await refused(() => client.get('/balance', { headers: { Authorization: 'Bearer sk_live_0123456789abcdef' } }));
+    await refused(() => client.get('/balance', { headers: { Authorization: 'Bearer sk_live_0123456789abcdef' } })); // security-check: a made-up key for this test
     expect(connect).not.toHaveBeenCalled();
     await expect(client.get('/balance', { headers: { Authorization: 'Bearer sk_test_0123456789abcdef' } })).rejects.toThrow('connected');
   });
@@ -70,7 +70,7 @@ describe('staging guard', () => {
   it.each([
     ['production M-Pesa', { type: 'till', environment: 'production' }, false],
     ['an M-Pesa account that does not say sandbox', { type: 'till', consumerKey: 'x' }, false],
-    ['a live key', { type: 'paystack', environment: 'sandbox', paystackSecretKey: 'sk_live_0123456789abcdef' }, false],
+    ['a live key', { type: 'paystack', environment: 'sandbox', paystackSecretKey: 'sk_live_0123456789abcdef' }, false], // security-check: a made-up key for this test
     ['a gateway in live mode', { config: { mode: 'live' }, secrets: {} }, false],
     ['a sandbox account', { type: 'till', environment: 'sandbox', consumerKey: 'x' }, true],
     ['a test key', { secrets: { secretKey: 'sk_test_0123456789abcdef' } }, true],

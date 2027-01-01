@@ -50,7 +50,6 @@ If your domain isn't `netport.co.ke`, change `PUBLIC_APP_URL`, `API_PUBLIC_URL`,
 | `VITE_API_URL` | `https://api.<your domain>` |
 | `VITE_TENANT_BASE_DOMAIN` | `<your domain>`. **Required**: without it every address is treated as an ISP's own domain |
 | `VITE_PUBLIC_APP_URL` | `https://app.<your domain>` |
-| `VITE_CAPTCHA_SITE_KEY` | Only with Turnstile |
 
 Add the domains `<your domain>`, `www.<your domain>`, `app.<your domain>` and `*.<your domain>` to the project. If the API isn't at `api.netport.co.ke`, change the API host in `vercel.json` (the security policy's `connect-src` and the `assetlinks.json` rewrite).
 

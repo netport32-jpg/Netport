@@ -47,7 +47,7 @@ function settingChecks(e: Env) {
 }
 
 async function databaseChecks(e: Env) {
-  const ssl = e.DATABASE_SSL ? { rejectUnauthorized: false } : undefined;
+  const ssl = e.DATABASE_SSL ? { rejectUnauthorized: false } : undefined; // security-check: the database is on a private network and signs its own certificate
   const pool = new Pool({ connectionString: e.DATABASE_URL, ssl, max: 1, connectionTimeoutMillis: 8000 });
   try {
     const { rows } = await pool.query<{ u: string; s: boolean; b: boolean }>(

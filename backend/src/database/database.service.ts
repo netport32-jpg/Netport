@@ -25,7 +25,7 @@ export function createPool(
   const pool = new Pool({
     connectionString,
     max: env.DATABASE_POOL_MAX,
-    ssl: env.DATABASE_SSL ? { rejectUnauthorized: false } : undefined,
+    ssl: env.DATABASE_SSL ? { rejectUnauthorized: false } : undefined, // security-check: the database is on a private network and signs its own certificate
     application_name: 'netport-api',
     keepAlive: true,
     // Every wait has an end: a slow or frozen database must fail requests, not hang them all.

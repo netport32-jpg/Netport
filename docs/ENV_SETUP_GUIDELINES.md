@@ -72,7 +72,6 @@ COOKIE_SECURE=true
 | `VITE_API_URL` | `https://api.<your domain>` |
 | `VITE_TENANT_BASE_DOMAIN` | `<your domain>` (**required**) |
 | `VITE_PUBLIC_APP_URL` | `https://app.<your domain>` |
-| `VITE_CAPTCHA_SITE_KEY` | only if you use Turnstile (step 9) |
 | `VITE_MAP_TILE_URL`, `VITE_MAP_ATTRIBUTION` | from step 11 (optional, recommended) |
 
 3. **Settings → Domains**: add `<your domain>`, `www.<your domain>`, `app.<your domain>` and `*.<your domain>`. Vercel shows the DNS records to create. The wildcard needs Vercel's nameservers or a DNS provider that allows wildcard CNAMEs.
@@ -170,9 +169,11 @@ S3_PUBLIC_BASE_URL=https://files.<your domain>
 
 ## 9. Bot protection: Cloudflare Turnstile (optional, 10 minutes)
 
-1. **dash.cloudflare.com** → **Turnstile** → *Add widget* → domains `<your domain>` and `app.<your domain>` → mode *Managed*.
-2. Render: `CAPTCHA_PROVIDER=turnstile`, `CAPTCHA_SECRET=<secret key>`, `CAPTCHA_SITE_KEY=<site key>`.
-3. Vercel (optional fallback): `VITE_CAPTCHA_SITE_KEY=<site key>`, then redeploy.
+1. **dash.cloudflare.com** → **Turnstile** → *Add widget* → mode *Managed* → hostnames: `<your domain>` (this covers every `name.<your domain>`) and each ISP's own address.
+2. Render, all in one save: `CAPTCHA_SITE_KEY=<site key>`, `CAPTCHA_SECRET=<secret key>`, `CAPTCHA_HOSTS=<ISPs' own addresses, separated by commas>`, `CAPTCHA_PROVIDER=turnstile`.
+3. Stay signed in, and try a sign-in in a private window. If it fails, set `CAPTCHA_PROVIDER=none`.
+
+An ISP's own address that is missing from step 1 or `CAPTCHA_HOSTS` keeps working without the check, with fewer tries.
 
 ## 10. AI assistant: Anthropic (optional, 10 minutes)
 

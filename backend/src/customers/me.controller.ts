@@ -76,14 +76,16 @@ export class MeController {
 
   @Patch()
   async updateMe(@CurrentSubscriber() sub: SubscriberPrincipal, @Body(zBody(profileSchema)) b: z.infer<typeof profileSchema>) {
-    const c = await this.db.tx(async (tx) => {
+    const { before, c } = await this.db.tx(async (tx) => {
+      const [before] = await tx.select().from(customers).where(eq(customers.id, sub.id));
       if (b.marketingConsent !== undefined) await this.consent.set(tx, sub.tenantId, sub.id, b.marketingConsent, 'app', { type: 'customer', id: sub.id });
       const patch = { ...(b.fullName ? { fullName: b.fullName } : {}), ...(b.email !== undefined ? { email: b.email || null } : {}) };
       const [row] = Object.keys(patch).length
         ? await tx.update(customers).set(patch).where(eq(customers.id, sub.id)).returning()
         : await tx.select().from(customers).where(eq(customers.id, sub.id));
-      return row;
+      return { before, c: row };
     });
+    this.customers.signInChanged(before, c);
     return toSelfDto(c);
   }
 

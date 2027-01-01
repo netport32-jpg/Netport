@@ -19,6 +19,8 @@ const WARN_AT = 0.8;
 /** The checks before a send may not hold up an alert when the database is the thing that is broken. */
 const CHECK_TIMEOUT_MS = 3_000;
 const NO_TENANT = '00000000-0000-0000-0000-000000000000';
+// security-check: the fixed id above; the index needs it written out
+const NO_TENANT_SQL = sql.raw(`'${NO_TENANT}'`);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const BLOCK_TEXT: Record<EmailBlockReason, string> = {
@@ -100,7 +102,7 @@ export class EmailGuardService {
         await tx.execute(sql`
           insert into email_suppressions as s (tenant_id, address_hash, reason, event_at)
           values (${tenantId}::uuid, ${hashOf(to)}, ${reason}, ${e.at.toISOString()}::timestamptz)
-          on conflict (address_hash, (coalesce(tenant_id, ${sql.raw(`'${NO_TENANT}'`)}::uuid))) do update
+          on conflict (address_hash, (coalesce(tenant_id, ${NO_TENANT_SQL}::uuid))) do update
             set reason = excluded.reason, event_at = excluded.event_at, cleared_at = null
             where excluded.event_at > coalesce(s.cleared_at, s.event_at) and (s.cleared_at is not null or excluded.reason <> 'refused')`);
       }

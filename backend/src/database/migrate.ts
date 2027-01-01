@@ -9,7 +9,7 @@ import { Pool } from 'pg';
 export async function runMigrations(connectionString?: string): Promise<void> {
   const url = connectionString ?? process.env.MIGRATION_DATABASE_URL ?? process.env.DATABASE_URL;
   if (!url) throw new Error('MIGRATION_DATABASE_URL or DATABASE_URL is required');
-  const ssl = ['true', '1', 'yes'].includes(process.env.DATABASE_SSL ?? '') ? { rejectUnauthorized: false } : undefined;
+  const ssl = ['true', '1', 'yes'].includes(process.env.DATABASE_SSL ?? '') ? { rejectUnauthorized: false } : undefined; // security-check: the database is on a private network and signs its own certificate
   const pool = new Pool({ connectionString: url, ssl, max: 1 });
   try {
     await migrate(drizzle(pool), { migrationsFolder: path.resolve(__dirname, '../../drizzle') });

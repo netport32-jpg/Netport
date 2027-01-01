@@ -37,6 +37,7 @@ export const askSchema = z
       .regex(/^[A-Za-z0-9-]{3,40}$/, 'Invalid referral code')
       .optional(),
     idempotencyKey: zKey,
+    captchaToken: z.string().trim().min(1).max(2048).optional(),
   })
   .strict();
 export const addSchema = z.object({ ...person, ...place, idempotencyKey: zKey }).strict();

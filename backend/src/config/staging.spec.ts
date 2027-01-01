@@ -75,7 +75,7 @@ describe('staging checks at start', () => {
 
   it.each([
     ['production M-Pesa', { MPESA_ENV: 'production' }, 'MPESA_ENV'],
-    ['a live payment key', { SOME_KEY: 'sk_live_0123456789abcdef' }, 'SOME_KEY'],
+    ['a live payment key', { SOME_KEY: 'sk_live_0123456789abcdef' }, 'SOME_KEY'], // security-check: a made-up key for this test
     ['the live encryption key', { DATA_ENCRYPTION_KEY: LIVE.DATA_ENCRYPTION_KEY }, 'DATA_ENCRYPTION_KEY'],
     ['the live database', { DATABASE_URL: 'postgres://other:y@dpg-live-a.frankfurt-postgres.render.com/netport_db' }, 'DATABASE_URL'],
     ['the live database for migrations', { MIGRATION_DATABASE_URL: LIVE.DATABASE_URL }, 'MIGRATION_DATABASE_URL'],

@@ -78,8 +78,8 @@ describe('OpenAI-compatible adapter', () => {
 
   it('sends keys only to fixed https provider addresses', () => {
     for (const p of Object.values(AI_PROVIDERS)) if (p.baseUrl) expect(p.baseUrl).toMatch(/^https:\/\/[a-z.]+\.(com|ai|x\.ai)\b/);
-    expect(AI_PROVIDERS.anthropic.keyPattern.test('sk-ant-api03-abcdefghijklmnopqrstuvwxyz')).toBe(true);
-    expect(AI_PROVIDERS.openai.keyPattern.test('sk-ant-api03-abcdefghijklmnopqrstuvwxyz')).toBe(true);
+    expect(AI_PROVIDERS.anthropic.keyPattern.test('sk-ant-api03-abcdefghijklmnopqrstuvwxyz')).toBe(true); // security-check: a made-up key for this test
+    expect(AI_PROVIDERS.openai.keyPattern.test('sk-ant-api03-abcdefghijklmnopqrstuvwxyz')).toBe(true); // security-check: a made-up key for this test
     expect(AI_PROVIDERS.xai.keyPattern.test('sk-abcdefghijklmnopqrstuvwxyz')).toBe(false);
   });
 });

@@ -11,6 +11,7 @@ import { ThemePreferenceControl } from "@/components/theme/ThemeToggle";
 import { SignedInDevices } from "@/components/security/SignedInDevices";
 import { useAuth } from "@/stores/auth";
 import { useBranding } from "@/hooks/use-branding";
+import { CUSTOMER_PASSWORD_HINT, passwordProblem } from "@/pages/auth/shared";
 import { changePassword, errorMessage, getMe, logout, updateMe } from "@/lib/api";
 import { toast } from "@/hooks/use-toast";
 
@@ -188,8 +189,9 @@ export default function ProfilePage() {
           className="mt-4 space-y-3"
           onSubmit={(e) => {
             e.preventDefault();
-            if (newPwd.length < 10 || !/[a-zA-Z]/.test(newPwd) || !/\d/.test(newPwd)) {
-              toast({ title: "Use at least 10 characters with letters and numbers", variant: "destructive" });
+            const problem = passwordProblem(newPwd);
+            if (problem) {
+              toast({ title: problem, variant: "destructive" });
               return;
             }
             pwdMut.mutate();
@@ -219,7 +221,7 @@ export default function ProfilePage() {
               required
               minLength={10}
             />
-            <p className="text-xs text-muted-foreground">At least 10 characters, with letters and numbers.</p>
+            <p className="text-xs text-muted-foreground">{CUSTOMER_PASSWORD_HINT}</p>
           </div>
           <Button type="submit" size="lg" variant="outline" disabled={pwdMut.isPending}>
             {pwdMut.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}

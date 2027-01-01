@@ -5,6 +5,7 @@ import type { z } from 'zod';
 import { runForTenant } from '../common/context';
 import { Public } from '../common/decorators';
 import { zBody } from '../common/zod.pipe';
+import { CaptchaService } from '../auth/captcha.service';
 import { safeOrigin } from '../payments/gateways/gateways.controller';
 import { TenantResolver, type PublicTenant } from '../tenancy/tenant-resolver.service';
 import { askSchema, checkoutSchema, emptySchema, paySchema } from './connections.dto';
@@ -21,6 +22,7 @@ export class PublicConnectController {
   constructor(
     private readonly tenants: TenantResolver,
     private readonly connections: ConnectionsService,
+    private readonly captcha: CaptchaService,
   ) {}
 
   private async inTenant<T>(req: Request, fn: (tenant: PublicTenant) => Promise<T>): Promise<T> {
@@ -37,7 +39,11 @@ export class PublicConnectController {
   @Header('Cache-Control', 'no-store')
   @Post()
   ask(@Req() req: Request, @Body(zBody(askSchema)) b: z.infer<typeof askSchema>) {
-    return this.inTenant(req, (t) => this.connections.ask(t, b));
+    const { captchaToken, ...ask } = b;
+    return this.inTenant(req, async (t) => {
+      await this.captcha.verify(req, captchaToken, 'new-request');
+      return this.connections.ask(t, ask);
+    });
   }
 
   /** The page asks again every few seconds while a payment is open, often from a shared address. */

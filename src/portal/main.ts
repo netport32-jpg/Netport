@@ -38,6 +38,7 @@ let loadTimer: number | undefined;
 let purchaseKey: string | null = null;
 
 function render() {
+  // security-check: render.ts escapes every value
   root.innerHTML = renderPortal(state);
   root.querySelector<HTMLElement>("[autofocus], form .np-input")?.focus({ preventScroll: true });
 }

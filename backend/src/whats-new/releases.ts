@@ -15,6 +15,18 @@ export interface ReleaseNote {
 
 export const RELEASES: ReleaseNote[] = [
   {
+    id: '2027-01-safer-sign-in',
+    date: '2027-01-02T18:00:00+03:00',
+    title: 'Safer sign-in',
+    audience: 'isp',
+    items: [
+      { text: 'Owners set up two-step sign-in when they next sign in. Staff who export data, see saved passwords or control routers need it too, within 3 days.', link: '/admin/security' },
+      { text: 'New staff passwords need 15 characters, or 12 with two-step sign-in. Three or four plain words work well. Your password today keeps working.' },
+      { text: 'Passwords known from data leaks are refused, for staff and customers.' },
+      { text: 'Someone guessing your password can no longer lock you out. You get an email when it happens, and after every change to how you sign in.' },
+    ],
+  },
+  {
     id: '2027-01-pay-methods',
     date: '2027-01-02T13:00:00+03:00',
     title: 'See exactly how customers can pay, and no email needed for Paystack',

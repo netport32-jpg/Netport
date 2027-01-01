@@ -8,10 +8,14 @@ import { CurrentPrincipal, Principals, Public } from '../common/decorators';
 import type { Principal } from '../common/principal';
 import { zBody, zEmail, zPassword, zSlug } from '../common/zod.pipe';
 import { badRequest, forbidden } from '../common/errors';
+import { assertStepUp } from '../common/step-up';
+import { corsOriginCheck } from '../app.setup';
 import { TenantResolver } from '../tenancy/tenant-resolver.service';
 import { AuthService } from './auth.service';
 import { steadyAnswer } from './otp.service';
 import { CaptchaService } from './captcha.service';
+import { TRIES_BEFORE_ROBOT_CHECK } from './guesses.service';
+import { MfaService } from './mfa/mfa.service';
 import { SessionService, type IssuedSession, type SessionPayload } from './session.service';
 import { SignInService } from './sign-in.service';
 import { respondWithOutcome } from './sign-in.response';
@@ -22,16 +26,16 @@ export { REFRESH_COOKIE, cookieOptions, respondWithSession } from './session.coo
 const SESSION_OVER = new Set(['INVALID_REFRESH_TOKEN', 'SESSION_REVOKED', 'SESSION_EXPIRED', 'SESSION_IDLE', 'SESSION_TOO_LONG', 'ACCOUNT_DISABLED', 'ACCOUNT_SUSPENDED']);
 const errorCode = (err: unknown) => (err instanceof HttpException ? (err.getResponse() as { error?: string }).error : undefined);
 
-const otpRequestSchema = z.object({ identifier: z.string().trim().min(4).max(120) }).strict();
+const captchaToken = z.string().trim().min(1).max(2048).optional();
+const otpRequestSchema = z.object({ identifier: z.string().trim().min(4).max(120), captchaToken }).strict();
 const otpVerifySchema = z
   .object({ identifier: z.string().trim().min(4).max(120), code: z.string().regex(/^\d{6}$/, 'Enter the 6-digit code') })
   .strict();
 const subscriberLoginSchema = z
-  .object({ identifier: z.string().trim().min(4).max(120), password: z.string().min(1).max(128) })
+  .object({ identifier: z.string().trim().min(4).max(120), password: z.string().min(1).max(128), captchaToken })
   .strict();
 const subscriberForgotSchema = z.object({ identifier: z.string().trim().min(4).max(120) }).strict();
 const setPasswordSchema = z.object({ token: z.string().min(20).max(200), password: zPassword }).strict();
-const captchaToken = z.string().trim().min(1).max(2048).optional();
 const staffLoginSchema = z
   .object({
     email: zEmail,
@@ -62,7 +66,16 @@ export class AuthController {
     private readonly sessions: SessionService,
     private readonly tenants: TenantResolver,
     private readonly signIn: SignInService,
+    private readonly mfa: MfaService,
   ) {}
+
+  /**
+   * Renewal and sign-out act on a cookie alone, and ISPs' own addresses need that cookie to travel
+   * between sites. So a page on any other site is refused. Browsers always name the page.
+   */
+  private assertOurPage(req: Request): void {
+    if (!corsOriginCheck(req.header('origin'))) throw forbidden('Open this page from your NetPort address', 'ORIGIN_NOT_ALLOWED');
+  }
 
   private respond(res: Response, issued: IssuedSession): SessionPayload {
     return respondWithSession(res, issued);
@@ -94,6 +107,7 @@ export class AuthController {
     @Body(zBody(subscriberLoginSchema)) body: z.infer<typeof subscriberLoginSchema>,
   ) {
     const tenant = await this.tenants.require(req);
+    if ((await this.auth.customerWrongTries(tenant.id, body.identifier)) >= TRIES_BEFORE_ROBOT_CHECK) await this.captcha.verify(req, body.captchaToken, 'customer-login');
     return this.respond(res, await this.auth.subscriberLogin(tenant, body.identifier, body.password));
   }
 
@@ -135,6 +149,7 @@ export class AuthController {
   @HttpCode(200)
   async requestOtp(@Req() req: Request, @Body(zBody(otpRequestSchema)) body: z.infer<typeof otpRequestSchema>) {
     const tenant = await this.tenants.require(req);
+    await this.captcha.verify(req, body.captchaToken, 'login-code');
     return this.auth.requestOtp(tenant, body.identifier);
   }
 
@@ -157,8 +172,8 @@ export class AuthController {
   @Public()
   @Throttle({ default: { limit: 60, ttl: 60_000 } })
   @Get('captcha')
-  captchaConfig() {
-    return { enabled: this.captcha.isEnabled(), siteKey: this.captcha.siteKey(), provider: this.captcha.isEnabled() ? 'turnstile' : 'none' };
+  captchaConfig(@Req() req: Request) {
+    return this.captcha.configFor(req.header('origin'));
   }
 
   @Public()
@@ -170,7 +185,7 @@ export class AuthController {
     @Res({ passthrough: true }) res: Response,
     @Body(zBody(staffLoginSchema)) body: z.infer<typeof staffLoginSchema>,
   ) {
-    await this.captcha.verify(body.captchaToken, req.ip);
+    await this.captcha.verify(req, body.captchaToken, 'staff-login');
     // Email-first (§7.3): with no workspace from the slug or the host, every workspace of this email is tried.
     const tenant = body.tenantSlug ? await this.tenantFrom(req, body.tenantSlug) : await this.tenants.optional(req);
     return respondWithOutcome(res, await this.signIn.staff(tenant, body.email, body.password));
@@ -185,7 +200,7 @@ export class AuthController {
     @Res({ passthrough: true }) res: Response,
     @Body(zBody(platformLoginSchema)) body: z.infer<typeof platformLoginSchema>,
   ) {
-    await this.captcha.verify(body.captchaToken, req.ip);
+    await this.captcha.verify(req, body.captchaToken, 'platform-login');
     return respondWithOutcome(res, await this.signIn.platform(body.email, body.password));
   }
 
@@ -196,6 +211,7 @@ export class AuthController {
   @Post('refresh')
   @HttpCode(200)
   async refresh(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    this.assertOurPage(req);
     const token = (req.cookies as Record<string, string> | undefined)?.[REFRESH_COOKIE];
     try {
       return respondWithRenewal(res, await this.sessions.refresh(token, await this.tenants.slugOfOrigin(req.header('origin'))));
@@ -209,6 +225,7 @@ export class AuthController {
   @Post('logout')
   @HttpCode(200)
   async logout(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    this.assertOurPage(req);
     const ended = await this.sessions.revokeByToken((req.cookies as Record<string, string> | undefined)?.[REFRESH_COOKIE], await this.tenants.slugOfOrigin(req.header('origin')));
     if (ended) dropSessionCookie(res, true);
     return { success: true };
@@ -270,6 +287,8 @@ export class AuthController {
   async change(@CurrentPrincipal() p: Principal, @Body(zBody(changeSchema)) body: z.infer<typeof changeSchema>) {
     if (p.type === 'reseller') throw forbidden();
     const tenantId = p.type === 'platform_owner' ? null : p.tenantId;
+    // A session left open must not be enough to take the account over.
+    if (p.type !== 'subscriber' && (await this.mfa.isEnrolled({ type: p.type, id: p.id, tenantId }))) assertStepUp(p);
     await this.auth.changePassword(p.type, p.id, tenantId, body.currentPassword, body.newPassword, p.sessionId);
     return { success: true };
   }

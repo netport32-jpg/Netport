@@ -7,8 +7,8 @@ import { checkSlug, errorMessage, isApiError, signupIsp } from "@/lib/api";
 import { isTenantSurface } from "@/lib/tenant-host";
 import { SITE } from "@/config/site";
 import { TRIAL } from "@/config/pricing";
-import { useCaptcha } from "@/components/auth/useCaptcha";
-import { AuthHeading, Field, FormError, SubmitButton, fieldErrors, passwordProblem } from "./shared";
+import { CAPTCHA_FIRST, useCaptcha } from "@/components/auth/useCaptcha";
+import { AuthHeading, Field, FormError, SubmitButton, fieldErrors, passwordProblem, STAFF_MIN, STAFF_PASSWORD_HINT } from "./shared";
 
 const slugify = (s: string) =>
   s
@@ -27,7 +27,7 @@ export default function SignupPage() {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const captcha = useCaptcha();
+  const captcha = useCaptcha("signup");
   const [done, setDone] = useState<{ slug: string; email: string } | null>(null);
 
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -56,19 +56,19 @@ export default function SignupPage() {
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    const pw = passwordProblem(form.password);
+    const pw = passwordProblem(form.password, STAFF_MIN);
     if (pw) return setErrors({ password: pw });
     if (!terms) return setError("Please accept the terms to continue.");
-    if (captcha.missing) return setError("Complete the check below and try again.");
+    if (captcha.missing) return setError(CAPTCHA_FIRST);
     setBusy(true);
     setErrors({});
     try {
       const res = await signupIsp({ ...form, slug: form.slug.trim(), acceptTerms: true, captchaToken: captcha.token });
       setDone({ slug: res.slug, email: form.ownerEmail });
     } catch (err) {
-      if (isApiError(err) && err.code === "VALIDATION_FAILED") setErrors(fieldErrors(err.details));
+      if (isApiError(err)) setErrors(fieldErrors(err.details));
       setError(errorMessage(err));
-      captcha.reset();
+      captcha.after(err);
     } finally {
       setBusy(false);
     }
@@ -133,7 +133,7 @@ export default function SignupPage() {
           value={form.password}
           onChange={set("password")}
           error={errors.password}
-          hint="At least 10 characters, with letters and numbers."
+          hint={STAFF_PASSWORD_HINT}
         />
         <div className="flex items-start gap-2">
           <Checkbox id="terms" checked={terms} onCheckedChange={(v) => setTerms(v === true)} />

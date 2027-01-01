@@ -8,7 +8,7 @@ import { isSignInStep, type Session, type SignInStep } from "@/lib/types";
 import { SignInSteps } from "@/components/auth/SignInSteps";
 import { GoogleButton } from "@/components/auth/GoogleButton";
 import { googleApi } from "@/lib/google";
-import { AuthHeading, Field, FormError, SubmitButton, passwordProblem } from "./shared";
+import { AuthHeading, Field, FormError, SubmitButton, STAFF_MIN, STAFF_PASSWORD_HINT, passwordProblem } from "./shared";
 
 /** Staff / platform-owner invitation: set a password and sign straight in. */
 export default function AcceptInvitePage() {
@@ -31,7 +31,7 @@ export default function AcceptInvitePage() {
 
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const pw = passwordProblem(password);
+    const pw = passwordProblem(password, STAFF_MIN);
     if (pw) return setError(pw);
     if (password !== confirm) return setError("Passwords don't match.");
     setBusy(true);
@@ -83,7 +83,7 @@ export default function AcceptInvitePage() {
           autoComplete="new-password"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
-          hint="At least 10 characters, with letters and numbers."
+          hint={STAFF_PASSWORD_HINT}
         />
         <Field id="confirm" label="Confirm password" type="password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} />
         <FormError message={error} />

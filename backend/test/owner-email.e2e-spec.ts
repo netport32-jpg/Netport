@@ -116,13 +116,12 @@ describe('Owner email (e2e)', () => {
   });
 
   it('signing in to one ISP does not lock the other; wrong passwords still do', async () => {
-    const failures = () => q<{ n: number }>(`select failed_login_count n from staff_users where lower(email) = $1 and email_verified_at is not null`, [a.ownerEmail]);
-    await q(`update staff_users set failed_login_count = 0, locked_until = null where lower(email) = $1`, [a.ownerEmail]);
-    for (let i = 0; i < 4; i++) expect((await login(a.ownerEmail, OTHER)).status).toBe(200);
-    expect((await failures()).map((r) => r.n)).toEqual([0, 0]);
-    expect((await login(a.ownerEmail, 'Wrong-Password-1')).status).toBe(401);
-    expect((await failures()).map((r) => r.n)).toEqual([1, 1]);
-    await q(`update staff_users set failed_login_count = 0 where lower(email) = $1`, [a.ownerEmail]);
+    await q('truncate sign_in_guesses');
+    for (let i = 0; i < 6; i++) expect((await login(a.ownerEmail, OTHER)).status).toBe(200);
+    expect((await login(a.ownerEmail, PASSWORD)).status).toBe(200);
+    for (let i = 0; i < 5; i++) expect((await login(a.ownerEmail, 'Wrong-Password-1')).status).toBe(401);
+    expect((await login(a.ownerEmail, PASSWORD)).status).toBe(401);
+    await q('truncate sign_in_guesses');
   });
 
   it('a password reset needs only the email, and names each ISP', async () => {

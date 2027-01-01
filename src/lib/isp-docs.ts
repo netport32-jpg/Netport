@@ -832,7 +832,7 @@ export const ISP_DOC_GUIDES: DocGuide[] = [
           "Team → Staff → Invite staff member. They get an email with a link to set their password. Technicians who don't need to sign in can be added as field members.",
           "When someone leaves, press Suspend straight away: their sessions end at once. The owner can't be suspended.",
         ],
-        points: ["Owners, and anyone who can move money, must use two-step sign-in.", "Team → Activity log shows who changed a package, approved a payment or gave a credit."],
+        points: ["The owner sets up two-step sign-in the first time they sign in. Anyone who can move money, export data, see saved passwords or control routers has 3 days.", "Team → Activity log shows who changed a package, approved a payment or gave a credit.", "Passwords need 15 characters, or 12 with two-step sign-in. Three or four plain words work well.", "After 5 wrong passwords, sign-in from that place stops for 15 minutes. Forgot password opens it at once."],
       },
     ],
   },
