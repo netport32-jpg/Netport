@@ -9,22 +9,25 @@ import { currentStore } from '../common/context';
 import { forbidden, unauthorized } from '../common/errors';
 import { hasAllPermissions } from '../common/permissions';
 import type { Principal, PrincipalType } from '../common/principal';
+import { PAY_ONLY_MESSAGE, payOnlyMay } from './pay-only.rules';
 import { PrincipalLoader } from './principal.loader';
 import { supportMay } from '../support-access/support-access.rules';
 import { verifyAccessToken } from './tokens';
 
 /**
  * Staff paths still allowed when the ISP SaaS workspace is suspended / purge_scheduled.
+ * The data download too: the Terms let an ISP take its data at any time.
  * Everything else returns TENANT_SUSPENDED so the admin UI can redirect to Billing.
  */
 const SUSPENDED_STAFF_PATH =
-  /^\/(saas-billing|auth)(\/|$)/i;
+  /^\/((saas-billing|auth)(\/|$)|workspace\/export\.zip$)/i;
 
 /**
  * Global guard. Deny by default:
  *  - @Public() routes skip authentication.
  *  - otherwise the route must declare @Principals(...) or @RequirePermissions(...).
  *  - @RequirePermissions is AND: staff must hold every listed code.
+ *  - Customers suspended for not paying: only the routes in pay-only.rules.ts.
  *  - Suspended ISP tenants: staff limited to saas-billing + auth; subscribers blocked in PrincipalLoader.
  * On success the principal and its tenant are bound to the request context, so every
  * DB transaction in the request runs with `app.tenant_id` from the token (never from headers).
@@ -79,7 +82,10 @@ export class AuthGuard implements CanActivate {
     if (principal.type === 'staff' && !support) {
       const locked = principal.tenantStatus === 'suspended' || principal.tenantStatus === 'purge_scheduled';
       if (locked) {
-        if (!SUSPENDED_STAFF_PATH.test(path)) {
+        // Closed by its owner: still theirs to read and download, no longer to change.
+        const read = principal.tenantClosed && (req.method === 'GET' || req.method === 'HEAD');
+        if (!read && !SUSPENDED_STAFF_PATH.test(path)) {
+          if (principal.tenantClosed) throw forbidden('This account is closed. You can read and download your data, but not change it.', 'TENANT_CLOSED');
           throw forbidden(
             'Your NetPort workspace is suspended for unpaid SaaS fees. Open Billing to pay and restore access.',
             'TENANT_SUSPENDED',
@@ -98,6 +104,7 @@ export class AuthGuard implements CanActivate {
     if (principal.type === 'subscriber' && principal.mustChangePassword) {
       if (!/^\/auth(\/|$)/i.test(path)) throw forbidden('Choose a new password to continue', 'PASSWORD_CHANGE_REQUIRED');
     }
+    if (principal.type === 'subscriber' && principal.payOnly && !payOnlyMay(req.method, path)) throw forbidden(PAY_ONLY_MESSAGE, 'PAY_ONLY');
 
     req.principal = principal;
     const store = currentStore();

@@ -3,6 +3,7 @@ import { METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants';
 import { DiscoveryModule, DiscoveryService, MetadataScanner, Reflector } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import { AppModule } from '../src/app.module';
+import { payOnlyMay } from '../src/auth/pay-only.rules';
 import { IS_PUBLIC, PERMISSIONS, PRINCIPALS } from '../src/common/decorators';
 
 /** Deliberately public endpoints. Anything else marked @Public must be added here on purpose. */
@@ -38,6 +39,12 @@ const PUBLIC_ROUTES = new Set([
   'POST /auth/login/enroll/totp/confirm',
   'POST /auth/login/enroll/passkey/options',
   'POST /auth/login/enroll/passkey',
+  // Continue with Google (src/auth/google): one-time codes tied to the page and browser that started. 'go' and 'callback' are opened by the browser itself.
+  'GET /auth/google/config',
+  'POST /auth/google/start',
+  'GET /auth/google/go',
+  'GET /auth/google/callback',
+  'POST /auth/google/finish',
   'POST /auth/refresh',
   'POST /auth/logout',
   'GET /auth/invites/:token',
@@ -88,6 +95,7 @@ const PUBLIC_ROUTES = new Set([
   'POST /webhooks/paystack-platform',
   // SMS replies and delivery reports: unguessable per-gateway token (hash-looked-up), throttled (src/messaging/gateways).
   'POST /webhooks/sms/platform/:token',
+  'POST /webhooks/sms/platform/:token/dlr',
   'POST /webhooks/sms/:token/inbound',
   'GET /webhooks/sms/:token/inbound',
   'POST /webhooks/sms/:token/dlr',
@@ -134,14 +142,48 @@ const PUBLIC_ROUTES = new Set([
   'POST /radius/accounting/batch',
 ]);
 
+/** All that a customer suspended for not paying can use. A new customer route is closed to them unless it is added here on purpose. */
+const PAY_ONLY_ROUTES = [
+  'DELETE /auth/sessions/:id',
+  'GET /auth/me',
+  'GET /auth/sessions',
+  'GET /me',
+  'GET /me/assistant',
+  'GET /me/credit',
+  'GET /me/invoices',
+  'GET /me/payment-instructions',
+  'GET /me/payments',
+  'GET /me/payments/:id/receipt.pdf',
+  'GET /me/payments/:id/steps',
+  'GET /me/plan-change/quote',
+  'GET /me/subscription',
+  'GET /me/tickets',
+  'GET /payments/:id',
+  'GET /plans',
+  'GET /tenant/branding',
+  'GET /tickets/:id',
+  'GET /tickets/categories',
+  'POST /auth/password/change',
+  'POST /auth/sessions/revoke-others',
+  'POST /me/assistant/messages',
+  'POST /me/payments/claim',
+  'POST /me/vouchers/quote',
+  'POST /payments/:id/dev-simulate',
+  'POST /payments/checkout',
+  'POST /payments/initiate',
+  'POST /tickets',
+  'POST /tickets/:id/comments',
+];
+
 describe('Route policies', () => {
-  it('every route declares an access policy, and public routes are allow-listed', async () => {
+  const routes: { route: string; policy: 'public' | 'principals' | 'permissions' | 'none'; customers: boolean }[] = [];
+
+  beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({ imports: [AppModule, DiscoveryModule] }).compile();
     const discovery = moduleRef.get(DiscoveryService);
     const reflector = moduleRef.get(Reflector);
     const scanner = moduleRef.get(MetadataScanner);
 
-    const routes: { route: string; policy: 'public' | 'principals' | 'permissions' | 'none' }[] = [];
     for (const wrapper of discovery.getControllers()) {
       const cls = wrapper.metatype as (new (...args: unknown[]) => unknown) | undefined;
       if (!cls || !wrapper.instance) continue;
@@ -161,11 +203,24 @@ describe('Route policies', () => {
             : reflector.getAllAndOverride<string[]>(PRINCIPALS, targets as never)?.length
               ? 'principals'
               : 'none';
-        routes.push({ route: `${method} ${full}`, policy });
+        const customers = policy !== 'public' && !!reflector.getAllAndOverride<string[]>(PRINCIPALS, targets as never)?.includes('subscriber');
+        routes.push({ route: `${method} ${full}`, policy, customers });
       }
     }
     await moduleRef.close();
+  });
 
+  it('a customer suspended for not paying reaches only the listed routes', () => {
+    const mine = routes.filter((r) => r.customers).map((r) => r.route);
+    expect(mine.length).toBeGreaterThan(50);
+    const open = mine.filter((r) => {
+      const [method, path] = r.split(' ');
+      return payOnlyMay(method, path.replace(/:\w+/g, '00000000-0000-4000-8000-000000000000'));
+    });
+    expect(open.sort()).toEqual(PAY_ONLY_ROUTES);
+  });
+
+  it('every route declares an access policy, and public routes are allow-listed', () => {
     expect(routes.length).toBeGreaterThan(100);
     expect(routes.filter((r) => r.policy === 'none').map((r) => r.route)).toEqual([]);
     expect(routes.filter((r) => r.policy === 'public' && !PUBLIC_ROUTES.has(r.route)).map((r) => r.route)).toEqual([]);

@@ -173,7 +173,7 @@ describe('Support assistant, WhatsApp and inbox (S9)', () => {
       );
       await webhook(stranger, c.accountNumber).expect(200);
       await drain();
-      const code = ctx.sms.lastCodeFor(c.phone);
+      const code = await ctx.sms.codeFor(c.phone);
       expect(ctx.sms.sent.some((m) => m.to === stranger)).toBe(false);
 
       mock.push(
@@ -386,6 +386,8 @@ describe('Support assistant, WhatsApp and inbox (S9)', () => {
       expect(tickets).toHaveLength(1);
       const seen = JSON.stringify(mock.requests[3].messages[mock.requests[3].messages.length - 1]);
       expect(seen).toContain('NOT_A_FIELD_FAULT');
+      // The same finding as in the customer's own app.
+      expect(seen).toContain('payment needed');
       const { rows: jobs } = await ctx.admin.query(`select id from jobs where ticket_id = $1`, [tickets[0].id]);
       expect(jobs).toHaveLength(0);
     });
@@ -513,7 +515,8 @@ describe('Support assistant, WhatsApp and inbox (S9)', () => {
       expect(s.body.monthByoCredits).toBeGreaterThan(0);
       expect(s.body.monthSpentCredits).toBe(0);
 
-      await ctx.admin.query(`update assistant_ledger set cost_micro_usd = 10000000 where tenant_id = $1`, [own.tenantId]);
+      // A spent line is never changed, so the big cost is a line of its own.
+      await ctx.admin.query(`insert into assistant_ledger (tenant_id, reason, credits, balance_after, cost_micro_usd) select tenant_id, reason, credits, balance_after, 10000000 from assistant_ledger where tenant_id = $1 order by created_at desc limit 1`, [own.tenantId]);
       await set({ monthlyCapCredits: 100 });
       await say('still down');
       expect(mock.requests).toHaveLength(calls);

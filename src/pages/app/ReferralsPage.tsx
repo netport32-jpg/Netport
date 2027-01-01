@@ -12,7 +12,7 @@ import { useAuth } from "@/stores/auth";
 import { useBranding } from "@/hooks/use-branding";
 import { errorMessage, isApiError } from "@/lib/api";
 import { getMyReferralCode, listMyReferralRewards, listMyReferrals, type MyReferralReward } from "@/lib/portal-api";
-import { copyText } from "@/components/customer/helpers";
+import { copyText, formatAppDate } from "@/components/customer/helpers";
 import { relativeTime } from "@/lib/format";
 import { toast } from "@/hooks/use-toast";
 
@@ -133,7 +133,7 @@ export default function ReferralsPage() {
       <header>
         <h1 className="text-2xl font-semibold tracking-tight">Refer a friend</h1>
         <p className="text-base text-muted-foreground">
-          {code ? `Your reward for each friend who joins and pays: ${code.rewardDescription}.` : "Share your link with friends who want internet."}
+          {code ? `Your reward for each friend who joins and pays: ${code.rewardDescription}. You get it 14 days after their first full payment.` : "Share your link with friends who want internet."}
         </p>
       </header>
 
@@ -183,7 +183,7 @@ export default function ReferralsPage() {
           <EmptyState
             icon={Users}
             title="No referrals yet"
-            description="Share your link. You get the reward after a friend joins and pays. Your own plan must be active then, and there is a monthly limit."
+            description="Share your link. You get the reward 14 days after a friend's first full payment. Your own plan must be active then, and there is a monthly limit."
             className="m-4 border-0"
           />
         ) : (
@@ -198,11 +198,12 @@ export default function ReferralsPage() {
                 </div>
                 <StatusBadge
                   status={
+                    r.reward?.state === "waiting" ? "pending" :
                     r.status === "rewarded" ? "success" :
                     r.status === "qualified" ? "active" :
                     r.status === "signed_up" ? "pending" : "expired"
                   }
-                  label={r.status.replace(/_/g, " ")}
+                  label={r.reward?.state === "waiting" && r.reward.waitingUntil ? `Waiting until ${formatAppDate(r.reward.waitingUntil)}` : r.reward?.state === "cancelled" ? "Reward cancelled" : r.status.replace(/_/g, " ")}
                 />
               </li>
             ))}
@@ -245,6 +246,7 @@ export default function ReferralsPage() {
 
 function RewardBadge({ reward: r }: { reward: MyReferralReward }) {
   if (r.status === "expired" || r.status === "revoked") return <StatusBadge status="expired" label={r.status === "expired" ? "Expired" : "Cancelled"} />;
+  if (r.state === "waiting" && r.waitingUntil) return <StatusBadge status="pending" label={`Waiting until ${formatAppDate(r.waitingUntil)}`} />;
   if (!r.givenAt) return <StatusBadge status="pending" label="Not given yet" />;
   if (!r.voucherCode) return <StatusBadge status="success" label="Given" />;
   return r.status === "consumed" ? <StatusBadge status="success" label="Used" /> : <StatusBadge status="active" label="Ready to use" />;

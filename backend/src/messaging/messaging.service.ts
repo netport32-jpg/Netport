@@ -53,6 +53,8 @@ export interface CustomerNotice {
   smsBody?: string;
   /** Billing class for prepaid debit (default lifecycle). */
   messageClass?: DeliveryMessageClass;
+  /** The SMS waits until then (quiet hours); the note in the app does not. */
+  notBefore?: Date | null;
   /** Try this notice as an approved WhatsApp template first when the ISP turned that on. */
   whatsapp?: { eventKey: string; vars: TemplateVars };
 }
@@ -80,6 +82,12 @@ export interface SmsSendOpts {
   /** When true, skip prepaid debit (platform dunning to ISP, etc.). */
   platformPaid?: boolean;
   jobId?: string;
+  /** Who it is for, when `relatedType` names something else. */
+  customerId?: string | null;
+  /** The delivery log row this is sent again for. */
+  resendOfId?: string | null;
+  /** Wait until then: for a message that is not urgent and would go out in quiet hours. */
+  notBefore?: Date | null;
 }
 
 /** Queued SMS job (notifications queue). `key` is the message key used for de-duplication. */
@@ -93,6 +101,8 @@ export type SmsJob = {
   relatedType?: string | null;
   relatedId?: string | null;
   platformPaid?: boolean;
+  customerId?: string | null;
+  resendOfId?: string | null;
 };
 
 export interface EmailOpts {
@@ -131,7 +141,10 @@ export interface AuthSmsResult {
 }
 
 /** Notices that ask the customer to pay. */
-const ASKS_TO_PAY = new Set<MessageEventKey>(['renewal_reminder_3d', 'renewal_reminder_1d', 'expiry_today', 'service_suspended']);
+const ASKS_TO_PAY = new Set<MessageEventKey>([
+  'renewal_reminder_7d', 'renewal_reminder_5d', 'renewal_reminder_3d', 'renewal_reminder_2d', 'renewal_reminder_1d',
+  'expiry_today', 'expiry_1d_ago', 'expiry_3d_ago', 'service_suspended',
+]);
 /** Notices that say until when service is on: only true when that day is still to come. */
 const SAYS_ACTIVE_UNTIL = new Set<MessageEventKey>(['payment_success', 'service_restored']);
 
@@ -195,7 +208,7 @@ export class MessagingService {
       senderId: senderId ?? opts?.senderId,
       key: opts?.jobId,
     });
-    if (!r.sent && r.reason === 'delivery_failed') throw new Error('SMS could not be delivered');
+    if (!r.sent && (r.reason === 'delivery_failed' || r.reason === 'no_answer')) throw new Error('SMS could not be delivered');
     return { providerMessageId: r.providerMessageId };
   }
 
@@ -208,6 +221,24 @@ export class MessagingService {
   /** False when mail to this address came back or was reported as spam. Unknown counts as working. */
   async emailWorks(tenantId: string, email: string): Promise<boolean> {
     return !(await this.guard.blockedNow(tenantId, email));
+  }
+
+  /** What an SMS to so many people takes from the ISP's balance. Nulls: the ISP's own gateway carries it, so NetPort charges nothing. */
+  async smsCost(tenantId: string, messageClass: DeliveryMessageClass, parts: number, recipients: number): Promise<{ eachKes: number | null; costKes: number | null; balanceKes: number | null; balanceWarning: string | null }> {
+    if (!(await this.router.platformCarries(tenantId, messageClass))) return { eachKes: null, costKes: null, balanceKes: null, balanceWarning: null };
+    const c = await this.credits.cost(tenantId, parts, recipients);
+    return { eachKes: c.eachKes, costKes: c.totalKes, balanceKes: c.balanceKes, balanceWarning: c.balanceWarning };
+  }
+
+  async remindsBySms(tenantId: string): Promise<boolean> {
+    return (await this.loadPrefs(tenantId)).enableSmsRenewals;
+  }
+
+  /** Refuses a bulk send that the balance cannot pay in full, before anything goes out. */
+  async mustAfford(tenantId: string, messageClass: DeliveryMessageClass, parts: number, recipients: number): Promise<void> {
+    if (!recipients || !(await this.router.platformCarries(tenantId, messageClass))) return;
+    const c = await this.credits.cost(tenantId, parts, recipients);
+    if (c.totalCents > c.balanceCents) throw this.credits.notEnough(c.totalCents, c.balanceCents);
   }
 
   /** Queue one SMS. The job id doubles as the message key, so a re-queued message is never sent twice. */
@@ -223,8 +254,11 @@ export class MessagingService {
       relatedType: opts?.relatedType ?? null,
       relatedId: opts?.relatedId ?? null,
       platformPaid: opts?.platformPaid ?? false,
+      ...(opts?.customerId ? { customerId: opts.customerId } : {}),
+      ...(opts?.resendOfId ? { resendOfId: opts.resendOfId } : {}),
     };
-    return this.queue.add(QUEUES.notifications, 'sms', data, { jobId: key });
+    const delay = opts?.notBefore ? opts.notBefore.getTime() - Date.now() : 0;
+    return this.queue.add(QUEUES.notifications, 'sms', data, { jobId: key, ...(delay > 0 ? { delay } : {}) });
   }
 
   queueEmail(msg: EmailMessage, jobId?: string, opts?: EmailOpts) {
@@ -308,6 +342,7 @@ export class MessagingService {
         messageClass,
         relatedType: 'customer',
         relatedId: n.customerId,
+        notBefore: n.notBefore,
       }).then(
         () => true,
         (err: unknown) => {
@@ -411,6 +446,8 @@ export class MessagingService {
       relatedId: data.relatedId,
       platformPaid: data.platformPaid,
       senderId: data.senderId,
+      customerId: data.customerId,
+      resendOfId: data.resendOfId,
     });
     if (!r.sent && r.reason === 'delivery_failed') throw new Error('SMS delivery failed on every route');
     return r;
@@ -438,7 +475,7 @@ export class MessagingService {
   }
 
   private logEmail(msg: EmailMessage, o: EmailOpts, status: DeliveryStatus, error?: string, providerMessageId?: string): Promise<void> {
-    return this.credits.logDelivery({ tenantId: o.tenantId, channel: 'email', messageClass: o.messageClass ?? 'other', to: msg.to, segments: 0, status, provider: this.email.name, error, providerMessageId });
+    return this.credits.logDelivery({ tenantId: o.tenantId, channel: 'email', messageClass: o.messageClass ?? 'other', to: msg.to, segments: 0, status, provider: this.email.name, error, providerMessageId, messageKey: msg.key });
   }
 
   private async dispatchEmail(msg: EmailMessage, opts: EmailOpts = {}): Promise<EmailOutcome> {

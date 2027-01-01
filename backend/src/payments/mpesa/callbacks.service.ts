@@ -40,7 +40,12 @@ export interface C2bBody {
   FirstName?: string;
   MiddleName?: string;
   LastName?: string;
+  /** Set when NetPort asked M-Pesa for payments it never heard about, instead of being told. */
+  AskedByNetPort?: true;
 }
+
+/** Those answers say "Z" (UTC) but may be Kenyan time, three hours later than the real moment. */
+const ASKED_CLOCK_MS = 3 * 3_600_000;
 
 /** Daraja timestamps (YYYYMMDDHHmmss) are East Africa Time (UTC+3, no DST). */
 export function parseDarajaTime(v: string | number | undefined): Date | undefined {
@@ -215,6 +220,16 @@ export class MpesaCallbacksService {
     return this.applyConfirmation(account, body, logId);
   }
 
+  /**
+   * A payment M-Pesa listed when asked. It takes the same way as a message from M-Pesa, so each code
+   * is credited once and a message that still arrives later changes nothing.
+   */
+  async handleAsked(account: AccountRow & { shortcode: string }, body: C2bBody): Promise<CallbackResult> {
+    const asked: C2bBody = { ...body, BusinessShortCode: account.shortcode, AskedByNetPort: true };
+    const logId = await this.log('c2b_confirmation', 'asked', asked, undefined, { tenantId: account.tenantId, accountId: account.id, transId: body.TransID, shortcode: account.shortcode });
+    return this.applyConfirmation(account, asked, logId);
+  }
+
   private async applyConfirmation(account: AccountRow, body: C2bBody, logId: string): Promise<CallbackResult> {
     const shortcode = body?.BusinessShortCode !== undefined ? String(body.BusinessShortCode) : '';
     const transId = body?.TransID ? String(body.TransID).toUpperCase() : '';
@@ -231,7 +246,8 @@ export class MpesaCallbacksService {
         const paidAt = parseDarajaTime(body.TransTime) ?? new Date();
         const payerName = [body.FirstName, body.MiddleName, body.LastName].filter(Boolean).join(' ') || null;
         const msisdn = body.MSISDN ? String(body.MSISDN) : null;
-        const reported: ReportedPayment = { tenantId: account.tenantId, provider: 'mpesa', code: transId, amount, cents, paidAt, collectionAccountId: account.id };
+        const earliest = body.AskedByNetPort ? new Date(paidAt.getTime() - ASKED_CLOCK_MS) : paidAt;
+        const reported: ReportedPayment = { tenantId: account.tenantId, provider: 'mpesa', code: transId, amount, cents, paidAt, earliest, collectionAccountId: account.id };
         const customerId = await this.matching.customerByRef(tx, ref);
 
         const known = await this.ledger.byCode(tx, account.tenantId, 'mpesa', transId);
@@ -253,7 +269,20 @@ export class MpesaCallbacksService {
           submittedByType: 'system' as const,
           raw: { c2b: body },
         };
-        const rule = payerId && amount > 0 ? await this.matching.repeatCheck(tx, account.tenantId) : 'off';
+        if (account.type === 'till') {
+          const prompt = await this.matching.tillPrompt(tx, reported, { customerId: payerId, phone: msisdn });
+          if (prompt && 'one' in prompt) {
+            await this.matching.addCode(tx, prompt.one, transId, cents, notices);
+            return 'duplicate';
+          }
+          if (prompt) {
+            const held = await this.matching.hold(tx, prompt.ask, reported, { ...details, customerId: prompt.customerId, description: 'Till payment, may be a repeat' });
+            return held ? 'accepted' : 'duplicate';
+          }
+        }
+
+        // Asked for later, it may be a payment that was already credited without its code: always a question for staff.
+        const rule = !payerId || amount <= 0 ? 'off' : body.AskedByNetPort ? 'on' : await this.matching.repeatCheck(tx, account.tenantId);
         const first = rule !== 'off' ? await this.matching.codelessTwin(tx, payerId!, reported) : undefined;
         if (first && rule === 'on') {
           const held = await this.matching.hold(tx, first, reported, { ...details, description: 'M-Pesa payment, may be a repeat' });
@@ -275,7 +304,7 @@ export class MpesaCallbacksService {
                 isNull(payments.providerReceipt),
                 eq(payments.amount, amount),
                 sql`upper(${payments.accountReference}) = ${ref}`,
-                gte(payments.createdAt, new Date(paidAt.getTime() - 30 * 60_000)),
+                gte(payments.createdAt, new Date(earliest.getTime() - 30 * 60_000)),
               ),
             )
             .orderBy(desc(payments.createdAt))

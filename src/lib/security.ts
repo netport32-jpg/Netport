@@ -4,7 +4,7 @@
  */
 import type { PublicKeyCredentialCreationOptionsJSON, PublicKeyCredentialRequestOptionsJSON } from "@simplewebauthn/browser";
 import { api, request } from "./api";
-import type { MfaMethod, SignInResult, UUID } from "./types";
+import type { MfaMethod, SessionTimeLeft, SignInResult, UUID } from "./types";
 
 export type Proof =
   | { method: "totp"; code: string }
@@ -109,6 +109,10 @@ export const securityApi = {
     }),
   stepUp: (proof: Proof) => request<{ success: true; validForSeconds: number }>("/auth/step-up", { method: "POST", body: proof, noStepUp: true }),
 
+  /** A person used the page `ago` seconds ago. Answers with the time left. */
+  reportActivity: (ago: number) => api.post<SessionTimeLeft | null>("/auth/activity", { ago }),
+  timeLeft: () => api.get<SessionTimeLeft | null>("/auth/activity"),
+
   sessions: async () => (await api.get<{ data: DeviceSession[] }>("/auth/sessions")).data,
   endSession: (id: UUID) => api.del("/auth/sessions/" + id),
   endOtherSessions: () => api.post<{ revoked: number }>("/auth/sessions/revoke-others"),
@@ -118,7 +122,7 @@ export const securityApi = {
 /** "Chrome on Windows" from a user-agent string; mirrors the backend's new-device email. */
 export function describeDevice(ua: string | null | undefined): string {
   if (!ua) return "Unknown device";
-  const browser = /Edg\//.test(ua) ? "Edge" : /OPR\//.test(ua) ? "Opera" : /Firefox\//.test(ua) ? "Firefox" : /Chrome\//.test(ua) ? "Chrome" : /Safari\//.test(ua) ? "Safari" : null;
+  const browser = /Edg\//.test(ua) ? "Edge" : /SamsungBrowser\//.test(ua) ? "Samsung Internet" : /OPR\//.test(ua) ? "Opera" : /Firefox\//.test(ua) ? "Firefox" : /Chrome\//.test(ua) ? "Chrome" : /Safari\//.test(ua) ? "Safari" : null;
   const os = /Android/.test(ua) ? "Android" : /iPhone|iPad/.test(ua) ? "iOS" : /Windows/.test(ua) ? "Windows" : /Mac OS X/.test(ua) ? "macOS" : /Linux/.test(ua) ? "Linux" : null;
   if (browser && os) return `${browser} on ${os}`;
   return browser ?? os ?? "Unknown device";

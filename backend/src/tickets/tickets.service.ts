@@ -8,6 +8,7 @@ import {
   staffUsers,
   ticketCategories,
   ticketEvents,
+  ticketNotes,
   tickets,
   ticketTemplates,
   tenantSettings,
@@ -21,7 +22,7 @@ import { offsetOf, paged, type PageQuery } from '../common/pagination';
 import { MessagingService } from '../messaging/messaging.service';
 import { likePattern } from '../marketing/segments';
 import { renderDescription, renderSubject } from './default-templates';
-import { toTicketDto, toTicketEventDto, type TicketRow } from './ticket.dto';
+import { toTicketDto, toTicketEventDto, toTicketNoteDto, type TicketRow } from './ticket.dto';
 import { IncidentsService } from '../incidents/incidents.service';
 import { incidentRef } from '../incidents/incident-rules';
 
@@ -142,6 +143,16 @@ export class TicketsService {
     return rows.map((r) => toTicketEventDto(r.e, r.staffName ?? r.customerName));
   }
 
+  /** Staff only. Never called for a customer, and no other query reads this table. */
+  private async notes(tx: Tx, ticketId: string) {
+    const rows = await tx
+      .select({ n: ticketNotes, authorName: staffUsers.fullName })
+      .from(ticketNotes)
+      .leftJoin(staffUsers, eq(staffUsers.id, ticketNotes.authorId))
+      .where(eq(ticketNotes.ticketId, ticketId));
+    return rows.map((r) => toTicketNoteDto(r.n, r.authorName));
+  }
+
   async list(q: TicketListFilter) {
     const conds: SQL[] = [];
     if (q.status) conds.push(eq(tickets.status, q.status));
@@ -185,12 +196,15 @@ export class TicketsService {
     });
   }
 
-  /** Subscribers only ever see their own tickets (404 otherwise). */
+  /** Subscribers only ever see their own tickets (404 otherwise), and never the private notes on them. */
   get(id: string, customerId?: string) {
     return this.db.tx(async (tx) => {
       const [r] = await this.selectTickets(tx).where(and(eq(tickets.id, id), customerId ? eq(tickets.customerId, customerId) : undefined));
       if (!r) throw notFound('Ticket', 'TICKET_NOT_FOUND');
-      return { ...toTicketDto(r.t, r), events: await this.events(tx, id) };
+      const events = await this.events(tx, id);
+      if (customerId) return { ...toTicketDto(r.t, r), events };
+      const thread = [...events, ...(await this.notes(tx, id))].sort((x, y) => x.createdAt.localeCompare(y.createdAt));
+      return { ...toTicketDto(r.t, r), events: thread };
     });
   }
 
@@ -400,6 +414,20 @@ export class TicketsService {
         ...(startWork ? [{ ...base, type: 'status_changed' as const, data: { from: t.status, to: 'in_progress' } }] : []),
       ]);
       return this.ticketDto(tx, id);
+    });
+  }
+
+  /**
+   * A note only staff can see. It leaves the ticket itself alone: the customer is not told, the
+   * ticket still waits for a reply, and nothing the customer can see (not even "updated") changes.
+   */
+  async addNote(s: StaffPrincipal, id: string, body: string) {
+    if (!s.permissions.has('tickets.respond')) throw forbidden();
+    return this.db.tx(async (tx) => {
+      const [t] = await tx.select({ id: tickets.id }).from(tickets).where(eq(tickets.id, id));
+      if (!t) throw notFound('Ticket', 'TICKET_NOT_FOUND');
+      const [n] = await tx.insert(ticketNotes).values({ tenantId: s.tenantId, ticketId: id, authorId: s.id, body }).returning();
+      return toTicketNoteDto(n, s.name);
     });
   }
 

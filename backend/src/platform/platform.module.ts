@@ -12,11 +12,16 @@ import { SaasBillingController } from './saas-billing.controller';
 import { PlatformPaystackWebhookController } from './platform-paystack-webhook.controller';
 import { AssistantCreditsService } from '../assistant/credits.service';
 import { PlatformResaleController } from './platform-resale.controller';
+import { BusinessDashboardController } from './business-dashboard.controller';
+import { BusinessDashboardService } from './business-dashboard.service';
 import { PlatformInsightsService } from './platform-insights.service';
+import { IspClosingController, PlatformClosingController } from './isp-closing.controller';
+import { IspClosingService } from './isp-closing.service';
+import { SmsStockService } from './sms-stock.service';
 
 @Module({
-  controllers: [PublicPricingController, PlatformController, SaasBillingController, PlatformPaystackWebhookController, PlatformResaleController],
-  providers: [RetentionService, SaasInvoicingService, SaasOpsService, PlatformService, PlatformReceivingService, PlatformPaymentsService, PlatformLifecycleService, AssistantCreditsService, PlatformInsightsService],
-  exports: [RetentionService, SaasInvoicingService, SaasOpsService, PlatformService, PlatformReceivingService, PlatformPaymentsService, PlatformLifecycleService],
+  controllers: [PublicPricingController, PlatformController, SaasBillingController, PlatformPaystackWebhookController, PlatformResaleController, BusinessDashboardController, IspClosingController, PlatformClosingController],
+  providers: [IspClosingService, RetentionService, SaasInvoicingService, SaasOpsService, PlatformService, PlatformReceivingService, PlatformPaymentsService, PlatformLifecycleService, AssistantCreditsService, PlatformInsightsService, SmsStockService, BusinessDashboardService],
+  exports: [RetentionService, SaasInvoicingService, SaasOpsService, PlatformService, PlatformReceivingService, PlatformPaymentsService, PlatformLifecycleService, SmsStockService],
 })
 export class PlatformModule {}

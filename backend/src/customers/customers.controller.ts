@@ -5,6 +5,7 @@ import { Audit, CurrentStaff, RequirePermissions } from '../common/decorators';
 import type { StaffPrincipal } from '../common/principal';
 import { listOf, zPageQuery } from '../common/pagination';
 import { zBody, zEmail, zPhone, zPatch } from '../common/zod.pipe';
+import { CreditService } from './control/credit.service';
 import { CustomersService } from './customers.service';
 import { eq } from 'drizzle-orm';
 import { notFound } from '../common/errors';
@@ -48,6 +49,8 @@ const creditSchema = z
   .object({
     amount: z.coerce.number().int().min(-1_000_000).max(1_000_000).refine((v) => v !== 0, 'Amount cannot be zero'),
     note: z.string().trim().min(3).max(200),
+    /** Made once per opened form: sending the same one again changes nothing. */
+    requestKey: z.uuid().optional(),
   })
   .strict();
 const planSchema = z.object({ planId: z.uuid() }).strict();
@@ -60,6 +63,7 @@ export class CustomersController {
     private readonly customers: CustomersService,
     private readonly consent: ConsentService,
     private readonly db: DatabaseService,
+    private readonly credits: CreditService,
   ) {}
 
   /** Promotional-message consent and its history (proof for the regulator, §7.4). */
@@ -145,11 +149,11 @@ export class CustomersController {
     return this.customers.remove(s, id);
   }
 
+  /** Up to the ISP's daily limit per person it happens now; above it, it waits for someone else. */
   @RequirePermissions('customers.edit', 'payments.approve')
-  @Audit('customer.credit_adjust', 'customer')
   @Post(':id/credit')
   adjustCredit(@CurrentStaff() s: StaffPrincipal, @Param('id', ParseUUIDPipe) id: string, @Body(zBody(creditSchema)) b: z.infer<typeof creditSchema>) {
-    return this.customers.adjustCredit(s, id, b.amount, b.note);
+    return this.credits.adjust(s, id, b);
   }
 
   /** Price and timing of a plan change before committing (upgrade now / booked for next period). */

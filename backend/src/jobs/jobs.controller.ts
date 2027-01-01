@@ -11,7 +11,7 @@ import type { StaffPrincipal, SubscriberPrincipal } from '../common/principal';
 import { zBody, zPatch } from '../common/zod.pipe';
 import { JobsService } from './jobs.service';
 
-const JOB_TYPES = ['install', 'repair', 'survey', 'incident', 'relocation', 'maintenance'] as const;
+const JOB_TYPES = ['install', 'repair', 'survey', 'incident', 'relocation', 'maintenance', 'collection'] as const;
 const zWhen = z.iso.datetime({ offset: true }).transform((v) => new Date(v));
 const zText = (max: number) => z.string().trim().max(max);
 
@@ -49,6 +49,13 @@ const patchSchema = zPatch(
   }),
 ).strict();
 
+const calendarSchema = z.object({ from: z.iso.date().optional(), days: z.enum(['1', '7']).default('7') }).strict();
+const missedSchema = z
+  .object({ reason: zText(300).min(3), scheduledStart: zWhen.optional(), scheduledEnd: zWhen.nullable().optional(), assigneeId: z.uuid().nullable().optional() })
+  .strict();
+const askSchema = z.object({ start: zWhen, end: zWhen, note: zText(300).nullable().optional() }).strict();
+const answerSchema = z.object({ accept: z.boolean(), reply: zText(300).nullable().optional() }).strict();
+
 const geo = z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180), accuracyM: z.number().min(0).max(100_000).nullable().optional() }).strict();
 const statusSchema = z.object({ status: z.enum(['open', 'scheduled', 'en_route', 'on_site', 'cancelled']), at: geo.nullable().optional(), note: zText(500).nullable().optional() }).strict();
 const checklistSchema = z.object({ done: z.boolean() }).strict();
@@ -85,6 +92,13 @@ export class JobsController {
     return this.jobs.create(s, b);
   }
 
+  /** Day or week (Nairobi days) by technician. Without jobs.view or jobs.manage: only your own visits. */
+  @RequireAnyPermission('jobs.view', 'jobs.work', 'jobs.manage')
+  @Get('calendar')
+  calendar(@CurrentStaff() s: StaffPrincipal, @Query(zBody(calendarSchema)) q: z.infer<typeof calendarSchema>) {
+    return this.jobs.calendar(s, { from: q.from, days: Number(q.days) });
+  }
+
   @RequireAnyPermission('jobs.view', 'jobs.work')
   @Get(':id')
   async detail(@CurrentStaff() s: StaffPrincipal, @Param('id', ParseUUIDPipe) id: string) {
@@ -102,6 +116,20 @@ export class JobsController {
   @Post(':id/status')
   move(@CurrentStaff() s: StaffPrincipal, @Param('id', ParseUUIDPipe) id: string, @Body(zBody(statusSchema)) b: z.infer<typeof statusSchema>) {
     return this.jobs.move(s, id, b.status, { at: b.at, note: b.note });
+  }
+
+  /** The visit did not happen. Giving it a new time at once is a manager's part. */
+  @RequireAnyPermission('jobs.work', 'jobs.manage')
+  @Post(':id/missed')
+  missed(@CurrentStaff() s: StaffPrincipal, @Param('id', ParseUUIDPipe) id: string, @Body(zBody(missedSchema)) b: z.infer<typeof missedSchema>) {
+    return this.jobs.missed(s, id, b);
+  }
+
+  /** Say yes or no to the time a customer asked for. */
+  @RequirePermissions('jobs.manage')
+  @Post(':id/time-request')
+  answerTime(@CurrentStaff() s: StaffPrincipal, @Param('id', ParseUUIDPipe) id: string, @Body(zBody(answerSchema)) b: z.infer<typeof answerSchema>) {
+    return this.jobs.answerTime(s, id, b);
   }
 
   @RequireAnyPermission('jobs.work', 'jobs.manage')
@@ -171,5 +199,12 @@ export class MyJobsController {
   @Post(':id/confirm')
   confirm(@CurrentSubscriber() sub: SubscriberPrincipal, @Param('id', ParseUUIDPipe) id: string) {
     return this.jobs.confirmByCustomer(sub.id, id);
+  }
+
+  /** Ask for another visit time. Nothing changes until the ISP says yes. */
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Post(':id/time-request')
+  askTime(@CurrentSubscriber() sub: SubscriberPrincipal, @Param('id', ParseUUIDPipe) id: string, @Body(zBody(askSchema)) b: z.infer<typeof askSchema>) {
+    return this.jobs.askTime(sub.id, id, b);
   }
 }

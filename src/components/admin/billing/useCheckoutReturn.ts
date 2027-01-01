@@ -3,9 +3,10 @@ import { useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { adminApi } from "@/lib/admin-api";
 import { errorMessage } from "@/lib/api";
+import { MESSAGES_KEY } from "@/lib/messages-api";
 import { toast } from "@/hooks/use-toast";
 
-const REFERENCE = /^np_(inv|sms|pln)_[0-9a-f]{18}$/;
+const REFERENCE = /^np_(inv|sms|pln|ai|pre)_[0-9a-f]{18}$/;
 
 /**
  * Back from Paystack (`?checkout=<reference>`): asks the server, which asks Paystack, a few
@@ -39,6 +40,8 @@ export function useCheckoutReturn() {
         toast({ title: "Couldn't check the payment", description: errorMessage(e), variant: "destructive" });
       }
       void qc.invalidateQueries({ queryKey: ["admin", "saas-billing"] });
+      void qc.invalidateQueries({ queryKey: MESSAGES_KEY });
+      void qc.invalidateQueries({ queryKey: ["admin", "messaging-credits"] });
       void qc.invalidateQueries({ queryKey: ["entitlements"] });
       setParams((p) => {
         p.delete("checkout");

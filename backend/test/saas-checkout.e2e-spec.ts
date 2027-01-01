@@ -112,11 +112,11 @@ describe('Paying NetPort online (e2e)', () => {
   });
 
   it('sells SMS credits the same way', async () => {
-    const before = (await ctx.http().get('/saas-billing').set(auth(a.ownerToken)).expect(200)).body.sms.balanceSegments as number;
+    const before = (await ctx.http().get('/saas-billing').set(auth(a.ownerToken)).expect(200)).body.sms.balanceKes as number;
     const start = await ctx.http().post('/saas-billing/sms-credits/checkout').set(auth(a.ownerToken)).send({ segments: 200 }).expect(201);
     paystack.results.set(start.body.reference, { status: 'success', amount: start.body.amountKes, currency: 'KES', id: '994' });
     await ctx.http().post(`/saas-billing/checkout/${start.body.reference}/confirm`).set(auth(a.ownerToken)).send({}).expect(201);
-    const after = (await ctx.http().get('/saas-billing').set(auth(a.ownerToken)).expect(200)).body.sms.balanceSegments as number;
-    expect(after - before).toBe(200);
+    const after = (await ctx.http().get('/saas-billing').set(auth(a.ownerToken)).expect(200)).body.sms.balanceKes as number;
+    expect(after - before).toBeCloseTo(200 * 0.6, 2);
   });
 });

@@ -75,7 +75,7 @@ export const EXPENSE_CATEGORIES = {
   licences: "Licences & fees (CA, county)",
   marketing: "Marketing",
   netport: "NetPort plan",
-  sms: "SMS credits",
+  sms: "Message top-ups",
   other: "Other",
 } as const;
 export type ExpenseCategory = keyof typeof EXPENSE_CATEGORIES;

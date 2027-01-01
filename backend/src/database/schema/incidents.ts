@@ -62,6 +62,8 @@ export const incidents = pgTable(
     clearSince: ts('clear_since'),
     pagedAt: ts('paged_at'),
     notifiedAt: ts('notified_at'),
+    /** The expected fix time customers were last told: only another one is worth a new message. */
+    notifiedEta: ts('notified_eta'),
     resolvedNotifiedAt: ts('resolved_notified_at'),
     /** 'system' or a staff id. */
     resolvedBy: text('resolved_by'),
@@ -94,6 +96,11 @@ export const incidentAffected = pgTable(
     serviceAccountId: uuid('service_account_id').references(() => serviceAccounts.id, { onDelete: 'set null' }),
     nasId: uuid('nas_id').references(() => nasDevices.id, { onDelete: 'set null' }),
     addedAt: ts('added_at').notNull().defaultNow(),
+    /** Knows about the outage: messaged for this incident, or already for another one at the same time. */
+    toldAt: ts('told_at'),
+    toldSms: boolean('told_sms').notNull().default(false),
+    /** Heard that it is over. */
+    restoredAt: ts('restored_at'),
   },
   (t) => [
     index('incident_affected_nas_id_fk_idx').on(t.nasId),

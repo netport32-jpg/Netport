@@ -56,6 +56,8 @@ export interface TicketEvent {
   actorName: string | null;
   body: string | null;
   data: Record<string, unknown> | null;
+  /** A private note: staff only. */
+  internal?: boolean;
   createdAt: ISODate;
 }
 
@@ -336,6 +338,15 @@ export interface ReferralDto {
   refereeEmail: string | null;
   refereePhone: string | null;
   status: ReferralStatus;
+  reward?: {
+    state: "waiting" | "given" | "not_given" | "cancelled";
+    waitingUntil: ISODate | null;
+    description: string;
+    givenAt: ISODate | null;
+    reason: "payment_reversed" | "payment_moved" | "friend_left" | "referrer_left" | null;
+    /** KES of it that was already used when it was taken back. */
+    toRecover: number;
+  } | null;
   qualifyingPaymentId: UUID | null;
   /** Their request to be connected, when they made one. */
   request?: { id: UUID; ref: string; status: RequestStatus } | null;
@@ -356,6 +367,9 @@ export interface ReferralKpis {
   rewardCost: number;
   /** Earned but never given. */
   rewardsOwed: number;
+  rewardsWaiting?: number;
+  /** KES already used from rewards that were taken back. */
+  rewardsToRecover?: number;
   topReferrers: { customerId: UUID; name: string; count: number; qualified: number; revenue: number }[];
 }
 
@@ -417,7 +431,8 @@ export const opsApi = {
   getTicket: (id: string) => api.get<TicketDetail>(`/tickets/${id}`),
   updateTicket: (id: string, patch: { status?: TicketStatus; priority?: TicketPriority }) => api.patch<Ticket>(`/tickets/${id}`, patch),
   assignTicket: (id: string, assignedToId: string | null) => api.post<Ticket>(`/tickets/${id}/assign`, { assignedToId }),
-  commentOnTicket: (id: string, body: string) => api.post<TicketEvent>(`/tickets/${id}/comments`, { body }),
+  /** `internal`: a private note. Otherwise the customer sees it and is told. */
+  commentOnTicket: (id: string, body: string, internal = false) => api.post<TicketEvent>(`/tickets/${id}/comments`, { body, ...(internal ? { internal } : {}) }),
   bulkResolve: (ids: string[]) => api.post<{ count: number }>("/tickets/bulk-resolve", { ids }),
   /** Resolves up to 100 open/in-progress tickets matching a category (and optional area). */
   async bulkResolveMatching(filter: { categoryId: string; area?: string }): Promise<{ count: number; matched: number }> {

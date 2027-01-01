@@ -55,6 +55,16 @@ export interface SessionTenant {
   slug: string;
   name: string;
   status: "trial" | "active" | "past_due" | "suspended" | "purge_scheduled" | "cancelled";
+  /** The owner asked to close the account: the day it closes, and when it did. */
+  closingAt?: string | null;
+  closedAt?: string | null;
+}
+
+/** Seconds, counted by the server: the clock of this device plays no part. */
+export interface SessionTimeLeft {
+  idleSeconds: number;
+  idleLeft: number;
+  maxLeft: number;
 }
 
 /** Body of every login / refresh / invite-accept response. The refresh token is an httpOnly cookie. */
@@ -68,8 +78,12 @@ export interface Session {
   staffRoles: { id: UUID; name: string; slug: string }[];
   /** Staff and platform owners: two-step status and preferred landing page (MASTER_PLAN §7.3). */
   security?: SessionSecurity;
+  /** Staff and platform team: when this sign-in ends by itself. */
+  limits?: SessionTimeLeft;
   /** Subscribers given a temporary password must choose their own before anything else. */
   mustChangePassword?: boolean;
+  /** Customers suspended for not paying: only what they owe, paying, and contacting the ISP. */
+  payOnly?: boolean;
   /** Shown once, right after the first two-step method is added during sign-in. */
   recoveryCodes?: string[];
   /** NetPort support inside an ISP console: in this tab only, never refreshed. */
@@ -267,6 +281,18 @@ export interface Plan {
   isCurrent?: boolean;
 }
 
+/** What is left to pay for the package after credit. Worked out by the server only. */
+export interface LeftToPay {
+  amount: number;
+  price: number;
+  /** Already on the account; below zero when they owe. */
+  credit: number;
+  planId: UUID | null;
+  planName: string | null;
+  /** False while the current service is still running and nothing is asked for yet. */
+  dueNow: boolean;
+}
+
 export interface Subscription {
   id: UUID;
   ispId: UUID;
@@ -281,6 +307,7 @@ export interface Subscription {
   /** Still owed on open invoices after applying credit. */
   outstandingBalance: number;
   creditBalance: number;
+  leftToPay?: LeftToPay | null;
   /** Paid plan change that starts when the current period ends. */
   scheduledChange: { plan: Plan; effectiveAt: ISODate } | null;
   /** While paused the days left are frozen; they come back on resume. */
@@ -299,6 +326,12 @@ export interface PlanChangeQuote {
   credit?: number;
   /** Amount to pay before vouchers and account credit. */
   amount: number;
+  /** Money off from an offer or voucher. */
+  discount?: number;
+  /** What the payment prompt asks for, after credit and older debts. */
+  toPay?: number;
+  /** The same for a payment made outside the app, where no voucher or new offer applies. */
+  toPayOutside?: number;
   period?: Validity | null;
   periodDays: number;
   effectiveAt: ISODate;
@@ -362,6 +395,7 @@ export interface PaymentInstructions {
   accountNumber: string;
   amountDue: number;
   creditBalance: number;
+  leftToPay?: LeftToPay | null;
   mpesa: {
     /** paystack: prompts only, there is no number to pay to manually. */
     type: "paybill" | "till" | "paystack";

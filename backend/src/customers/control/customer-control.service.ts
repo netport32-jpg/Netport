@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { and, desc, eq, gt, inArray, isNull, lt, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
 import { DatabaseService, type Tx } from '../../database/database.service';
 import {
   approvalRequests,
@@ -12,6 +12,7 @@ import {
   staffRoles,
   subscriptions,
   tenants,
+  type ApprovalKind,
   type ExtensionReason,
 } from '../../database/schema';
 import { decryptSecret, encryptSecret } from '../../common/crypto';
@@ -23,10 +24,9 @@ import { AccessQueueService } from '../../network/access-queue.service';
 import { CredentialsService } from '../../network/credentials/credentials.service';
 import { HubClient } from '../../network/hub.client';
 import { ACTIVE_CUSTOMER, staffMustLift } from '../../billing/suspension';
+import { APPROVAL_TTL_HOURS, CreditService } from './credit.service';
 import { describeDuration, extendLimitSeconds, planExtension, type ExtendInput } from './extensions';
 
-/** Requests above someone's limit wait this long for a second person. */
-const APPROVAL_TTL_HOURS = 72;
 /** A RADIUS session with no accounting update for this long is treated as gone. */
 const LIVE_WINDOW = sql`interval '15 minutes'`;
 
@@ -50,6 +50,7 @@ export class CustomerControlService {
     private readonly credentials: CredentialsService,
     private readonly auth: AuthService,
     private readonly hub: HubClient,
+    private readonly credits: CreditService,
   ) {}
 
   // ----------------------------------------------------------------- extend service
@@ -185,13 +186,24 @@ export class CustomerControlService {
 
   // ----------------------------------------------------------------- approvals
 
-  async listApprovals(status: 'requested' | 'all' = 'requested') {
+  /** More time needs customers.extend; credit needs payments.approve, as giving it does. */
+  private kindsFor(staff: StaffPrincipal): ApprovalKind[] {
+    return [...(staff.permissions.has('customers.extend') ? (['extend'] as const) : []), ...(staff.permissions.has('payments.approve') ? (['credit'] as const) : [])];
+  }
+
+  /** Which kind a request is, if this person may decide on that kind. */
+  private async kindOf(staff: StaffPrincipal, id: string): Promise<ApprovalKind> {
+    const [a] = await this.db.tx((tx) => tx.select({ kind: approvalRequests.kind }).from(approvalRequests).where(eq(approvalRequests.id, id)));
+    if (!a) throw notFound('Approval request', 'APPROVAL_NOT_FOUND');
+    if (!this.kindsFor(staff).includes(a.kind)) throw forbidden(`Missing permission: ${a.kind === 'credit' ? 'payments.approve' : 'customers.extend'}`, 'MISSING_PERMISSION');
+    return a.kind;
+  }
+
+  async listApprovals(staff: StaffPrincipal, status: 'requested' | 'all' = 'requested') {
+    const kinds = this.kindsFor(staff);
+    // Expired here: cheap, and nothing else depends on the exact moment.
+    for (const l of await this.db.tx((tx) => this.credits.expire(tx))) await this.audit.record(l);
     return this.db.tx(async (tx) => {
-      // Expire stale ones lazily: cheap, and nothing else depends on the exact moment.
-      await tx
-        .update(approvalRequests)
-        .set({ status: 'expired' })
-        .where(and(eq(approvalRequests.status, 'requested'), lt(approvalRequests.expiresAt, new Date())));
       const rows = await tx
         .select({
           a: approvalRequests,
@@ -202,7 +214,7 @@ export class CustomerControlService {
         })
         .from(approvalRequests)
         .leftJoin(customers, eq(customers.id, approvalRequests.customerId))
-        .where(status === 'requested' ? eq(approvalRequests.status, 'requested') : undefined)
+        .where(and(inArray(approvalRequests.kind, kinds), status === 'requested' ? eq(approvalRequests.status, 'requested') : undefined))
         .orderBy(desc(approvalRequests.createdAt))
         .limit(100);
       return rows.map((r) => ({
@@ -212,8 +224,10 @@ export class CustomerControlService {
         customerId: r.a.customerId,
         customerName: r.customerName,
         accountNumber: r.accountNumber,
-        seconds: r.a.magnitude,
-        duration: describeDuration(r.a.magnitude),
+        seconds: r.a.kind === 'extend' ? r.a.magnitude : 0,
+        duration: r.a.kind === 'extend' ? describeDuration(r.a.magnitude) : '',
+        /** Credit only: shillings to add, or below zero to take off. */
+        amountKes: r.a.kind === 'credit' ? (r.a.payload.creditKes as number) : null,
         reason: r.a.reason,
         note: (r.a.payload.note as string | null) ?? null,
         requestedById: r.a.requestedById,
@@ -228,6 +242,7 @@ export class CustomerControlService {
   }
 
   async decide(staff: StaffPrincipal, id: string, approve: boolean, note?: string) {
+    if ((await this.kindOf(staff, id)) === 'credit') return this.credits.decide(staff, id, approve, note);
     return this.db.tx(async (tx) => {
       const [a] = await tx.select().from(approvalRequests).where(eq(approvalRequests.id, id)).for('update');
       if (!a) throw notFound('Approval request', 'APPROVAL_NOT_FOUND');
@@ -259,14 +274,16 @@ export class CustomerControlService {
   }
 
   async cancelApproval(staff: StaffPrincipal, id: string) {
+    await this.kindOf(staff, id);
     const [row] = await this.db.tx((tx) =>
       tx
         .update(approvalRequests)
         .set({ status: 'cancelled', decidedById: staff.id, decidedAt: new Date() })
         .where(and(eq(approvalRequests.id, id), eq(approvalRequests.status, 'requested'), eq(approvalRequests.requestedById, staff.id)))
-        .returning({ id: approvalRequests.id }),
+        .returning(),
     );
     if (!row) throw notFound('Your pending request', 'APPROVAL_NOT_FOUND');
+    await this.audit.record(this.credits.ended(row, 'cancelled'));
     return { status: 'cancelled' as const };
   }
 
@@ -338,7 +355,7 @@ export class CustomerControlService {
     }
     const r = await this.auth.issueSubscriberTemporaryPassword({ tenantId: staff.tenantId, tenantName: c.tenantName, customerId: c.id, phone: c.phone });
     await this.audit.record({ action: 'customer.temporary_password', targetType: 'customer', targetId: c.id, metadata: { smsSent: r.sent } });
-    if (!r.sent) throw unprocessable('SMS_NOT_SENT', 'The password was changed but the SMS could not be sent (check SMS credits). Send a reset link instead.');
+    if (!r.sent) throw unprocessable('SMS_NOT_SENT', 'The password was changed but the SMS could not be sent (check your message balance). Send a reset link instead.');
     return { sent: true, channel: 'sms' as const };
   }
 

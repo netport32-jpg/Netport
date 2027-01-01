@@ -11,6 +11,11 @@ import { PaymentLedger } from './payment-ledger.service';
 import { PaymentHooks } from './payment-hooks';
 import { PaymentsProcessor } from './payments.processor';
 import { StatementImportService } from './statement-import.service';
+import { StatementUndoService } from './statement-undo.service';
+import { StatementDifferencesService } from './statement-differences.service';
+import { StatementsController } from './statements.controller';
+import { MissedPaymentsService } from './mpesa/missed-payments.service';
+import { MissedPaymentsController } from './mpesa/missed-payments.controller';
 import { ReversalsService } from './reversals.service';
 import { PaymentMatching } from './payment-matching.service';
 import { PaymentDecisionsService } from './payment-decisions.service';
@@ -25,14 +30,17 @@ import { PayMethodsService } from './pay-methods.service';
 
 @Global()
 @Module({
-  // Static paths (routes, collections) must register before PaymentsController's GET :id.
-  controllers: [PaymentRoutesController, GatewaysController, PaymentsController, MpesaWebhooksController, PaystackWebhooksController],
+  // Static paths (routes, collections, statements, missed) must register before PaymentsController's GET :id.
+  controllers: [PaymentRoutesController, StatementsController, MissedPaymentsController, GatewaysController, PaymentsController, MpesaWebhooksController, PaystackWebhooksController],
   providers: [
     PaymentsService,
     PaymentLedger,
     PaymentHooks,
     PaymentsProcessor,
     StatementImportService,
+    StatementUndoService,
+    StatementDifferencesService,
+    MissedPaymentsService,
     ReversalsService,
     PaymentMatching,
     PaymentDecisionsService,
@@ -46,6 +54,6 @@ import { PayMethodsService } from './pay-methods.service';
     { provide: PaystackClient, useFactory: () => (env.PAYSTACK_DRIVER === 'mock' ? new MockPaystackClient() : new HttpPaystackClient()) },
     { provide: DarajaClient, useFactory: () => (env.MPESA_DRIVER === 'mock' ? new MockDarajaClient() : new HttpDarajaClient()) },
   ],
-  exports: [GatewaysService, PayMethodsService, PaymentRoutingService, PaystackClient, PaymentsService, PaymentLedger, PaymentHooks, PaymentsProcessor, DarajaService, DarajaClient, MpesaCallbacksService],
+  exports: [GatewaysService, PayMethodsService, PaymentRoutingService, PaystackClient, PaymentsService, PaymentLedger, PaymentHooks, PaymentsProcessor, ReversalsService, DarajaService, DarajaClient, MpesaCallbacksService],
 })
 export class PaymentsModule {}

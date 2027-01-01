@@ -118,7 +118,7 @@ export default function PlatformBillingPage() {
   const approveClaim = useMutation({
     mutationFn: (id: string) => platformApi.approvePlatformPayment(id),
     onSuccess: () => {
-      toast({ title: "Payment approved", description: "Tenant activated / SMS credited." });
+      toast({ title: "Payment approved", description: "ISP activated, or its balance topped up." });
       qc.invalidateQueries({ queryKey: ["plat"] });
     },
     onError: fail("Approve failed"),

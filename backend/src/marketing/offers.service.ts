@@ -9,6 +9,7 @@ import {
   type CampaignOfferRules,
 } from '../database/schema';
 import { MessagingService } from '../messaging/messaging.service';
+import { claimOffers, forgetOldOffers, offeredToday, releaseOffer } from './offer-limit';
 import {
   isValidOfferRules,
   matchesOfferAudience,
@@ -25,8 +26,6 @@ export type EligibleOffer = OfferQuote & { title: string; description: string };
  */
 /** Customers read at a time; every page is read, however many customers the ISP has. */
 const PAGE = 1_000;
-/** Start of today in Kenya. */
-const TODAY = sql`(date_trunc('day', now() at time zone 'Africa/Nairobi') at time zone 'Africa/Nairobi')`;
 
 /** The offer in words, before a price is known: quoted against its own value, or "KES 200 off" would read "KES 0 off". */
 const offerLabel = (rules: CampaignOfferRules, campaignId: string) => quoteOffer(rules.offerValue, rules, campaignId).label;
@@ -137,6 +136,7 @@ export class OffersService {
    */
   async notifyEligible(tenantId: string): Promise<number> {
     let sent = 0;
+    await this.db.withTenant(tenantId, (tx) => forgetOldOffers(tx));
     const live = await this.db.withTenant(tenantId, (tx) =>
       tx
         .select()
@@ -175,7 +175,7 @@ export class OffersService {
                 eq(customers.marketingConsent, true),
                 gt(customers.id, after),
                 sql`not exists (select 1 from ${campaignEvents} e where e.campaign_id = ${camp.id} and e.customer_id = ${customers.id} and e.event = 'offer_notified')`,
-                sql`${customers.id} not in (select e.customer_id from ${campaignEvents} e where e.tenant_id = ${tenantId} and e.customer_id is not null and e.event = 'offer_notified' and e.created_at >= ${TODAY})`,
+                sql`not ${offeredToday(tenantId, customers.id)}`,
               ),
             )
             .orderBy(asc(customers.id))
@@ -198,10 +198,12 @@ export class OffersService {
               smsTo: r.phone,
             })
             .catch((err) => {
+              // It may have gone out before the error, so the day stays taken.
               this.logger.error({ err, campaignId: camp.id, customerId: r.id }, 'Offer notify failed');
-              return false;
+              return null;
             });
           if (told) sent++;
+          else if (told === false) await this.db.withTenant(tenantId, (tx) => releaseOffer(tx, tenantId, r.id, camp.id));
         }
         if (recipients.length < PAGE) break;
         after = recipients[recipients.length - 1].id;
@@ -213,14 +215,10 @@ export class OffersService {
   /** Books one offer message for this customer: once per campaign, one a day, also with two workers. */
   private claim(tenantId: string, campaignId: string, customerId: string): Promise<boolean> {
     return this.db.withTenant(tenantId, async (tx) => {
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`offer-notify:${customerId}`}))`);
-      const [today] = await tx
-        .select({ id: campaignEvents.id })
-        .from(campaignEvents)
-        .where(and(eq(campaignEvents.tenantId, tenantId), eq(campaignEvents.customerId, customerId), eq(campaignEvents.event, 'offer_notified'), sql`${campaignEvents.createdAt} >= ${TODAY}`))
-        .limit(1);
-      if (today) return false;
+      if (!(await claimOffers(tx, tenantId, [customerId], { source: 'campaign', sourceId: campaignId })).size) return false;
       const rows = await tx.insert(campaignEvents).values({ tenantId, campaignId, customerId, event: 'offer_notified' }).onConflictDoNothing().returning({ id: campaignEvents.id });
+      // Another worker told them about this same offer before today.
+      if (!rows.length) await releaseOffer(tx, tenantId, customerId, campaignId);
       return rows.length > 0;
     });
   }

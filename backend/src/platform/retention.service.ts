@@ -62,6 +62,15 @@ export class RetentionService {
       }
       removed[rule.table] = total;
     }
+    // The record that a message was sent stays; what it said does not.
+    for (let n = BATCH, total = 0; n === BATCH; removed.message_texts = total) {
+      n = await this.db.asMaintenance(async (tx) => {
+        const res = await tx.execute(sql`update message_delivery_logs set body_enc = null where id in (
+          select id from message_delivery_logs where body_enc is not null and created_at < now() - interval '90 days' limit ${BATCH})`);
+        return res.rowCount ?? 0;
+      });
+      total += n;
+    }
     this.logger.log(removed, 'Removed expired rows');
     return removed;
   }

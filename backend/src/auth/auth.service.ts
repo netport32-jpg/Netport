@@ -11,6 +11,7 @@ import {
   staffUsers,
   tenants,
   tenantSettings,
+  type SuspensionReason,
   type TenantAuthSettings,
 } from '../database/schema';
 import { randomBytes } from 'node:crypto';
@@ -21,6 +22,7 @@ import { MessagingService } from '../messaging/messaging.service';
 import { AuditService } from '../audit/audit.service';
 import type { PublicTenant } from '../tenancy/tenant-resolver.service';
 import { hashPassword, verifyPassword } from './passwords';
+import { BLOCKED_MESSAGE, signInAccess } from './pay-only.rules';
 import { SessionService, type IssuedSession } from './session.service';
 import { OtpService, otpInvalid, steadyAnswer } from './otp.service';
 import { MAX_WORKSPACES, SignInService, type SignInOutcome } from './sign-in.service';
@@ -48,6 +50,7 @@ type CustomerAuthRow = {
   email: string | null;
   fullName: string;
   status: string;
+  suspensionReason: SuspensionReason | null;
   passwordHash: string | null;
   failedLoginCount: number;
   lockedUntil: Date | null;
@@ -138,7 +141,7 @@ export class AuthService {
       }
       throw unauthorized('Incorrect account or password', 'INVALID_CREDENTIALS');
     }
-    if (customer.status === 'suspended') throw forbidden('Your account is suspended', 'ACCOUNT_SUSPENDED');
+    if (signInAccess(customer) === 'blocked') throw forbidden(BLOCKED_MESSAGE, 'ACCOUNT_SUSPENDED');
     if (!customer.passwordHash || !customer.passwordSetAt) {
       throw forbidden('Set a password using the link from your provider before signing in', 'PASSWORD_NOT_SET');
     }
@@ -222,6 +225,12 @@ export class AuthService {
       .where(and(eq(authTokens.principalId, principalId), inArray(authTokens.purpose, ['password_reset', 'password_set']), isNull(authTokens.usedAt)));
   }
 
+  /** Only for the holder of a working link. Undoes the whole transaction, so the link works again once the suspension is lifted. */
+  private async refuseBlocked(tx: Tx, customerId: string): Promise<void> {
+    const [c] = await tx.select({ status: customers.status, suspensionReason: customers.suspensionReason }).from(customers).where(and(eq(customers.id, customerId), isNull(customers.deletedAt)));
+    if (c && signInAccess(c) === 'blocked') throw forbidden(BLOCKED_MESSAGE, 'ACCOUNT_SUSPENDED');
+  }
+
   /** Consume a password_set token (first-time / imported customers) and issue a session. */
   async setSubscriberPassword(token: string, password: string): Promise<IssuedSession> {
     const passwordHash = await hashPassword(password);
@@ -240,6 +249,7 @@ export class AuthService {
         )
         .returning();
       if (!t) throw badRequest('TOKEN_INVALID', 'This set-password link is invalid or has expired');
+      await this.refuseBlocked(tx, t.principalId);
       await this.voidPasswordLinks(tx, t.principalId);
       const [c] = await tx
         .update(customers)
@@ -250,7 +260,7 @@ export class AuthService {
           failedLoginCount: 0,
           lockedUntil: null,
         })
-        .where(and(eq(customers.id, t.principalId), isNull(customers.deletedAt), ne(customers.status, 'suspended')))
+        .where(and(eq(customers.id, t.principalId), isNull(customers.deletedAt)))
         .returning({ id: customers.id });
       if (!c) throw badRequest('TOKEN_INVALID', 'This set-password link is invalid or has expired');
       return t;
@@ -396,14 +406,17 @@ export class AuthService {
     const auth = await this.loadAuthSettings(tenant.id);
     if (!auth.otpLogin) throw forbidden('One-time code login is disabled for this provider', 'OTP_LOGIN_DISABLED');
 
-    const customerId = await this.db.withTenant(tenant.id, async (tx): Promise<{ id: string } | null> => {
+    const found = await this.db.withTenant(tenant.id, async (tx): Promise<{ id: string; blocked: boolean } | null> => {
       const customer = await this.findCustomerByIdentifier(tx, tenant.id, identifier.trim(), auth);
       if (!customer || !(await this.otp.consume(tx, customer.id, code))) return null;
+      // Said after this transaction, so that the code stays used.
+      if (signInAccess(customer) === 'blocked') return { id: customer.id, blocked: true };
       await tx.update(customers).set({ lastLoginAt: new Date() }).where(eq(customers.id, customer.id));
-      return { id: customer.id };
+      return { id: customer.id, blocked: false };
     });
-    if (!customerId) throw otpInvalid();
-    return this.sessions.issue('subscriber', customerId.id, tenant.id);
+    if (!found) throw otpInvalid();
+    if (found.blocked) throw forbidden(BLOCKED_MESSAGE, 'ACCOUNT_SUSPENDED');
+    return this.sessions.issue('subscriber', found.id, tenant.id);
   }
 
   private async findCustomerByIdentifier(
@@ -430,6 +443,7 @@ export class AuthService {
         email: customers.email,
         fullName: customers.fullName,
         status: customers.status,
+        suspensionReason: customers.suspensionReason,
         passwordHash: customers.passwordHash,
         failedLoginCount: customers.failedLoginCount,
         lockedUntil: customers.lockedUntil,
@@ -789,6 +803,7 @@ export class AuthService {
       } else if (row.principalType === 'platform_owner') {
         await tx.update(platformUsers).set({ passwordHash, failedLoginCount: 0, lockedUntil: null }).where(eq(platformUsers.id, row.principalId));
       } else if (row.principalType === 'subscriber') {
+        await this.refuseBlocked(tx, row.principalId);
         await tx
           .update(customers)
           .set({

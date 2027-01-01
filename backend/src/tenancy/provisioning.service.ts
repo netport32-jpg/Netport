@@ -92,7 +92,7 @@ export class ProvisioningService {
         accountPrefix: accountPrefixFor(input.slug),
         notificationPrefs: DEFAULT_NOTIFICATION_PREFS,
       });
-      await tx.insert(tenantMessageBalances).values({ tenantId, balanceSegments: 0 });
+      await tx.insert(tenantMessageBalances).values({ tenantId });
 
       const roleIds = await this.createPresetRoles(tx, tenantId);
 

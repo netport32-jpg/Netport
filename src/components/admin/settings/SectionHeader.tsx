@@ -12,7 +12,7 @@ export function SectionHeader({
 }) {
   return (
     <div className="mb-1 flex items-start gap-3">
-      <div className="grid h-9 w-9 place-items-center rounded-lg bg-primary-soft text-primary">
+      <div className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-primary-soft text-primary">
         <Icon className="h-4 w-4" />
       </div>
       <div>

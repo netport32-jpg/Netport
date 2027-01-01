@@ -6,7 +6,7 @@ How NetPort sends SMS, email, in-app notices, and conditional offers for ISP ten
 
 | Channel | Who owns it | Pilot behaviour |
 | --- | --- | --- |
-| **SMS** | **Platform Africa's Talking** (default) | Metered per tenant / segment; optional branded `sms_sender_id`. BYO AT key is Advanced-only (collapsed in Settings) — prefer platform for pilot simplicity |
+| **SMS** | **NetPort's line** (default), or the ISP's own gateway | NetPort's providers (Platform, *SMS and credits*: Texin, TalkSasa and others, cheapest first) with Africa's Talking from the environment as the last resort. Paid from the ISP's message balance. An ISP can add its own providers under Messages, Settings; NetPort's line is then the fallback, if the ISP allows it |
 | **Email** | **Platform only** (not Africa’s Talking) | `EMAIL_PROVIDER=smtp` + `SMTP_*`, or `EMAIL_PROVIDER=resend` + `RESEND_API_KEY`; both with `EMAIL_FROM`. See [Email](#email). Local/dev may use `console` (logs only). **Production forbids console** — see [DEPLOYMENT.md](./DEPLOYMENT.md) |
 | **WhatsApp** | ISP's own number, optional | Support number in branding opens deep links. With *Connect WhatsApp* (S9) chats arrive in the Inbox and the assistant can answer, within Meta's 24-hour window. Templates are not built |
 | **In-app** | Always on | Subscriber inbox; controlled by `notification_prefs.enableInApp` for automated events |
@@ -16,9 +16,9 @@ How NetPort sends SMS, email, in-app notices, and conditional offers for ISP ten
 - **Email = SMTP or Resend's API.** Africa’s Talking is **SMS only**. Do not put AT credentials in `SMTP_*`.
 - **Local:** `EMAIL_PROVIDER=console` prints messages to API logs (no delivery).
 - **Production:** `EMAIL_PROVIDER=smtp` with a real mail server, or `EMAIL_PROVIDER=resend`. Set `EMAIL_FROM` to a verified domain.
-- **Flows that send email** (does **not** debit ISP SMS credits):
+- **Flows that send email** (does **not** use the ISP's message balance):
   - Staff invite + email verify + staff password reset
-  - Subscriber password reset **when the matched customer has an email** (else SMS set-password link, which does debit credits)
+  - Subscriber password reset **when the matched customer has an email** (else SMS set-password link, which does use the balance)
   - Ops / security / STK spike alerts (`ALERT_EMAIL_TO`)
   - Platform dunning / low-balance notices to the ISP owner
 - **Flows that send SMS** (AT): marketing/broadcasts, lifecycle renewals/suspend/tickets, OTP login, SMS password reset, optional `ALERT_SMS_TO`.
@@ -57,7 +57,7 @@ Held mail (`waiting` in the delivery log) goes out in the first 20 minutes of th
 
 ### Moving to Resend (live since 31 December 2026)
 
-Steps 1 to 5 are done, and a real password link passed SPF, DKIM and DMARC. Still open in step 6: the test with an address that bounces. The `SMTP_*` settings stay for now as the way back.
+Steps 1 to 5 are done, and a real password link passed SPF, DKIM and DMARC. The test in step 6 with an address that bounces passed on 31 December 2026. The `SMTP_*` settings stay for now as the way back.
 
 1. **Account.** Create a Resend account and add the domain `mail.netport.co.ke`. Leave open and click tracking off.
 2. **DNS** for netport.co.ke. Copy the exact names and values from Resend; they can differ from this list.
@@ -83,37 +83,47 @@ Steps 1 to 5 are done, and a real password link passed SPF, DKIM and DMARC. Stil
 
 Back to the old way: set `EMAIL_PROVIDER=smtp` and the old `EMAIL_FROM`. Keep the `SMTP_*` settings until Resend has worked for a while.
 
-## SMS billing (prepaid segments)
+## SMS billing: the message balance
 
-Platform buys Africa’s Talking wholesale; each ISP holds a **prepaid segment balance** (`tenant_message_balances` + append-only `tenant_message_ledger`). Debit **before** enqueue/send.
+NetPort buys SMS in bulk and sells them to ISPs. Each ISP has a balance **in money** (`tenant_message_balances.balance_cents`, whole cents of KES) and a list of every amount in and out (`tenant_message_ledger`, never changed).
 
-| Billable (debit ISP wallet) | Not debited |
+| Paid from the balance | Free for the ISP |
 | --- | --- |
-| Marketing / broadcasts | In-app notifications |
-| Lifecycle SMS (renewal, suspend, tickets) | Staff invite / verify / password-reset **email** |
-| OTP login SMS + SMS password reset | Platform dunning email/SMS to ISP owner (`platformPaid`) |
+| Broadcasts and offers | In-app notices and email |
+| Notices (renewal, receipt, suspension, tickets, outages) | SMS to the ISP's own staff (class `staff`) |
+| Sign-in codes and SMS password resets | NetPort's own messages to the ISP (`platformPaid`) |
+| | Anything the ISP's own gateway carries |
 
-- **1 segment ≈ 160 GSM-7 characters** (UCS-2 / emoji ≈ 70 chars per segment; long templates can be 2–3 segments). Counter: `sms-segments.ts`.
-- Default price **KES 1 / segment** (platform can override per tenant). AT list ≈ KES 0.80 — markup keeps OTP + renewals from erasing SaaS margin.
-- **Fail closed** for marketing/broadcasts at 0 credits (`INSUFFICIENT_SMS_CREDITS`). **OTP / SMS reset** soft-fails unpaid (generic auth response; delivery log `skipped_unpaid`).
-- New tenants: `enableSmsRenewals = false` until the wallet is funded.
-- BYO AT key: delivery logged, **no** platform debit.
-- Low balance: email owner (+ `ALERT_EMAIL_TO` / alerts module); admin banner.
-- Every SMS/email attempt → `message_delivery_logs` (status, segments, provider id, error).
+- **Price.** One SMS part is up to 160 characters (70 with emoji or other special letters; longer texts are 153 / 67 a part). Parts × the ISP's price (default KES 0.60, set per ISP on the platform) is taken **before** the send and kept on the row.
+- **Top-up.** From KES 50. Extra money: 3% from KES 1,000, 6% from 5,000, 10% from 10,000. Added in the same transaction that confirms the payment, once (`platform_payments.credit_cents`).
+- **Too little money.** The message is not sent (`skipped_unpaid`, "Not sent (no balance)"); a broadcast is refused as a whole (`INSUFFICIENT_SMS_CREDITS`). Codes and password resets may take the balance to **-KES 20** (`AUTH_OVERDRAFT_CENTS`); the next top-up repays it.
+- **Refund.** When every provider refuses, the exact charge comes back once (a unique index guards it). Accepted but not delivered is not refunded: the provider charges for it.
+- **No answer.** A timeout or a broken connection can mean that the SMS was sent. Then NetPort stops, keeps the charge and shows "Not sure"; it never sends the same message again by itself. Only codes go on to the next provider, because somebody is waiting.
+- **Warnings.** Each ISP sets a first level and an optional urgent one in KES (`messages.wallet`, `GET`/`PATCH /messaging/warnings`; default KES 60 and half of it). One warning per level and one when not even one more SMS can be paid: an email to the owner and the chosen staff, an optional SMS from the balance, a notice in the console for everyone who can top up, and an alert to NetPort. `warned_stage` is claimed under the row lock, so many sends at once warn once; a top-up above a level arms it again, a refund does not. The `message-balances` job (every 15 minutes) sends what failed. An ISP whose own gateways send everything and never bought a balance is not warned.
+- **Bulk sends.** The compose screen says when a send would leave the balance at or below a level. Broadcasts, outage messages sent by staff, "remind all", compensation SMS and sending again are refused as a whole when the balance cannot pay for all.
+- **NetPort's own stock.** Checked every hour. Platform, SMS and credits: a level per provider, a warning when it is below, and another when a provider has not said what is left for a day.
 
-Admin: **Billing** (buy SMS credits via platform Till/bank claim or STK) and **Settings → Messaging** (balance, ledger). Platform: **Receiving** (Till/bank + KES/segment) + **SMS credits** (manual grant) + Billing claims. See [SAAS_BILLING.md](./SAAS_BILLING.md) and [PRICING_UNIT_ECONOMICS.md](./PRICING_UNIT_ECONOMICS.md).
+### From SMS to money (release 0054)
 
-**Auth integration:** `MessagingService.sendAuthSms` / `MessagingCreditsService.tryDebitForAuthSms` for OTP and SMS password reset.
+Migration `0054` turns each balance into money at that ISP's own price, rounded up. `balance_segments` stays and is kept in step, so the previous version still works while the release goes out and after a rollback. What that version adds or takes after the migration is the difference `balance_segments - converted_segments`; the new version counts it once, under the row lock, as a `conversion` row. Compare before and after the release (reads only):
 
-## Why not a per-ISP SMS gateway in v1
+```
+node dist/cli/message-balances.js
+```
 
-ISPs sometimes ask to “bring their own SMS provider with webhooks”. We defer that because:
+Before the release the built file is not on the server yet: run the same query from a computer with the new build and read access to the database.
 
-1. **Complexity** — every provider has different auth, DLRs, rate limits, and payload shapes; multi-provider webhook hell slows the pilot.
-2. **Deliverability** — shared AT reputation + registered sender IDs is more predictable than dozens of unvetted SMPP/HTTP gateways.
-3. **Fraud / pumping** — platform metering + one AT account makes cost spikes and OTP abuse visible; arbitrary BYO endpoints hide spend and invite callback spoofing.
+### Messages page
 
-Later we can add more AT-style adapters. WhatsApp support chat is live (S9); WhatsApp templates for notifications are not built.
+`/admin/messages` (`messages.view`): every message with its result, the reason in plain words, a CSV with masked numbers. `messages.resend` sends again, `messages.wallet` sees and tops up the balance, `messages.gateways` changes gateways, sender name and low balance level.
+
+- **Texts** are kept encrypted for 90 days, only for kinds listed in `messaging/kept-text.ts`, and never for codes, passwords and texts with a private link. They go when the customer is erased.
+- **Sending again** goes to the customer's phone as it is now, once per message however often it is pressed, never for something delivered, and offers only with consent. Night hours are not checked: a person pressed the button.
+- **Whether it arrived.** ISP gateways report to their own address. Texin is asked after 2, 10 and 60 minutes (`/api/check_status`); its documentation names only the status `sent`, so other words count as "Sent" except a plain `delivered`, `failed` or `undelivered`. For NetPort's Africa's Talking account set the delivery report address to `{API_PUBLIC_URL}/webhooks/sms/platform/{SMS_INBOUND_TOKEN}/dlr`. TalkSasa's documentation needs a login, so its messages stay "Sent".
+
+### NetPort's stock
+
+Platform, *SMS and credits* shows the SMS left at providers that can be asked (Texin), what ISPs paid for and did not use, and a warning when the stock may not cover it. Checked every hour; the owner gets one alert (only when every provider in use tells what is left).
 
 ## Message templates
 
@@ -155,6 +165,7 @@ Evaluation:
 
 - Pay sheet / `ensureInvoiceForPlan` attaches the best live offer to the invoice (`campaign_id`, `offer_extra_days`, discount).
 - Daily billing-cycle job notifies once per offer per customer (`campaign_events.offer_notified`, idempotent).
+- At most one offer a day per customer (Kenya time), across campaigns and bulk messages: the unique row in `offer_sends` holds the limit. Bulk messages carry `kind`: `offer` (consent and the daily limit apply) or `notice` (neither applies). Without `kind`, type `promo` is an offer and every other type a notice.
 - Voucher stacking: default **no stack** for money offers (voucher wins); `extra_days` still applies; `stackWithVoucher: true` sums discounts capped at subtotal.
 
 Example: “Customer service week — pay before due, get +5 days or KES 400 off” → two campaigns (or one with the chosen type) with `expiring_in_days` + window.
@@ -175,9 +186,7 @@ Broadcasts never claim “sent” without a sender. If SMS was requested but no 
 ## Phase 2 (not built)
 
 - WhatsApp Cloud API utility/auth templates  
-- Multi-provider SMS webhooks / arbitrary BYO gateways  
-- M-Pesa STK auto top-up for SMS credits (manual platform credit in v1)  
-- DLR / delivery-report reconciliation UI  
+- Automatic top-up when the message balance is low  
 
 ## Slow providers
 

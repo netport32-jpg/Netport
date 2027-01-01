@@ -6,6 +6,7 @@ import { zBody, zPhone } from '../common/zod.pipe';
 import { env } from '../config/env';
 import { DatabaseService } from '../database/database.service';
 import { PlatformSmsService } from '../messaging/gateways/platform-sms.service';
+import { SmsStockService } from './sms-stock.service';
 
 const gatewayBody = z
   .object({
@@ -33,6 +34,7 @@ export class PlatformResaleController {
   constructor(
     private readonly sms: PlatformSmsService,
     private readonly db: DatabaseService,
+    private readonly stock: SmsStockService,
   ) {}
 
   @Get('sms-providers')
@@ -63,6 +65,23 @@ export class PlatformResaleController {
     return this.sms.test(id, b.to);
   }
 
+  /** SMS left at NetPort's providers against what ISPs paid for and did not use yet. */
+  @Get('sms-stock')
+  smsStock() {
+    return this.stock.overview();
+  }
+
+  @Post('sms-stock/refresh')
+  refreshStock() {
+    return this.stock.refresh();
+  }
+
+  @Audit('platform.sms_stock_level', 'platform_sms_gateway')
+  @Put('sms-stock/:id/level')
+  stockLevel(@Param('id', ParseUUIDPipe) id: string, @Body(zBody(z.object({ lowSms: z.number().int().min(1).max(10_000_000).nullable() }).strict())) b: { lowSms: number | null }) {
+    return this.stock.setLevel(id, b.lowSms);
+  }
+
   /** Revenue, cost and profit on resold SMS and assistant credits, overall and per ISP. */
   @Get('profit')
   async profit(@Query(zBody(range)) q: { days: number }) {
@@ -72,8 +91,8 @@ export class PlatformResaleController {
       const sms = await tx.execute<{ tenant_id: string; name: string; segments: number; revenue: number; refunds: number; cost: number }>(sql`
         with l as (
           select tenant_id,
-                 sum(segments) filter (where direction = 'debit' and reason <> 'adjustment')::int as segments,
-                 coalesce(sum(kes_amount) filter (where direction = 'debit' and reason <> 'adjustment'), 0)::float8 as revenue,
+                 (coalesce(sum(segments) filter (where direction = 'debit' and reason not in ('adjustment', 'conversion')), 0) - coalesce(sum(segments) filter (where reason = 'refund'), 0))::int as segments,
+                 coalesce(sum(kes_amount) filter (where direction = 'debit' and reason not in ('adjustment', 'conversion')), 0)::float8 as revenue,
                  coalesce(sum(kes_amount) filter (where direction = 'credit' and reason = 'refund'), 0)::float8 as refunds
           from tenant_message_ledger where created_at >= ${since} group by tenant_id
         ), d as (

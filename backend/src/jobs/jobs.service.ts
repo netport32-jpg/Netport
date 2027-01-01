@@ -1,5 +1,5 @@
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
-import { and, desc, eq, gte, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, ne, or, sql, type SQL } from 'drizzle-orm';
 import { AuditService } from '../audit/audit.service';
 import { badRequest, conflict, forbidden, notFound, unprocessable } from '../common/errors';
 import { nextTenantNumber } from '../common/numbering';
@@ -16,6 +16,8 @@ import {
   OPEN_JOB_STATUSES,
   radiusSessions,
   sites,
+  staffRoleAssignments,
+  staffRolePermissions,
   staffUsers,
   tenants,
   tickets,
@@ -28,25 +30,34 @@ import {
 } from '../database/schema';
 import { incidentRef } from '../incidents/incident-rules';
 import { plausiblePoint } from '../common/geo';
+import { realPhone } from '../customers/deleted-phone';
 import { MAX_ACCURACY_M, seesHomes } from '../customers/customer-location.service';
 import { IncidentsService, type IncidentRow } from '../incidents/incidents.service';
 import { MessagingService } from '../messaging/messaging.service';
+import { hasLeft } from '../infrastructure/left-customers';
 import { ispName } from '../tenancy/isp-name';
 import { tenantUrl } from '../tenancy/portal-url';
 import { UploadsService } from '../uploads/uploads.service';
 import {
+  askProblem,
   canMove,
   CONFIRM_CODE_TTL_MS,
   CONFIRM_MAX_ATTEMPTS,
   confirmCodeMatches,
   defaultChecklist,
   defaultDue,
+  findClashes,
   firstName,
   hashConfirmCode,
+  isHomeVisit,
   JOB_TYPE_LABEL,
   jobRef,
+  nairobiDayOf,
+  nairobiRange,
   needsCustomerSignOff,
   newConfirmCode,
+  visitEnd,
+  visitWords,
 } from './job-rules';
 
 const MAX_PHOTOS = 12;
@@ -89,6 +100,16 @@ export type JobPatch = Partial<Pick<JobInput, 'title' | 'description' | 'priorit
 
 const can = (s: StaffPrincipal, code: string) => s.isOwner || s.permissions.has(code);
 
+const sameTime = (a: Date | null, b: Date | null) => (a?.getTime() ?? null) === (b?.getTime() ?? null);
+
+/** Staff set the time while the customer's request was waiting: that answers it. */
+const settleAsk = (j: JobRow, start: Date | null): Partial<JobRow> => (j.askedStatus === 'waiting' && start ? { askedStatus: sameTime(start, j.askedStart) ? 'accepted' : 'declined', askedReply: null } : {});
+
+const askDto = (j: JobRow) =>
+  j.askedStatus && j.askedStart
+    ? { status: j.askedStatus, start: j.askedStart.toISOString(), end: j.askedEnd?.toISOString() ?? null, note: j.askedNote, reply: j.askedReply, at: j.askedAt?.toISOString() ?? null }
+    : null;
+
 /**
  * Field jobs (§8.3): installs, repairs, surveys and outage tasks with a schedule, an assignee, a
  * checklist, materials, photos, GPS check-in and the customer's sign-off. The customer sees
@@ -101,6 +122,7 @@ const JOB_NOUN: Record<JobType, string> = {
   incident: 'outage',
   relocation: 'relocation',
   maintenance: 'maintenance',
+  collection: 'equipment collection',
 };
 
 @Injectable()
@@ -166,7 +188,8 @@ export class JobsService implements OnModuleInit {
     if (!u || u.status !== 'active') throw unprocessable('ASSIGNEE_INVALID', 'Pick an active staff member');
   }
 
-  private async notifyAssignee(tenantId: string, jobId: string) {
+  /** `change`: a later message about the same job (new time, or back to the same person) is not a repeat. */
+  private async notifyAssignee(tenantId: string, jobId: string, change?: { at: number; what: 'assigned' | 'time' }) {
     const info = await this.db.withTenant(tenantId, async (tx) => {
       const [r] = await tx
         .select({ j: jobs, name: staffUsers.fullName, phone: staffUsers.phone, email: staffUsers.email, slug: tenants.slug })
@@ -180,9 +203,10 @@ export class JobsService implements OnModuleInit {
     const { j } = info;
     const when = j.scheduledStart ? ` on ${j.scheduledStart.toLocaleString('en-KE', { timeZone: 'Africa/Nairobi', dateStyle: 'medium', timeStyle: 'short' })}` : '';
     const where = j.address ? ` at ${j.address}` : '';
-    const text = `${jobRef(j.number)} ${JOB_TYPE_LABEL[j.type]}: ${j.title}${when}${where}.`;
+    const newTime = change?.what === 'time';
+    const text = `${newTime ? 'New time: ' : ''}${jobRef(j.number)} ${JOB_TYPE_LABEL[j.type]}: ${j.title}${newTime && !when ? ', time to be agreed' : when}${where}.`;
     const link = tenantUrl(info.slug, `/admin/jobs/${j.id}`);
-    const key = `job-assign:${j.id}:${j.assigneeId}`;
+    const key = `job-assign:${j.id}:${j.assigneeId}${change ? `:${change.at}` : ''}`;
     if (info.phone) {
       await this.messaging
         .queueSms(info.phone, `${text} ${link}`, { jobId: key, tenantId, messageClass: 'staff', relatedType: 'job', relatedId: j.id })
@@ -190,8 +214,20 @@ export class JobsService implements OnModuleInit {
     }
     if (info.email)
       await this.messaging
-      .queueEmail({ to: info.email, subject: `${jobRef(j.number)} assigned to you: ${j.title}`, text: `${text}\n\nOpen the job: ${link}` }, `${key}:email`, { tenantId, messageClass: 'staff', urgent: true })
+      .queueEmail({ to: info.email, subject: `${jobRef(j.number)} ${newTime ? 'has a new time' : 'assigned to you'}: ${j.title}`, text: `${text}\n\nOpen the job: ${link}` }, `${key}:email`, { tenantId, messageClass: 'staff', urgent: true })
       .catch((err) => this.logger.error({ err, job: j.id }, 'Failed to queue job email'));
+  }
+
+  /** The technician who had the visit must not go: another person has it now, or it is cancelled. */
+  private async notifyReleased(j: JobRow, staffId: string, cancelled = false) {
+    const [to] = await this.db.withTenant(j.tenantId, (tx) => tx.select({ phone: staffUsers.phone, email: staffUsers.email }).from(staffUsers).where(eq(staffUsers.id, staffId)));
+    if (!to) return;
+    const text = `${jobRef(j.number)} ${JOB_TYPE_LABEL[j.type]}: ${j.title} ${cancelled ? 'was cancelled' : 'is no longer yours'}. You do not need to go.`;
+    const key = `job-released:${j.id}:${staffId}:${j.updatedAt.getTime()}`;
+    const about = { tenantId: j.tenantId, messageClass: 'staff' as const };
+    const failed = (err: unknown) => this.logger.error({ err, job: j.id }, 'Failed to tell the technician who lost a visit');
+    if (to.phone) await this.messaging.queueSms(to.phone, text, { ...about, jobId: key, relatedType: 'job', relatedId: j.id }).catch(failed);
+    if (to.email) await this.messaging.queueEmail({ to: to.email, subject: `${jobRef(j.number)} ${cancelled ? 'was cancelled' : 'is no longer yours'}: ${j.title}`, text }, `${key}:email`, { ...about, urgent: true }).catch(failed);
   }
 
   // ---------------------------------------------------------------- create / plan
@@ -228,7 +264,8 @@ export class JobsService implements OnModuleInit {
     }
     if (customerId) {
       const [c] = await tx.select({ address: customers.address, deletedAt: customers.deletedAt }).from(customers).where(eq(customers.id, customerId));
-      if (!c || c.deletedAt) throw notFound('Customer', 'CUSTOMER_NOT_FOUND');
+      // Collecting equipment is the one visit to somebody who has left.
+      if (!c || (c.deletedAt && input.type !== 'collection')) throw notFound('Customer', 'CUSTOMER_NOT_FOUND');
       address ??= c.address;
     }
     if (nasId && !siteId) {
@@ -273,14 +310,22 @@ export class JobsService implements OnModuleInit {
   }
 
   async update(s: StaffPrincipal, id: string, patch: JobPatch) {
-    const reassigned = await this.db.tx(async (tx) => {
+    const done = await this.db.tx(async (tx) => {
       const j = await this.load(tx, id, true);
       if (j.status === 'done' || j.status === 'cancelled') throw conflict('JOB_CLOSED', `This job is ${j.status}`);
       if (patch.assigneeId) await this.assertStaff(tx, patch.assigneeId);
       const assigneeChanged = patch.assigneeId !== undefined && patch.assigneeId !== j.assigneeId;
-      const scheduleChanged = patch.scheduledStart !== undefined || patch.scheduledEnd !== undefined;
+      const start = patch.scheduledStart !== undefined ? patch.scheduledStart : j.scheduledStart;
+      const end = patch.scheduledEnd !== undefined ? patch.scheduledEnd : j.scheduledEnd;
+      // Saving the same time again is not a change: nobody is told twice.
+      const scheduleChanged = !sameTime(start, j.scheduledStart) || !sameTime(end, j.scheduledEnd);
+      if (scheduleChanged) {
+        if (j.status === 'en_route' || j.status === 'on_site') throw conflict('JOB_UNDERWAY', 'The technician is already on the way or there. Mark the visit missed if it did not happen.');
+        if (end && !start) throw unprocessable('JOB_TIME', 'Set when the visit starts');
+        if (start && end && end <= start) throw unprocessable('JOB_TIME', 'The end must be after the start');
+      }
       const status: JobStatus = assigneeChanged && patch.assigneeId && j.status === 'open' ? 'scheduled' : assigneeChanged && !patch.assigneeId && j.status === 'scheduled' ? 'open' : j.status;
-      await tx
+      const [next] = await tx
         .update(jobs)
         .set({
           ...(patch.title !== undefined ? { title: patch.title.trim() } : {}),
@@ -291,14 +336,19 @@ export class JobsService implements OnModuleInit {
           ...(patch.scheduledEnd !== undefined ? { scheduledEnd: patch.scheduledEnd } : {}),
           ...(patch.dueAt !== undefined ? { dueAt: patch.dueAt } : {}),
           ...(assigneeChanged ? { assigneeId: patch.assigneeId } : {}),
+          ...(scheduleChanged ? settleAsk(j, start) : {}),
           status,
         })
-        .where(eq(jobs.id, id));
+        .where(eq(jobs.id, id))
+        .returning();
       if (assigneeChanged) await this.event(tx, j, 'assigned', { type: 'staff', id: s.id }, null, { from: j.assigneeId, to: patch.assigneeId });
-      if (scheduleChanged) await this.event(tx, j, 'scheduled', { type: 'staff', id: s.id }, null, { start: patch.scheduledStart ?? j.scheduledStart, end: patch.scheduledEnd ?? j.scheduledEnd });
-      return assigneeChanged && !!patch.assigneeId;
+      if (scheduleChanged) await this.event(tx, j, 'scheduled', { type: 'staff', id: s.id }, null, { start, end });
+      return { job: next, scheduleChanged, assigned: assigneeChanged && !!patch.assigneeId, lost: assigneeChanged && j.assigneeId !== s.id ? j.assigneeId : null };
     });
-    if (reassigned) await this.notifyAssignee(s.tenantId, id);
+    const at = done.job.updatedAt.getTime();
+    if (done.lost) await this.notifyReleased(done.job, done.lost);
+    if (done.assigned || (done.scheduleChanged && done.job.assigneeId)) await this.notifyAssignee(s.tenantId, id, { at, what: done.assigned ? 'assigned' : 'time' });
+    if (done.scheduleChanged && done.job.scheduledStart) await this.tellNewTime(done.job, { sms: false });
     return this.detail(id);
   }
 
@@ -306,12 +356,12 @@ export class JobsService implements OnModuleInit {
 
   async move(s: StaffPrincipal, id: string, to: JobStatus, o: { at?: GeoPoint | null; note?: string | null } = {}) {
     if (to === 'done') throw badRequest('USE_COMPLETE', 'Use complete to finish a job');
-    const { job, tellCustomer } = await this.db.tx(async (tx) => {
+    const { job, tellCustomer, lost } = await this.db.tx(async (tx) => {
       const j = await this.load(tx, id, true);
       if (to === 'cancelled') {
         if (!can(s, 'jobs.manage')) throw forbidden('Only a manager can cancel a job', 'MISSING_PERMISSION');
       } else this.assertWorker(s, j);
-      if (j.status === to) return { job: j, tellCustomer: false };
+      if (j.status === to) return { job: j, tellCustomer: false, lost: null };
       if (!canMove(j.status, to)) throw conflict('JOB_BAD_MOVE', `A job that is ${j.status.replace('_', ' ')} can't go to ${to.replace('_', ' ')}`);
       if ((to === 'en_route' || to === 'on_site') && !j.assigneeId) throw unprocessable('JOB_UNASSIGNED', 'Assign the job first');
       const now = new Date();
@@ -342,8 +392,9 @@ export class JobsService implements OnModuleInit {
           .where(and(eq(customers.id, j.customerId), or(isNull(customers.locationSource), inArray(customers.locationSource, ['install', 'customer', 'import']))));
       }
       if (to === 'cancelled') await this.tell(tx, next, (l, sp) => l.onCancelled?.(sp, next));
-      return { job: next, tellCustomer: to === 'en_route' && !!j.customerId };
+      return { job: next, tellCustomer: to === 'en_route' && !!j.customerId, lost: to === 'cancelled' && j.assigneeId !== s.id ? j.assigneeId : null };
     });
+    if (lost) await this.notifyReleased(job, lost, true);
     if (tellCustomer) await this.tellOnTheWay(job).catch((err) => this.logger.error({ err, job: id }, 'On-the-way notice failed'));
     return this.detail(id);
   }
@@ -359,12 +410,20 @@ export class JobsService implements OnModuleInit {
     await this.event(tx, j, 'status', { type: 'staff', id: s.id }, note, { from: j.status, to: 'cancelled' });
   }
 
+  /** The reason for a visit went away by itself. One already under way is left to the technician. */
+  async cancelUnneededIn(tx: Tx, id: string, note: string) {
+    const j = await this.load(tx, id, true);
+    if (j.status !== 'open' && j.status !== 'scheduled') return;
+    await tx.update(jobs).set({ status: 'cancelled', cancelledAt: new Date(), completionNotes: note }).where(eq(jobs.id, id));
+    await this.event(tx, j, 'status', { type: 'system' }, note, { from: j.status, to: 'cancelled' });
+  }
+
   /** "Peter from Kasa Net is on the way": once per job, in the app and by SMS. */
   private async tellOnTheWay(j: JobRow) {
     const info = await this.db.withTenant(j.tenantId, async (tx) => {
       const [t] = j.assigneeId ? await tx.select({ name: staffUsers.fullName }).from(staffUsers).where(eq(staffUsers.id, j.assigneeId)) : [];
       const [c] = await tx.select({ phone: customers.phone }).from(customers).where(eq(customers.id, j.customerId!));
-      return { tech: firstName(t?.name), phone: c?.phone ?? null, isp: await ispName(tx, j.tenantId) };
+      return { tech: firstName(t?.name), phone: realPhone(c?.phone), isp: await ispName(tx, j.tenantId) };
     });
     const body = `${info.tech} from ${info.isp} is on the way for your ${JOB_TYPE_LABEL[j.type].toLowerCase()} (${jobRef(j.number)}).`;
     await this.messaging.notifyCustomer({
@@ -374,7 +433,8 @@ export class JobsService implements OnModuleInit {
       title: 'Technician on the way',
       body,
       href: '/app',
-      dedupeKey: `job-otw:${j.id}`,
+      // Once per trip: after a missed visit the technician comes again.
+      dedupeKey: `job-otw:${j.id}${j.missedCount ? `:${j.missedCount}` : ''}`,
       smsTo: info.phone,
       smsBody: body,
       respectPrefs: false,
@@ -508,7 +568,7 @@ export class JobsService implements OnModuleInit {
       if (confirmedVia === 'code' && !j.customerConfirmedAt) await this.event(tx, j, 'confirmed', { type: 'staff', id: s.id }, 'Customer gave the code');
       await this.event(tx, j, 'status', { type: 'staff', id: s.id }, b.notes ?? null, { from: j.status, to: 'done' });
       // Ask the customer how the visit went; the rating counts for the technician (team performance).
-      if (j.customerId && j.type !== 'incident') {
+      if (j.customerId && j.type !== 'incident' && j.type !== 'collection') {
         await tx
           .insert(feedbackRequests)
           .values({
@@ -557,6 +617,9 @@ export class JobsService implements OnModuleInit {
         completedAt: j.completedAt?.toISOString() ?? null,
         canConfirm: j.status === 'on_site' && !j.customerConfirmedAt && needsCustomerSignOff(j.type, j.customerId),
         confirmedAt: j.customerConfirmedAt?.toISOString() ?? null,
+        missedAt: j.missedAt?.toISOString() ?? null,
+        canAskTime: isHomeVisit(j.type, j.customerId) && (j.status === 'open' || j.status === 'scheduled'),
+        asked: askDto(j),
       }));
     });
   }
@@ -575,6 +638,249 @@ export class JobsService implements OnModuleInit {
       await this.event(tx, j, 'confirmed', { type: 'customer', id: customerId }, 'Confirmed in the app');
     });
     return { confirmed: true };
+  }
+
+  /** The customer would like another time. Asking again replaces the last request; the same one twice is one. */
+  async askTime(customerId: string, id: string, b: { start: Date; end: Date; note?: string | null }) {
+    const problem = askProblem(b.start, b.end);
+    if (problem) throw unprocessable('ASK_TIME', problem);
+    await this.db.tx(async (tx) => {
+      const [j] = await tx
+        .select()
+        .from(jobs)
+        .where(and(eq(jobs.id, id), eq(jobs.customerId, customerId)))
+        .for('update');
+      if (!j || !isHomeVisit(j.type, j.customerId)) throw notFound('Job', 'JOB_NOT_FOUND');
+      if (j.status !== 'open' && j.status !== 'scheduled') throw conflict('ASK_TOO_LATE', 'The time of this visit can no longer be changed');
+      if (sameTime(b.start, j.scheduledStart) && sameTime(b.end, j.scheduledEnd)) throw conflict('ASK_SAME_TIME', 'The visit is already at that time');
+      const note = b.note?.trim() || null;
+      if (j.askedStatus === 'waiting' && sameTime(b.start, j.askedStart) && sameTime(b.end, j.askedEnd) && note === j.askedNote) return;
+      await tx
+        .update(jobs)
+        .set({ askedStart: b.start, askedEnd: b.end, askedNote: note, askedAt: new Date(), askedStatus: 'waiting', askedReply: null })
+        .where(eq(jobs.id, id));
+      await this.event(tx, j, 'time_asked', { type: 'customer', id: customerId }, note, { start: b.start, end: b.end });
+    });
+    return { asked: true };
+  }
+
+  async answerTime(s: StaffPrincipal, id: string, b: { accept: boolean; reply?: string | null }) {
+    const job = await this.db.tx(async (tx) => {
+      const j = await this.load(tx, id, true);
+      if (j.askedStatus !== 'waiting' || !j.askedStart) throw conflict('ASK_ANSWERED', 'This request was already answered');
+      if (j.status !== 'open' && j.status !== 'scheduled') throw conflict('JOB_UNDERWAY', 'This visit has already started or is closed');
+      if (b.accept && j.askedStart <= new Date()) throw conflict('ASK_PASSED', 'That time has passed. Decline it, or set another time.');
+      const reply = b.reply?.trim() || null;
+      const [next] = await tx
+        .update(jobs)
+        .set({ askedStatus: b.accept ? 'accepted' : 'declined', askedReply: reply, ...(b.accept ? { scheduledStart: j.askedStart, scheduledEnd: j.askedEnd } : {}) })
+        .where(eq(jobs.id, id))
+        .returning();
+      await this.event(tx, j, 'time_answered', { type: 'staff', id: s.id }, reply, { accepted: b.accept, start: j.askedStart, end: j.askedEnd });
+      return next;
+    });
+    if (b.accept) {
+      if (job.assigneeId) await this.notifyAssignee(s.tenantId, id, { at: job.updatedAt.getTime(), what: 'time' });
+      await this.tellNewTime(job, { sms: true });
+    } else {
+      const now = job.scheduledStart ? `The visit stays on ${visitWords(job.scheduledStart, job.scheduledEnd)}.` : 'No time is set yet.';
+      await this.tellCustomer(job, `job-ask-no:${job.id}:${job.askedAt?.getTime()}`, 'Your visit time', `We can't come at the time you asked for (${jobRef(job.number)}). ${now}${job.askedReply ? ` ${job.askedReply}` : ''}`, true);
+    }
+    return this.detail(id, s);
+  }
+
+  // ---------------------------------------------------------------- missed visits
+
+  /**
+   * The visit did not happen: the reason and the old time are kept in the history, and the job goes
+   * back to waiting for a time, or straight to the new one. Pressing twice counts one missed visit.
+   */
+  async missed(s: StaffPrincipal, id: string, b: { reason: string; scheduledStart?: Date; scheduledEnd?: Date | null; assigneeId?: string | null }) {
+    const rebook = b.scheduledStart !== undefined;
+    if ((rebook || b.assigneeId !== undefined) && !can(s, 'jobs.manage')) throw forbidden('Only a manager can set the new time', 'MISSING_PERMISSION');
+    if (!rebook && (b.scheduledEnd || b.assigneeId !== undefined)) throw unprocessable('JOB_TIME', 'Set when the new visit starts');
+    const now = new Date();
+    if (b.scheduledStart && b.scheduledStart <= now) throw unprocessable('JOB_TIME', 'The new visit must be in the future');
+    if (b.scheduledStart && b.scheduledEnd && b.scheduledEnd <= b.scheduledStart) throw unprocessable('JOB_TIME', 'The end must be after the start');
+    const { job, reassigned, lost } = await this.db.tx(async (tx) => {
+      const j = await this.load(tx, id, true);
+      this.assertWorker(s, j);
+      if (j.status === 'done' || j.status === 'cancelled') throw conflict('JOB_CLOSED', `This job is ${j.status}`);
+      if (j.customerConfirmedAt) throw conflict('JOB_CONFIRMED', 'The customer already confirmed this visit');
+      if (j.status === 'open' || j.status === 'scheduled') {
+        if (!j.scheduledStart) throw conflict('JOB_NO_VISIT', 'There is no visit time to mark as missed');
+        if (j.scheduledStart > now) throw conflict('JOB_NOT_STARTED', 'This visit has not started yet. Change its time instead.');
+      }
+      if (b.assigneeId) await this.assertStaff(tx, b.assigneeId);
+      const assigneeId = b.assigneeId !== undefined ? b.assigneeId : j.assigneeId;
+      const start = b.scheduledStart ?? null;
+      const end = b.scheduledEnd ?? null;
+      const [next] = await tx
+        .update(jobs)
+        .set({
+          status: assigneeId ? 'scheduled' : 'open',
+          assigneeId,
+          scheduledStart: start,
+          scheduledEnd: end,
+          missedAt: now,
+          missedReason: b.reason,
+          missedCount: j.missedCount + 1,
+          enRouteAt: null,
+          arrivedAt: null,
+          checkIn: null,
+          confirmCodeHash: null,
+          confirmCodeExpiresAt: null,
+          confirmAttempts: 0,
+          ...(start ? settleAsk(j, start) : {}),
+        })
+        .where(eq(jobs.id, id))
+        .returning();
+      await this.event(tx, j, 'missed', { type: 'staff', id: s.id }, b.reason, { start: j.scheduledStart, end: j.scheduledEnd, status: j.status, assigneeId: j.assigneeId, arrivedAt: j.arrivedAt });
+      if (assigneeId !== j.assigneeId) await this.event(tx, j, 'assigned', { type: 'staff', id: s.id }, null, { from: j.assigneeId, to: assigneeId });
+      if (start) await this.event(tx, j, 'scheduled', { type: 'staff', id: s.id }, null, { start, end });
+      return { job: next, reassigned: assigneeId !== j.assigneeId, lost: assigneeId !== j.assigneeId && j.assigneeId !== s.id ? j.assigneeId : null };
+    });
+    if (lost) await this.notifyReleased(job, lost);
+    if (rebook) {
+      if (job.assigneeId) await this.notifyAssignee(s.tenantId, id, { at: job.updatedAt.getTime(), what: reassigned ? 'assigned' : 'time' });
+      await this.tellNewTime(job, { sms: true });
+    } else {
+      await this.tellCustomer(job, `job-missed:${job.id}:${job.missedCount}`, 'Your visit did not happen', `Your ${JOB_NOUN[job.type]} visit (${jobRef(job.number)}) did not take place. You can ask for a time that suits you in the app.`, false);
+    }
+    return this.detail(id, s);
+  }
+
+  private async tellNewTime(j: JobRow, o: { sms: boolean }) {
+    if (!j.scheduledStart) return;
+    await this.tellCustomer(j, `job-time:${j.id}:${j.updatedAt.getTime()}`, 'Your visit time', `Your ${JOB_NOUN[j.type]} visit (${jobRef(j.number)}) is now planned for ${visitWords(j.scheduledStart, j.scheduledEnd)}.`, o.sms);
+  }
+
+  /** A notice never undoes a change that is already saved. */
+  private async tellCustomer(j: JobRow, key: string, title: string, body: string, sms: boolean) {
+    if (!isHomeVisit(j.type, j.customerId)) return;
+    try {
+      const info = await this.db.withTenant(j.tenantId, async (tx) => {
+        const [c] = await tx.select({ phone: customers.phone }).from(customers).where(eq(customers.id, j.customerId!));
+        return { phone: realPhone(c?.phone), isp: await ispName(tx, j.tenantId) };
+      });
+      await this.messaging.notifyCustomer({
+        tenantId: j.tenantId,
+        customerId: j.customerId!,
+        type: 'system',
+        title,
+        body,
+        href: '/app',
+        dedupeKey: key,
+        smsTo: sms ? info.phone : null,
+        smsBody: `${info.isp}: ${body}`,
+        respectPrefs: false,
+        messageClass: 'lifecycle',
+      });
+    } catch (err) {
+      this.logger.error({ err, job: j.id }, 'Visit notice failed');
+    }
+  }
+
+  // ---------------------------------------------------------------- calendar
+
+  /**
+   * Visits by technician for a day or a week (days start at 00:00 in Nairobi), with what still needs
+   * a technician, a time or an answer. Clashes are worked out with the days around it too.
+   */
+  async calendar(s: StaffPrincipal, q: { from?: string; days: number }) {
+    const range = nairobiRange(q.from ?? nairobiDayOf(new Date()), q.days);
+    if (!range) throw badRequest('BAD_DAY', 'That is not a date');
+    const all = can(s, 'jobs.view') || can(s, 'jobs.manage');
+    return this.db.tx(async (tx) => {
+      const own = all ? undefined : eq(jobs.assigneeId, s.id);
+      const pick = (where: SQL | undefined, limit: number) =>
+        tx
+          .select({ j: jobs, assignee: staffUsers.fullName, customer: customers.fullName, account: customers.accountNumber })
+          .from(jobs)
+          .leftJoin(staffUsers, eq(staffUsers.id, jobs.assigneeId))
+          .leftJoin(customers, eq(customers.id, jobs.customerId))
+          .where(and(own, where))
+          .orderBy(asc(jobs.scheduledStart), asc(jobs.number))
+          .limit(limit);
+      const waiting = inArray(jobs.status, ['open', 'scheduled']);
+      const endsAt = sql`greatest(coalesce(${jobs.scheduledEnd}, ${jobs.scheduledStart}), ${jobs.scheduledStart} + interval '1 minute')`;
+      const margin = 24 * 3_600_000;
+      const near = await pick(
+        and(ne(jobs.status, 'cancelled'), lt(jobs.scheduledStart, new Date(range.to.getTime() + margin)), sql`${endsAt} > ${new Date(range.from.getTime() - margin).toISOString()}::timestamptz`),
+        1000,
+      );
+      const noTime = await pick(and(waiting, isNull(jobs.scheduledStart), ne(jobs.type, 'incident')), 100);
+      const asks = await pick(and(waiting, eq(jobs.askedStatus, 'waiting')), 100);
+      const late = await pick(and(waiting, isNotNull(jobs.scheduledStart), sql`coalesce(${jobs.scheduledEnd}, ${jobs.scheduledStart} + interval '1 hour') < now()`), 100);
+      const clashes = findClashes(near.filter(({ j }) => OPEN_JOB_STATUSES.includes(j.status)).map(({ j }) => ({ id: j.id, assigneeId: j.assigneeId, start: j.scheduledStart!, end: j.scheduledEnd })));
+      const refs = new Map(near.map(({ j }) => [j.id, jobRef(j.number)]));
+      const dto = ({ j, assignee, customer, account }: (typeof near)[number]) => ({
+        id: j.id,
+        ref: jobRef(j.number),
+        type: j.type,
+        status: j.status,
+        priority: j.priority,
+        title: j.title,
+        address: j.address,
+        customerName: customer,
+        accountNumber: account,
+        assigneeId: j.assigneeId,
+        assigneeName: assignee,
+        scheduledStart: j.scheduledStart?.toISOString() ?? null,
+        scheduledEnd: j.scheduledEnd?.toISOString() ?? null,
+        missedCount: j.missedCount,
+        asked: askDto(j),
+        clashesWith: (clashes.get(j.id) ?? []).map((x) => refs.get(x)!),
+      });
+      const visits = near.filter(({ j }) => j.scheduledStart! < range.to && visitEnd({ start: j.scheduledStart!, end: j.scheduledEnd }) > range.from).map(dto);
+      return {
+        from: nairobiDayOf(range.from),
+        days: q.days,
+        ownOnly: !all,
+        technicians: all ? await this.technicians(tx, visits) : await tx.select({ id: staffUsers.id, name: staffUsers.fullName }).from(staffUsers).where(eq(staffUsers.id, s.id)),
+        visits,
+        needsTime: noTime.map(dto),
+        asks: asks.map(dto),
+        late: late.map(dto),
+      };
+    });
+  }
+
+  /** Who can be given visits, and anyone who has one in view. */
+  private async technicians(tx: Tx, visits: { assigneeId: string | null; assigneeName: string | null }[]) {
+    const field = await tx
+      .select({ id: staffUsers.id, name: staffUsers.fullName })
+      .from(staffUsers)
+      .where(
+        and(
+          eq(staffUsers.status, 'active'),
+          sql`exists (select 1 from ${staffRoleAssignments} a join ${staffRolePermissions} p on p.role_id = a.role_id where a.staff_id = ${staffUsers.id} and p.permission_code = 'jobs.work')`,
+        ),
+      );
+    const seen = new Map(field.map((f) => [f.id, f.name]));
+    for (const v of visits) if (v.assigneeId && !seen.has(v.assigneeId)) seen.set(v.assigneeId, v.assigneeName ?? 'Former staff');
+    return [...seen].map(([id, name]) => ({ id, name })).sort((x, y) => x.name.localeCompare(y.name));
+  }
+
+  /** Other open visits of the same technician at the same time. A warning: planning it anyway is allowed. */
+  private async clashesOf(tx: Tx, j: JobRow) {
+    if (!j.assigneeId || !j.scheduledStart || !OPEN_JOB_STATUSES.includes(j.status)) return [];
+    const end = visitEnd({ start: j.scheduledStart, end: j.scheduledEnd });
+    const rows = await tx
+      .select({ id: jobs.id, number: jobs.number, title: jobs.title, start: jobs.scheduledStart, end: jobs.scheduledEnd })
+      .from(jobs)
+      .where(
+        and(
+          ne(jobs.id, j.id),
+          eq(jobs.assigneeId, j.assigneeId),
+          inArray(jobs.status, [...OPEN_JOB_STATUSES]),
+          lt(jobs.scheduledStart, end),
+          gt(sql`coalesce(${jobs.scheduledEnd}, ${jobs.scheduledStart} + interval '1 hour')`, j.scheduledStart.toISOString()),
+        ),
+      )
+      .orderBy(asc(jobs.scheduledStart))
+      .limit(10);
+    return rows.map((r) => ({ id: r.id, ref: jobRef(r.number), title: r.title, when: visitWords(r.start!, r.end) }));
   }
 
   // ---------------------------------------------------------------- outages
@@ -732,6 +1038,8 @@ export class JobsService implements OnModuleInit {
           overdue: !!j.dueAt && j.dueAt.getTime() < now && (OPEN_JOB_STATUSES as readonly string[]).includes(j.status),
           checklistDone: j.checklist.filter((c) => c.done).length,
           checklistTotal: j.checklist.length,
+          missedCount: j.missedCount,
+          askedWaiting: j.askedStatus === 'waiting' && (j.status === 'open' || j.status === 'scheduled'),
           updatedAt: j.updatedAt.toISOString(),
         })),
         total,
@@ -759,6 +1067,13 @@ export class JobsService implements OnModuleInit {
             .from(customers)
             .where(eq(customers.id, j.customerId!))
         : [];
+      const clashes = await this.clashesOf(tx, j);
+      // They may have come back since the visit was booked: the technician must know before going.
+      const customerBack =
+        j.type === 'collection' &&
+        !!j.customerId &&
+        OPEN_JOB_STATUSES.includes(j.status) &&
+        !(await tx.execute<{ gone: boolean }>(sql`select ${hasLeft()} as gone from customers c left join subscriptions s on s.customer_id = c.id where c.id = ${j.customerId}`)).rows[0]?.gone;
       const [[assignee], [customer], [site], [inc], [ticket], [nas], events] = await Promise.all([
         j.assigneeId ? tx.select({ id: staffUsers.id, fullName: staffUsers.fullName, phone: staffUsers.phone }).from(staffUsers).where(eq(staffUsers.id, j.assigneeId)) : Promise.resolve([]),
         j.customerId
@@ -794,7 +1109,7 @@ export class JobsService implements OnModuleInit {
         homeVisible: seeHome,
         homeRequestedAt: home?.requestedAt?.toISOString() ?? null,
         assignee: assignee ?? null,
-        customer: customer ?? null,
+        customer: customer ? { ...customer, phone: realPhone(customer.phone) ?? '' } : null,
         site: site ?? null,
         router: nas ?? null,
         incident: inc ? { id: inc.id, ref: incidentRef(inc.number), status: inc.status } : null,
@@ -815,6 +1130,12 @@ export class JobsService implements OnModuleInit {
         customerConfirmedAt: j.customerConfirmedAt?.toISOString() ?? null,
         confirmedVia: j.confirmedVia,
         codeSentAt: j.confirmCodeExpiresAt ? new Date(j.confirmCodeExpiresAt.getTime() - CONFIRM_CODE_TTL_MS).toISOString() : null,
+        missedAt: j.missedAt?.toISOString() ?? null,
+        missedReason: j.missedReason,
+        missedCount: j.missedCount,
+        asked: askDto(j),
+        clashes,
+        customerBack,
         createdAt: j.createdAt.toISOString(),
         events: events.map(({ e, actor }) => ({
           id: e.id,

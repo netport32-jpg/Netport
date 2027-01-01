@@ -1,12 +1,15 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { and, count, desc, eq } from 'drizzle-orm';
-import { DatabaseService } from '../database/database.service';
+import { and, count, desc, eq, sql } from 'drizzle-orm';
+import { randomUUID } from 'node:crypto';
+import { DatabaseService, type Tx } from '../database/database.service';
 import {
   broadcasts,
   messageTemplates,
   notifications,
   staffUsers,
   tenantSettings,
+  customers,
+  type BroadcastKind,
   type BroadcastSmsStatus,
   type NotificationType,
 } from '../database/schema';
@@ -17,7 +20,8 @@ import { MessagingCreditsService } from '../messaging/messaging-credits.service'
 import { MessagingService } from '../messaging/messaging.service';
 import { countSmsSegments } from '../messaging/sms-segments';
 import { resolveSmsSender } from '../messaging/sms-resolve';
-import { chunk, segmentRecipients } from '../marketing/segments';
+import { claimOffers, offeredToday } from '../marketing/offer-limit';
+import { chunk, segmentRecipients, segmentWhere } from '../marketing/segments';
 import { ConsentService } from '../messaging/consent.service';
 import { SmsRouter } from '../messaging/gateways/sms-router.service';
 
@@ -29,6 +33,7 @@ type BroadcastChannel = BroadcastRow['channels'][number];
 
 export interface BroadcastInput {
   type: NotificationType;
+  kind?: BroadcastKind;
   title: string;
   body: string;
   segment: BroadcastSegment;
@@ -41,11 +46,18 @@ const RECIPIENT_CAP = 20_000;
 const INSERT_BATCH = 1000;
 const SMS_CONCURRENCY = 100;
 
+/**
+ * Offers need marketing consent and count towards one a day. Callers that do not say (older apps):
+ * 'promo' is an offer, everything else a service notice, so an outage message is never held back.
+ */
+const kindOf = (type: NotificationType, kind?: BroadcastKind | null): BroadcastKind => (type === 'promo' ? 'offer' : (kind ?? 'notice'));
+
 export function toBroadcastDto(b: BroadcastRow, createdByName: string | null) {
   return {
     id: b.id,
     ispId: b.tenantId,
     type: b.type,
+    kind: kindOf(b.type, b.kind),
     title: b.title,
     body: b.body,
     segment: b.segment,
@@ -90,12 +102,17 @@ export class BroadcastsService {
     });
   }
 
-  /** Who a broadcast would reach, before sending: promotional ones only reach customers who opted in (§7.4). */
-  async audience(s: StaffPrincipal, segment: BroadcastSegment, type: NotificationType, message?: string) {
-    const promo = type === 'promo';
+  /**
+   * Who a broadcast would reach, before sending, and why others are left out: offers only reach
+   * customers who opted in (§7.4) and have not had another offer today.
+   */
+  async audience(s: StaffPrincipal, segment: BroadcastSegment, type: NotificationType, message?: string, kind?: BroadcastKind) {
+    const promo = kindOf(type, kind) === 'offer';
     return this.db.tx(async (tx) => {
       const all = await segmentRecipients(tx, segment, RECIPIENT_CAP);
-      const reach = promo ? await segmentRecipients(tx, segment, RECIPIENT_CAP, { consentedOnly: true }) : all;
+      const agreed = promo ? await segmentRecipients(tx, segment, RECIPIENT_CAP, { consentedOnly: true }) : all;
+      const had = promo ? await this.hadOfferToday(tx, s.tenantId, segment) : new Set<string>();
+      const reach = agreed.filter((c) => !had.has(c.id));
       const messageClass = promo ? 'marketing' : 'broadcast';
       const footer = promo ? await this.consent.optOutFooter(tx, s.tenantId) : null;
       const sms = message ? [message, footer].filter(Boolean).join('\n') : null;
@@ -105,27 +122,38 @@ export class BroadcastsService {
         segment,
         total: all.length,
         recipients: reach.length,
-        excludedNoConsent: all.length - reach.length,
+        kind: kindOf(type, kind),
+        excludedNoConsent: all.length - agreed.length,
+        /** Agreed to offers, but already got one today. */
+        excludedOfferToday: agreed.length - reach.length,
         optOutFooter: footer,
         segmentsPerMessage: segmentsPer,
         totalSegments: segmentsPer === null ? null : segmentsPer * reach.length,
         paidWithCredits: viaCredits,
-        balanceSegments: viaCredits ? (await this.credits.getBalance(s.tenantId)).balanceSegments : null,
+        ...(await this.messaging.smsCost(s.tenantId, messageClass, segmentsPer ?? 0, reach.length)),
       };
     });
+  }
+
+  private async hadOfferToday(tx: Tx, tenantId: string, segment: BroadcastSegment): Promise<Set<string>> {
+    const rows = await tx.select({ id: customers.id }).from(customers).where(and(segmentWhere(segment), eq(customers.marketingConsent, true), sql`${offeredToday(tenantId, customers.id)}`));
+    return new Set(rows.map((r) => r.id));
   }
 
   /**
    * In-app rows are written atomically with the broadcast. SMS goes through the tenant's route (§18):
    * credits are checked up front only when NetPort's provider carries this class.
-   * Promotional broadcasts reach consenting customers only and carry an opt-out line.
+   * Offers reach consenting customers who had no other offer today, and carry an opt-out line.
    */
   async send(s: StaffPrincipal, input: BroadcastInput) {
     const wantsSms = input.channels.includes('sms');
-    const promo = input.type === 'promo';
+    if (input.type === 'promo' && input.kind === 'notice') throw badRequest('BROADCAST_KIND_MISMATCH', 'A promotional message is an offer. Choose "Offer", or another type for a service notice.');
+    const kind = kindOf(input.type, input.kind);
+    const promo = kind === 'offer';
+    const broadcastId = randomUUID();
     const messageClass = promo ? ('marketing' as const) : ('broadcast' as const);
     const { broadcast, recipients, smsStatus, smsMessage } = await this.db.tx(async (tx) => {
-      const recipients = await segmentRecipients(tx, input.segment, RECIPIENT_CAP, { consentedOnly: promo });
+      let recipients = await segmentRecipients(tx, input.segment, RECIPIENT_CAP, { consentedOnly: promo });
       let body = input.body;
       const templateId: string | null = input.templateId ?? null;
       if (templateId) {
@@ -142,6 +170,7 @@ export class BroadcastsService {
       }
       let smsStatus: BroadcastSmsStatus = 'not_requested';
       let smsError: string | null = null;
+      let chargeCredits = false;
       let smsMessage = `${input.title}: ${body}`;
       if (wantsSms) {
         if (promo) smsMessage = `${smsMessage}\n${await this.consent.optOutFooter(tx, s.tenantId)}`;
@@ -151,27 +180,29 @@ export class BroadcastsService {
           smsStatus = 'failed';
           smsError = 'SMS sender ID is not configured for this workspace. Set a branded sender or add your own SMS gateway.';
         } else {
-          if (viaCredits) {
-            // Fail closed: estimate total segments vs prepaid balance before fan-out.
-            const perMsg = countSmsSegments(smsMessage);
-            const needed = perMsg * recipients.length;
-            const bal = await this.credits.getBalance(s.tenantId);
-            if (needed > bal.balanceSegments) {
-              throw badRequest(
-                'INSUFFICIENT_SMS_CREDITS',
-                `Not enough SMS credits for this broadcast (need ~${needed} segments, have ${bal.balanceSegments}). Recharge under Settings → Messaging.`,
-                { needed, balance: bal.balanceSegments, segmentsPerMessage: perMsg, recipients: recipients.length },
-              );
-            }
-          }
           smsStatus = 'queued';
+          chargeCredits = viaCredits;
         }
+      }
+      // Only a message that really goes out uses up the customer's one offer of the day. Undone with
+      // everything else when the balance below is too low.
+      if (promo && (smsStatus === 'queued' || input.channels.includes('in_app'))) {
+        const had = await this.hadOfferToday(tx, s.tenantId, input.segment);
+        const won = await claimOffers(tx, s.tenantId, recipients.filter((c) => !had.has(c.id)).map((c) => c.id), { source: 'broadcast', sourceId: broadcastId });
+        recipients = recipients.filter((c) => won.has(c.id));
+      }
+      if (chargeCredits) {
+        // Fail closed: the whole broadcast must fit in the balance before any SMS goes out.
+        const c = await this.credits.cost(s.tenantId, countSmsSegments(smsMessage), recipients.length);
+        if (c.totalCents > c.balanceCents) throw this.credits.notEnough(c.totalCents, c.balanceCents);
       }
       const [b] = await tx
         .insert(broadcasts)
         .values({
+          id: broadcastId,
           tenantId: s.tenantId,
           type: input.type,
+          kind,
           title: input.title,
           body,
           segment: input.segment,
@@ -223,6 +254,7 @@ export class BroadcastsService {
               messageClass,
               relatedType: 'broadcast',
               relatedId: b.id,
+              customerId: r.id,
             })
             .catch(() => {
               failed++;

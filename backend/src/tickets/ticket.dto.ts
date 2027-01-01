@@ -1,4 +1,4 @@
-import type { feedbackRequests, feedbackResponses, ticketCategories, ticketEvents, tickets, ticketTemplates } from '../database/schema';
+import type { feedbackRequests, feedbackResponses, ticketCategories, ticketEvents, ticketNotes, tickets, ticketTemplates } from '../database/schema';
 import { iso } from '../marketing/segments';
 
 export type TicketRow = typeof tickets.$inferSelect;
@@ -83,6 +83,22 @@ export function toTicketEventDto(e: TicketEventRow, actorName: string | null) {
     body: e.body,
     data: e.data,
     createdAt: e.createdAt.toISOString(),
+  };
+}
+
+/** A private note, in the same shape as the other entries of the thread. `internal` is only ever sent to staff. */
+export function toTicketNoteDto(n: typeof ticketNotes.$inferSelect, authorName: string | null) {
+  return {
+    id: n.id,
+    ticketId: n.ticketId,
+    type: 'comment' as const,
+    actorType: 'staff' as const,
+    actorId: n.authorId,
+    actorName: authorName,
+    body: n.body,
+    data: null,
+    internal: true as const,
+    createdAt: n.createdAt.toISOString(),
   };
 }
 

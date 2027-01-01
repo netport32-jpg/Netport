@@ -7,8 +7,12 @@ import { zPageQuery } from '../common/pagination';
 import { zBody } from '../common/zod.pipe';
 import { BroadcastsService } from './broadcasts.service';
 
+/** Missing (older apps): 'promo' is an offer, everything else a service notice. */
+const kind = z.enum(['offer', 'notice']).optional();
+
 const sendSchema = z
   .object({
+    kind,
     type: z.enum(['expiry', 'payment', 'outage', 'promo', 'system']),
     title: z.string().trim().min(3).max(80),
     body: z.string().trim().min(1).max(500),
@@ -26,6 +30,7 @@ const sendSchema = z
 const listSchema = zPageQuery.strict();
 const audienceSchema = z
   .object({
+    kind,
     segment: z.enum(['all', 'active', 'expiring', 'suspended']),
     type: z.enum(['expiry', 'payment', 'outage', 'promo', 'system']),
     message: z.string().trim().max(700).optional(),
@@ -46,7 +51,7 @@ export class BroadcastsController {
   @RequirePermissions('broadcasts.send')
   @Get('audience')
   audience(@CurrentStaff() s: StaffPrincipal, @Query(zBody(audienceSchema)) q: z.infer<typeof audienceSchema>) {
-    return this.broadcasts.audience(s, q.segment, q.type, q.message);
+    return this.broadcasts.audience(s, q.segment, q.type, q.message, q.kind);
   }
 
   @RequirePermissions('broadcasts.send')

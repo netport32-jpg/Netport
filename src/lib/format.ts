@@ -4,6 +4,8 @@ export function formatCurrency(amount: number, currency = "KES", locale = "en-KE
   return new Intl.NumberFormat(locale, {
     style: "currency",
     currency,
+    // Kenyan English writes "Ksh"; the rest of the app says "KES".
+    currencyDisplay: "code",
     maximumFractionDigits: 0,
   }).format(amount);
 }

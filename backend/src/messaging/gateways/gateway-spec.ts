@@ -30,6 +30,17 @@ export interface HttpSmsSpec {
   dlr?: { id: string; status: string; delivered: string[]; failed: string[] };
 }
 
+/** One request to a provider about a message or the account. {{ref}} is the provider's message id. */
+export type LookupSpec = Pick<HttpSmsSpec, 'method' | 'url' | 'headers' | 'auth' | 'bodyFormat' | 'query' | 'body'>;
+
+/** What a provider can be asked afterwards. Written by us for a preset, only from its own documentation. */
+export interface SmsLookups {
+  /** Did it arrive? Words not listed are kept as they are and count as "sent". */
+  status?: { request: LookupSpec; path: string; delivered: string[]; failed: string[] };
+  /** How many SMS are left. */
+  balance?: { request: LookupSpec; path: string };
+}
+
 export interface SendVars {
   to: string;
   message: string;
@@ -173,7 +184,7 @@ export interface RenderedRequest {
   body: string | undefined;
 }
 
-export function renderRequest(spec: HttpSmsSpec, v: SendVars): RenderedRequest {
+export function renderRequest(spec: LookupSpec, v: SendVars): RenderedRequest {
   const url = new URL(renderString(spec.url, v));
   for (const [k, val] of Object.entries(renderFlat(spec.query, v))) url.searchParams.set(k, val);
   const headers: Record<string, string> = { Accept: 'application/json' };
@@ -245,9 +256,11 @@ export function judge(spec: HttpSmsSpec, status: number, data: unknown): SendVer
 
 export type DlrOutcome = 'delivered' | 'failed' | 'pending';
 
-export function dlrOutcome(spec: HttpSmsSpec, status: string): DlrOutcome {
-  const s = status.toLowerCase();
-  if (spec.dlr?.delivered.some((d) => d.toLowerCase() === s)) return 'delivered';
-  if (spec.dlr?.failed.some((d) => d.toLowerCase() === s)) return 'failed';
+export function outcomeOf(words: { delivered: string[]; failed: string[] } | undefined, status: string): DlrOutcome {
+  const s = status.trim().toLowerCase();
+  if (words?.delivered.some((d) => d.toLowerCase() === s)) return 'delivered';
+  if (words?.failed.some((d) => d.toLowerCase() === s)) return 'failed';
   return 'pending';
 }
+
+export const dlrOutcome = (spec: HttpSmsSpec, status: string): DlrOutcome => outcomeOf(spec.dlr, status);

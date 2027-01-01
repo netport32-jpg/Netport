@@ -84,11 +84,23 @@ export interface OnCallRow {
 }
 
 export interface NotifyEstimate {
+  /** Who gets a message if it is sent now. */
   recipients: number;
+  /** Were told in the app alone: they get the SMS, if that is chosen. */
+  smsOnly: number;
+  /** A changed expected time, also for those who were told before. */
+  update: boolean;
+  /** Were told and get nothing more now. */
+  alreadyTold: number;
+  /** Already know from another outage that covers them too. */
+  knowElsewhere: number;
   message: string;
   sms: string;
   segmentsPerMessage: number;
   totalSegments: number;
+  costKes: number | null;
+  balanceKes: number | null;
+  balanceWarning?: string | null;
 }
 
 /** What a subscriber or a captive-portal visitor sees: never internal titles or causes. */

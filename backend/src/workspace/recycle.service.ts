@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { and, desc, eq, gte, inArray, isNotNull, isNull, lt, ne, sql } from 'drizzle-orm';
 import { DatabaseService } from '../database/database.service';
-import { auditLogs, campaigns, connectionRequests, customers, plans, referrals, subscriptions, vouchers } from '../database/schema';
+import { auditLogs, campaigns, connectionRequests, customers, messageDeliveryLogs, plans, referrals, subscriptions, vouchers } from '../database/schema';
 import { conflict, notFound } from '../common/errors';
 
 export type RecycleKind = 'customer' | 'plan' | 'voucher' | 'campaign';
@@ -156,6 +156,17 @@ export class RecycleService {
         const asked = await tx.delete(connectionRequests).where(eq(connectionRequests.customerId, r.id)).returning({ referralId: connectionRequests.referralId });
         const invites = asked.flatMap((a) => a.referralId ?? []);
         if (invites.length) await tx.update(referrals).set({ refereeName: null, refereeEmail: null, refereePhone: null }).where(inArray(referrals.id, invites));
+        await tx.update(messageDeliveryLogs).set({ bodyEnc: null }).where(and(eq(messageDeliveryLogs.customerId, r.id), isNotNull(messageDeliveryLogs.bodyEnc)));
+        // The provider's messages about their payments: amount, code and time stay, name and phone go.
+        // Their payments lose them in PaymentDecisionsService.erasePayers.
+        await tx.execute(sql`
+          update mpesa_callbacks cb set payload = (case when cb.payload #> '{Body,stkCallback,CallbackMetadata,Item}' is null then cb.payload
+              else jsonb_set(cb.payload, '{Body,stkCallback,CallbackMetadata,Item}', (select coalesce(jsonb_agg(i), '[]'::jsonb)
+                from jsonb_array_elements(cb.payload #> '{Body,stkCallback,CallbackMetadata,Item}') i where i->>'Name' <> 'PhoneNumber')) end)
+              - 'MSISDN' - 'FirstName' - 'MiddleName' - 'LastName'
+          from payments p
+          where p.customer_id = ${r.id} and cb.tenant_id = p.tenant_id
+            and (cb.trans_id = p.provider_receipt or cb.checkout_request_id = p.checkout_request_id)`);
         await tx
           .update(customers)
           .set({

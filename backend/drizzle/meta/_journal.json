@@ -372,6 +372,62 @@
       "when": 1798649206000,
       "tag": "0052_email_delivery",
       "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "7",
+      "when": 1798750000000,
+      "tag": "0053_message_import_permissions",
+      "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "7",
+      "when": 1798750001000,
+      "tag": "0054_messages_wallet",
+      "breakpoints": true
+    },
+    {
+      "idx": 55,
+      "version": "7",
+      "when": 1798750002000,
+      "tag": "0055_statement_imports",
+      "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "7",
+      "when": 1798750003000,
+      "tag": "0056_sign_in",
+      "breakpoints": true
+    },
+    {
+      "idx": 57,
+      "version": "7",
+      "when": 1798750004000,
+      "tag": "0057_money_rules",
+      "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "7",
+      "when": 1798750005000,
+      "tag": "0058_money_records",
+      "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "7",
+      "when": 1798750006000,
+      "tag": "0059_daily_operations",
+      "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "7",
+      "when": 1798750007000,
+      "tag": "0060_reminders",
+      "breakpoints": true
     }
   ]
 }

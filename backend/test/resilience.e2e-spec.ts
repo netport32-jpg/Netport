@@ -247,7 +247,7 @@ describe('Failure and recovery', () => {
       .set('X-Tenant-Slug', a.slug)
       .send({ identifier: customer.phone })
       .expect(200);
-    const right = ctx.sms.lastCodeFor(customer.phone);
+    const right = await ctx.sms.codeFor(customer.phone);
     const wrong = right === '000000' ? '111111' : '000000';
     await Promise.all(
       Array.from({ length: 10 }, () =>

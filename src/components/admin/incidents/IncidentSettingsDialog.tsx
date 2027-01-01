@@ -14,7 +14,7 @@ const FLAGS: { key: Exclude<keyof IncidentPrefs, "defaultOnCallStaffId">; label:
   { key: "autoDetect", label: "Detect outages automatically", hint: "From router heartbeats, uplinks and sudden session drops, checked every minute." },
   { key: "pageOnCall", label: "Page the on-call technician", hint: "SMS and email when an outage is confirmed and when it's resolved." },
   { key: "notifyInApp", label: "Tell affected customers in the app", hint: "Once when confirmed, and again when it's fixed." },
-  { key: "notifySms", label: "…and by SMS", hint: "Uses SMS credits (or your own gateway). Off by default." },
+  { key: "notifySms", label: "…and by SMS", hint: "Paid from your message balance (or your own gateway). Off by default." },
   { key: "attachTickets", label: "Join their tickets to the outage", hint: "Closed together when it's resolved, so agents don't answer each one." },
   { key: "pauseSuspensions", label: "Don't cut off affected customers", hint: "Packages that end during an outage aren't suspended until it's resolved." },
 ];

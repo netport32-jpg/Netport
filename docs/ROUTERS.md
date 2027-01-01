@@ -43,7 +43,7 @@ NetPort decides every login (`POST /radius/authorize`); the router stores nothin
 
 Rate limits are written from the router's side: `rx/tx` = **upload/download** of the subscriber (`5M/20M` = 20 down, 5 up), with optional burst `rate burst-rate burst-threshold burst-time`.
 
-Quiet hours (21:00–07:00 in the ISP's timezone) delay automatic cut-offs for day/month packages only; hourly and hotspot packages always end on time.
+Quiet hours (21:00–07:00 in the ISP's timezone) delay automatic cut-offs for day/month packages only; hourly and hotspot packages always end on time. They are fixed and separate from the quiet hours for messages, which each ISP sets under Settings → Messages.
 
 Hub endpoints: `POST /hub/disconnect`, `POST /hub/coa` (rate limit strictly validated, no attribute injection).
 

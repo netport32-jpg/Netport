@@ -137,11 +137,16 @@ export interface BroadcastAudience {
   total: number;
   recipients: number;
   excludedNoConsent: number;
+  /** Agreed to offers, but already got one today. */
+  excludedOfferToday?: number;
   optOutFooter: string | null;
   segmentsPerMessage: number | null;
   totalSegments: number | null;
   paidWithCredits: boolean;
-  balanceSegments: number | null;
+  eachKes: number | null;
+  costKes: number | null;
+  balanceKes: number | null;
+  balanceWarning?: string | null;
 }
 
 export const CONSENT_SOURCE_LABEL: Record<string, string> = {
@@ -172,8 +177,8 @@ export const consentApi = {
   get: (customerId: UUID) => api.get<ConsentState>(`/customers/${customerId}/marketing-consent`),
   set: (customerId: UUID, granted: boolean, note: string) =>
     api.put<{ granted: boolean; changed: boolean }>(`/customers/${customerId}/marketing-consent`, { granted, note }),
-  audience: (segment: BroadcastSegment, type: BroadcastSendInput["type"], message?: string) =>
-    api.get<BroadcastAudience>("/broadcasts/audience", { segment, type, ...(message ? { message } : {}) }),
+  audience: (segment: BroadcastSegment, type: BroadcastSendInput["type"], message?: string, kind?: BroadcastSendInput["kind"]) =>
+    api.get<BroadcastAudience>("/broadcasts/audience", { segment, type, ...(kind ? { kind } : {}), ...(message ? { message } : {}) }),
 };
 
 /** A blank generic connector to start from (JSON POST, the most common shape among Kenyan providers). */

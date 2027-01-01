@@ -14,6 +14,15 @@ import { toPaymentDto } from './payment.dto';
 const HELD_ALERT_MS = 24 * 3_600_000;
 const HELD = and(eq(payments.status, 'pending_approval'), isNotNull(payments.heldAgainstId));
 
+export interface HeldAnswer {
+  decision: 'separate' | 'same';
+  note?: string;
+  /** Other equal payments without a code that staff already said are different. */
+  separateFrom?: string[];
+  /** One of those, when it is the same money instead of the payment it was held against. */
+  sameAs?: string;
+}
+
 /** Decisions a person makes about a payment. Each one is a new line that nobody can change. */
 @Injectable()
 export class PaymentDecisionsService {
@@ -49,24 +58,32 @@ export class PaymentDecisionsService {
   }
 
   /** `separate`: the customer paid twice, credit this one too. `same`: it is the first payment, which gets the code. */
-  async decideHeld(staff: StaffPrincipal, id: string, input: { decision: 'separate' | 'same'; note?: string }) {
+  async decideHeld(staff: StaffPrincipal, id: string, input: HeldAnswer) {
     const notices = noNotices();
     const dto = await this.db.tx(async (tx) => {
       const [seen] = await tx.select({ against: payments.heldAgainstId }).from(payments).where(eq(payments.id, id));
       if (!seen) throw notFound('Payment', 'PAYMENT_NOT_FOUND');
       // The first payment is locked before the held one, as when its code arrives.
-      const first = seen.against ? await this.ledger.lock(tx, seen.against) : undefined;
+      const first = seen.against ? await this.ledger.lock(tx, (input.decision === 'same' && input.sameAs) || seen.against) : undefined;
       const p = await this.ledger.lock(tx, id);
-      if (!first || !p || p.status !== 'pending_approval' || p.heldAgainstId !== first.id) throw conflict('PAYMENT_NOT_HELD', 'This payment was already decided');
+      if (!first || !p || p.status !== 'pending_approval' || !p.heldAgainstId || p.heldAgainstId !== seen.against) throw conflict('PAYMENT_NOT_HELD', 'This payment was already decided');
+      const equals = async () => {
+        await this.ledger.lockCustomer(tx, p.customerId!);
+        return this.matching.codelessEquals(tx, p.customerId!, { ...p, amount: p.amountReceived ?? p.amount, at: p.paidAt ?? p.createdAt });
+      };
       if (input.decision === 'same') {
         if (first.providerReceipt || !p.providerReceipt) throw conflict('PAYMENT_NOT_HELD', 'The first payment has its own code, so these are two payments');
-        const code = p.providerReceipt;
-        await this.matching.decide(tx, p, 'held_same', first.id, staff.id, input.note ?? null);
-        const closed = await this.ledger.closeAsDuplicate(tx, p, first.id, code, 'held_same');
-        await this.matching.addCode(tx, first, code, p.amountReceivedCents, notices);
-        return toPaymentDto(closed);
+        if (first.id !== p.heldAgainstId && !(p.customerId && (await equals()).some((e) => e.id === first.id))) throw conflict('REPEAT_CHANGED', 'The earlier payment has changed. Look at it again.');
+        return toPaymentDto(await this.matching.sameMoney(tx, first, p, staff.id, input.note ?? null, notices));
+      }
+      if (p.customerId) {
+        // It is not the first payment, but the customer may have another equal one without a code.
+        const answered = [first.id, ...(input.separateFrom ?? [])];
+        const other = (await equals()).find((e) => !answered.includes(e.id));
+        if (other) this.matching.askStaff(other);
       }
       await this.matching.decide(tx, p, 'held_separate', first.id, staff.id, input.note ?? null);
+      if (!p.customerId) return toPaymentDto(await this.matching.unhold(tx, p));
       const r = await this.ledger.confirm(tx, p.id, { amountReceived: p.amountReceived ?? p.amount, approvedById: staff.id });
       if (r.outcome !== 'credited') throw conflict('PAYMENT_NOT_CREDITABLE', r.outcome === 'not_creditable' ? r.reason : 'Already credited');
       notices.credited.push(r);

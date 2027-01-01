@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { and, asc, eq, gt, inArray, isNull, lt, lte, not, or, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, lt, lte, not, or, sql } from 'drizzle-orm';
 import { AuditService } from '../audit/audit.service';
 import { DatabaseService } from '../database/database.service';
 import {
@@ -7,43 +7,38 @@ import {
   incidentAffected,
   incidents,
   invoices,
-  notifications,
   plans,
   subscriptionChanges,
   subscriptions,
   tenantSettings,
   tenants,
 } from '../database/schema';
+import { inQuietHours } from '../common/quiet-hours';
 import { MessagingService } from '../messaging/messaging.service';
 import { OffersService } from '../marketing/offers.service';
 import { AccessQueueService } from '../network/access-queue.service';
 import { QUEUES, QueueService } from '../queues/queue.service';
 import { PlatformLifecycleService } from '../platform/platform-lifecycle.service';
 import { BillingService } from './billing.service';
-import { RenewalRemindersService, nairobiDate, nairobiHuman } from './renewal-reminders.service';
+import { RenewalRemindersService, nairobiDate, nairobiHuman, reminderPrefs } from './renewal-reminders.service';
 import { PauseService } from './pause.service';
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 
 /** No automatic disconnections between 21:00 and 07:00 in the ISP's timezone (day/month packages only). */
-const QUIET_START_HOUR = 21;
-const QUIET_END_HOUR = 7;
+const NO_CUT_OFF = { from: 21, to: 7 };
 /** Pause automatic suspensions when one run would cut off more than 20% of active subscribers. */
 const BLAST_RADIUS_RATIO = 0.2;
 const BLAST_RADIUS_MIN = 10;
-/** Rows read at a time. Every list below is read to its end: an ISP can have any number of customers. */
-const PAGE = 1_000;
 
 export function isQuietHour(d: Date, timeZone = 'Africa/Nairobi'): boolean {
-  const hour = Number(new Intl.DateTimeFormat('en-GB', { timeZone, hour: '2-digit', hourCycle: 'h23' }).format(d));
-  return hour >= QUIET_START_HOUR || hour < QUIET_END_HOUR;
+  return inQuietHours(d, timeZone, NO_CUT_OFF);
 }
-
 
 /**
  * Runs every 15 minutes: per tenant, raise renewal invoices (auto-paid from credit when
- * possible), send 3-day / 1-day expiry reminders via message templates + channel prefs,
+ * possible), send payment reminders on the days the ISP chose (never in its quiet hours),
  * expire + suspend lapsed accounts, and notify once per conditional offer.
  */
 @Injectable()
@@ -122,7 +117,7 @@ export class BillingCycleProcessor {
         .from(invoices)
         .innerJoin(subscriptions, eq(subscriptions.id, invoices.subscriptionId))
         .innerJoin(plans, eq(plans.id, invoices.planId))
-        .where(and(eq(invoices.status, 'open'), eq(invoices.changeMode, 'upgrade_now'), lte(subscriptions.expiresAt, now), inArray(subscriptions.status, ['active', 'expired', 'suspended']), eq(plans.isActive, true), isNull(plans.deletedAt)))
+        .where(and(eq(invoices.status, 'open'), inArray(invoices.changeMode, ['upgrade_now', 'restart_now']), lte(subscriptions.expiresAt, now), inArray(subscriptions.status, ['active', 'expired', 'suspended']), eq(plans.isActive, true), isNull(plans.deletedAt)))
         .limit(2000),
     );
     for (const { inv } of lapsedUpgrades) {
@@ -161,43 +156,12 @@ export class BillingCycleProcessor {
       });
     }
 
-    // 2. Reminders 3 days and 1 day before expiry (templates + channel prefs).
-    //    Read page by page, leaving out those already told, so it stays cheap every 15 minutes.
-    for (let after = '00000000-0000-0000-0000-000000000000'; ; ) {
-      const expiring = await this.db.withTenant(tenantId, (tx) =>
-        tx
-        .select({
-          sub: subscriptions,
-          phone: customers.phone,
-          fullName: customers.fullName,
-          accountNumber: customers.accountNumber,
-          planName: plans.name,
-        })
-        .from(subscriptions)
-        .innerJoin(customers, eq(customers.id, subscriptions.customerId))
-        .leftJoin(plans, eq(plans.id, subscriptions.planId))
-          .where(
-            and(
-              eq(subscriptions.status, 'active'),
-              gt(subscriptions.id, after),
-              gt(subscriptions.expiresAt, now),
-              lt(subscriptions.expiresAt, new Date(now.getTime() + 3 * DAY)),
-              // Same key as RenewalRemindersService.remind.
-              sql`not exists (select 1 from ${notifications} n where n.tenant_id = ${tenantId} and n.dedupe_key = 'expiry:' || ${subscriptions.id} || ':'
-                || to_char(${subscriptions.expiresAt} at time zone 'Africa/Nairobi', 'YYYY-MM-DD') || ':'
-                || case when ${subscriptions.expiresAt} <= ${new Date(now.getTime() + DAY)} then '1d' else '3d' end)`,
-            ),
-          )
-          .orderBy(asc(subscriptions.id))
-          .limit(PAGE),
-      );
-      for (const target of expiring) {
-        const left = target.sub.expiresAt!.getTime() - now.getTime();
-        if (await this.reminders.remind(tenantId, target, left <= DAY ? '1d' : '3d', paybillCode)) summary.reminders++;
-      }
-      if (expiring.length < PAGE) break;
-      after = expiring[expiring.length - 1].sub.id;
-    }
+    // 2. Payment reminders on the days the ISP chose. Nothing is planned ahead: what is due is worked
+    //    out from the customers as they are now, so what waited for the quiet hours or an outage to
+    //    end, or for a restart, goes only to those it still applies to.
+    const prefs = reminderPrefs(settings);
+    const hushed = prefs.quiet && inQuietHours(now, settings.timezone, { from: prefs.quietFrom, to: prefs.quietTo });
+    if (!hushed) summary.reminders = await this.reminders.sendDue(tenantId, { prefs, timezone: settings.timezone, paybill: paybillCode, now });
 
     // 3. Expire and suspend after the grace period: never en masse, and day/month packages never
     //    overnight. Hourly and hotspot packages always end on time (a quiet night would be free).
@@ -284,7 +248,8 @@ export class BillingCycleProcessor {
       });
     }
 
-    summary.offersNotified = await this.offers.notifyEligible(tenantId).catch((err) => {
+    // Offers are looked up again on every run: those of the night go out when the quiet hours end.
+    if (!hushed) summary.offersNotified = await this.offers.notifyEligible(tenantId).catch((err) => {
       this.logger.error({ err, tenantId }, 'Offer notify failed');
       return 0;
     });

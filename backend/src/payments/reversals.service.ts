@@ -6,11 +6,12 @@ import { badRequest, conflict, forbidden, notFound } from '../common/errors';
 import type { StaffPrincipal } from '../common/principal';
 import { assertStepUp } from '../common/step-up';
 import { offsetOf, paged } from '../common/pagination';
+import { PaymentHooks } from './payment-hooks';
 import { PaymentLedger, type PaymentNotices, type PaymentRow } from './payment-ledger.service';
 import { toReversalDto } from './payment.dto';
 
 /**
- * Refunds are maker-checker reversal requests. NetPort never moves money itself:
+ * Refunds need two people: one asks, another approves. NetPort never moves money itself:
  * the ISP performs the actual M-Pesa reversal/refund in their own portal, then marks
  * the request completed with the reference. Approval debits the customer's credit ledger.
  * A reversal the provider made by itself is applied from its message, without a request.
@@ -20,6 +21,7 @@ export class ReversalsService {
   constructor(
     private readonly db: DatabaseService,
     private readonly ledger: PaymentLedger,
+    private readonly hooks: PaymentHooks,
   ) {}
 
   /** Refunds that count against the payment. Read under the payment's lock. */
@@ -57,6 +59,45 @@ export class ReversalsService {
     return !other;
   }
 
+  /**
+   * Another person must approve what `requestedById` asked for. The only person at an ISP may
+   * approve their own, after confirming it is them. True when they did.
+   */
+  async assertMayApprove(tx: Tx, staff: StaffPrincipal, requestedById: string | null): Promise<boolean> {
+    if (requestedById !== staff.id) return false;
+    if (!staff.isOwner || !(await this.isAlone(tx, staff))) throw forbidden('A different staff member must approve this reversal', 'MAKER_CHECKER');
+    assertStepUp(staff);
+    return true;
+  }
+
+  /** Saves an approved reversal: the minus line, the payment's status and its history. */
+  private async post(tx: Tx, p: PaymentRow, r: { id: string; amount: number; reason: string }, total: number, staffId: string, selfApproved: boolean): Promise<void> {
+    const full = total >= (p.amountReceived ?? p.amount);
+    await this.debit(tx, p, r, staffId);
+    if (full) await tx.update(payments).set({ status: 'reversed' }).where(eq(payments.id, p.id));
+    await this.ledger.event(tx, p, 'reversal_approved', full ? 'reversed' : p.status, { reversalId: r.id, by: staffId, ...(selfApproved ? { selfApproved: true } : {}) });
+    if (full) await this.hooks.emitReversed(tx, { ...p, status: 'reversed' });
+  }
+
+  /**
+   * Takes back all of a payment that should not have been credited. No money goes back to the
+   * customer, so nothing is left to complete. Returns why not when a refund exists already.
+   */
+  async takeBack(tx: Tx, p: PaymentRow, by: { reason: string; requestedById: string | null; decidedById: string; selfApproved: boolean; reference: string }): Promise<string | null> {
+    if (p.status === 'reversed') return 'It was already refunded or taken back.';
+    if (p.status !== 'success' || !p.creditedAt || !(await this.ledger.holder(tx, p))) return 'It is no longer on a customer’s account.';
+    const [open] = await tx.select({ id: reversalRequests.id }).from(reversalRequests).where(and(eq(reversalRequests.paymentId, p.id), ne(reversalRequests.status, 'rejected'))).limit(1);
+    if (open) return 'Part of it was refunded, or a refund is waiting. Finish it under Refunds to approve.';
+    const now = new Date();
+    const amount = p.amountReceived ?? p.amount;
+    const [r] = await tx
+      .insert(reversalRequests)
+      .values({ tenantId: p.tenantId, paymentId: p.id, amount, reason: by.reason, status: 'completed', requestedById: by.requestedById, decidedById: by.decidedById, decidedAt: now, selfApproved: by.selfApproved, completedAt: now, completionReference: by.reference })
+      .returning();
+    await this.post(tx, p, r, amount, by.decidedById, by.selfApproved);
+    return null;
+  }
+
   async request(staff: StaffPrincipal, paymentId: string, input: { amount?: number; reason: string }) {
     return this.db.tx(async (tx) => {
       const p = await this.ledger.lock(tx, paymentId);
@@ -81,26 +122,18 @@ export class ReversalsService {
       const [r] = await tx.select().from(reversalRequests).where(eq(reversalRequests.id, id)).for('update');
       if (!r) throw notFound('Reversal request', 'REVERSAL_NOT_FOUND');
       if (r.status !== 'requested') throw conflict('REVERSAL_NOT_PENDING', `Request is ${r.status}`);
-      const selfApproved = r.requestedById === staff.id;
-      if (selfApproved) {
-        if (!staff.isOwner || !(await this.isAlone(tx, staff))) throw forbidden('A different staff member must approve this reversal', 'MAKER_CHECKER');
-        assertStepUp(staff);
-      }
+      const selfApproved = await this.assertMayApprove(tx, staff, r.requestedById);
       const p = await this.ledger.lock(tx, r.paymentId);
       if (!p) throw conflict('PAYMENT_NOT_REVERSIBLE', 'Payment not found');
       const received = p.amountReceived ?? p.amount;
       const total = (await this.reversed(tx, p.id)) + r.amount;
       if (total > received) throw conflict('REVERSAL_AMOUNT_INVALID', `Only KES ${received - total + r.amount} of this payment is left to refund`);
-      await this.debit(tx, p, r, staff.id);
+      await this.post(tx, p, r, total, staff.id, selfApproved);
       const [u] = await tx
         .update(reversalRequests)
         .set({ status: 'approved', decidedById: staff.id, decidedAt: new Date(), decisionNote: note ?? null, selfApproved })
         .where(eq(reversalRequests.id, r.id))
         .returning();
-      if (total >= received) {
-        await tx.update(payments).set({ status: 'reversed' }).where(eq(payments.id, p.id));
-      }
-      await this.ledger.event(tx, p, 'reversal_approved', total >= received ? 'reversed' : p.status, { reversalId: r.id, by: staff.id, ...(selfApproved ? { selfApproved: true } : {}) });
       return toReversalDto(u);
     });
   }
@@ -139,6 +172,7 @@ export class ReversalsService {
     const full = done + amount >= received;
     if (full) await tx.update(payments).set({ status: 'reversed' }).where(eq(payments.id, p.id));
     await this.ledger.event(tx, p, 'provider_reversal', full ? 'reversed' : p.status, { reversalId: r.id, amount, reference: input.reference });
+    if (full) await this.hooks.emitReversed(tx, { ...p, status: 'reversed' });
     const code = p.providerReceipt ?? p.id.slice(0, 8);
     n.isp.push({
       key: `provider-reversal:${r.id}`,

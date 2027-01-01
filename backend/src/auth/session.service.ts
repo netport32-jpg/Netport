@@ -1,8 +1,9 @@
 import type { PlatformRole } from '../database/schema';
 import { Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
-import { and, desc, eq, gt, isNull, ne, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, isNull, ne, sql } from 'drizzle-orm';
 import { env } from '../config/env';
+import { limitFor, timeLeft, whyOver } from '../config/session-limits';
 import { DatabaseService, type Tx } from '../database/database.service';
 import {
   customers,
@@ -19,6 +20,7 @@ import {
 import { hashToken, randomToken } from '../common/crypto';
 import { unauthorized } from '../common/errors';
 import { currentStore } from '../common/context';
+import { BLOCKED_MESSAGE, signInAccess } from './pay-only.rules';
 import { signAccessToken } from './tokens';
 import { MfaService } from './mfa/mfa.service';
 import { withImpliedPermissions } from '../common/permissions';
@@ -55,10 +57,22 @@ export interface SessionPayload {
   security?: SessionSecurity;
   /** Subscribers given a temporary password must choose their own before anything else. */
   mustChangePassword?: boolean;
+  /** Subscribers suspended for not paying: the app shows only what they owe, paying and contacting the ISP. */
+  payOnly?: boolean;
   /** NetPort support inside an ISP console (src/support-access). */
   support?: { grantId: string; level: 'view' | 'fix'; expiresAt: string };
   /** NetPort team members: what they may change in the platform console. */
   platformRole?: PlatformRole;
+  /** Staff and platform team: when this sign-in ends by itself. Lengths of time, so a wrong clock on the device does not matter. */
+  limits?: SessionTimeLeft;
+}
+
+export interface SessionTimeLeft {
+  /** Signed out after this many seconds without activity. */
+  idleSeconds: number;
+  idleLeft: number;
+  /** Until they must sign in again, whatever they do. */
+  maxLeft: number;
 }
 
 export interface SessionSecurity {
@@ -75,6 +89,12 @@ export interface SessionProof {
   mfaAt?: Date | null;
   stepUpAt?: Date | null;
   methods?: string[];
+}
+
+/** The clocks of one sign-in, carried across refresh-token rotation. */
+interface Clocks {
+  signedInAt: Date;
+  lastActivityAt: Date | null;
 }
 
 export interface ActiveSession {
@@ -100,6 +120,9 @@ export interface IssuedSession {
 /** The same token twice within this time is two tabs renewing together, not a copied token. */
 const ROTATION_GRACE = sql`interval '20 seconds'`;
 
+/** The database's clock: the limits are never measured with the clock of one server or of a device. */
+const dbNow = sql<Date>`now()`.mapWith((v: string | Date) => new Date(v));
+
 /**
  * Renewing and ending the sessions of one person take turns. Without this, a renewal under way while
  * they sign out (or are suspended) could add a session just after the others were ended.
@@ -124,9 +147,12 @@ export class SessionService {
     return { ...made, payload: await this.buildPayload(type, principalId, tenantId, made.sessionId) };
   }
 
-  private async insert(tx: Tx, type: PrincipalType, principalId: string, tenantId: string | null, familyId: string, proof: SessionProof): Promise<Omit<IssuedSession, 'payload'>> {
+  private async insert(tx: Tx, type: PrincipalType, principalId: string, tenantId: string | null, familyId: string, proof: SessionProof, clocks?: Clocks): Promise<Omit<IssuedSession, 'payload'>> {
     const refreshToken = randomToken(32);
-    const refreshExpiresAt = new Date(Date.now() + env.REFRESH_TOKEN_TTL_DAYS * 86_400_000);
+    const limit = limitFor(type);
+    const refreshExpiresAt = limit
+      ? new Date((clocks?.signedInAt.getTime() ?? Date.now()) + limit.maxMinutes * 60_000)
+      : new Date(Date.now() + env.REFRESH_TOKEN_TTL_DAYS * 86_400_000);
     const store = currentStore();
     const [row] = await tx
       .insert(sessions)
@@ -142,6 +168,9 @@ export class SessionService {
         mfaAt: proof.mfaAt ?? null,
         stepUpAt: proof.stepUpAt ?? null,
         authMethods: proof.methods ?? [],
+        signedInAt: clocks?.signedInAt ?? sql`now()`,
+        // Signing in is activity; renewing is not.
+        lastActivityAt: clocks ? clocks.lastActivityAt : sql`now()`,
       })
       .returning({ id: sessions.id });
     return { refreshToken, refreshExpiresAt, sessionId: row.id };
@@ -170,6 +199,10 @@ export class SessionService {
         .select({
           revokedAt: sessions.revokedAt,
           reason: sessions.revokedReason,
+          at: dbNow,
+          signedInAt: sessions.signedInAt,
+          // Of the whole sign-in: another tab may have reported on a newer link.
+          lastActivityAt: sql<Date | null>`(select max(f.last_activity_at) from sessions f where f.family_id = ${s.familyId})`.mapWith((v: string | Date) => new Date(v)),
           mfaAt: sessions.mfaAt,
           stepUpAt: sessions.stepUpAt,
           justNow: sql<boolean>`coalesce(${sessions.revokedAt} > now() - ${ROTATION_GRACE}, false)`,
@@ -193,7 +226,20 @@ export class SessionService {
         if (expired) return refuse('Session expired', 'SESSION_EXPIRED');
         if (s.supportGrantId) return refuse('Support sessions cannot be renewed', 'SESSION_EXPIRED');
       }
-      if (!(await this.accountOpen(tx, s.principalType, s.principalId))) {
+      // A support session has already been refused above, so its grant plays no part here.
+      const over = whyOver({ principalType: s.principalType, signedInAt: now.signedInAt, lastActivityAt: now.lastActivityAt, supportGrantId: null }, now.at);
+      if (over) {
+        await this.endFamily(tx, s.familyId, over === 'idle' ? 'idle' : 'max_age');
+        return over === 'idle'
+          ? refuse('You were signed out because you were away', 'SESSION_IDLE')
+          : refuse('You have been signed in for a long time. Please sign in again.', 'SESSION_TOO_LONG');
+      }
+      const account = await this.accountState(tx, s.principalType, s.principalId);
+      if (account === 'suspended') {
+        await this.endFamily(tx, s.familyId, 'account_suspended');
+        return refuse(BLOCKED_MESSAGE, 'ACCOUNT_SUSPENDED');
+      }
+      if (account === 'closed') {
         await this.endFamily(tx, s.familyId, 'account_disabled');
         return refuse('Account disabled', 'ACCOUNT_DISABLED');
       }
@@ -201,21 +247,85 @@ export class SessionService {
       if (!now.revokedAt) await tx.update(sessions).set({ revokedAt: sql`now()`, revokedReason: 'rotated', lastUsedAt: sql`now()` }).where(eq(sessions.id, s.id));
       // One live session per sign-in, except while two tabs renew together.
       if (!now.justNow) await this.endFamily(tx, s.familyId, 'superseded');
-      return this.insert(tx, s.principalType, s.principalId, s.tenantId, s.familyId, { mfaAt: now.mfaAt, stepUpAt: now.stepUpAt, methods: s.authMethods });
+      return this.insert(tx, s.principalType, s.principalId, s.tenantId, s.familyId, { mfaAt: now.mfaAt, stepUpAt: now.stepUpAt, methods: s.authMethods }, { signedInAt: now.signedInAt, lastActivityAt: now.lastActivityAt });
     });
     if ('refused' in made) throw made.refused;
     return { ...made, payload: await this.buildPayload(s.principalType, s.principalId, s.tenantId, made.sessionId) };
   }
 
+  /**
+   * The web app says a person used it `agoSeconds` ago. Only this moves the clock: requests, live
+   * updates and renewals come from untouched tabs too. The caller's session was checked by the
+   * guard, so a sign-in that is already over cannot be brought back.
+   */
+  async reportActivity(sessionId: string, agoSeconds: number): Promise<SessionTimeLeft | null> {
+    await this.db.asSystem(async (tx) => {
+      const [s] = await tx.select({ principalId: sessions.principalId, familyId: sessions.familyId }).from(sessions).where(eq(sessions.id, sessionId));
+      if (!s) return;
+      // In turn with a renewal, which would otherwise carry over the older time.
+      await takeTurn(tx, s.principalId);
+      await tx
+        .update(sessions)
+        .set({ lastActivityAt: sql`greatest(${sessions.lastActivityAt}, now() - make_interval(secs => ${agoSeconds}))` })
+        .where(and(eq(sessions.familyId, s.familyId), isNull(sessions.revokedAt)));
+    });
+    return this.timeLeft(sessionId);
+  }
+
+  /** Asking does not count as activity. It does start the clock of a sign-in from before the limits existed. */
+  async checkTimeLeft(sessionId: string): Promise<SessionTimeLeft | null> {
+    await this.db.asSystem((tx) => tx.update(sessions).set({ lastActivityAt: sql`now()` }).where(and(eq(sessions.id, sessionId), isNull(sessions.lastActivityAt))));
+    return this.timeLeft(sessionId);
+  }
+
+  private async timeLeft(sessionId: string): Promise<SessionTimeLeft | null> {
+    const [s] = await this.db.asSystem((tx) =>
+      tx
+        .select({ at: dbNow, principalType: sessions.principalType, signedInAt: sessions.signedInAt, lastActivityAt: sessions.lastActivityAt, supportGrantId: sessions.supportGrantId })
+        .from(sessions)
+        .where(eq(sessions.id, sessionId)),
+    );
+    const idleMinutes = s && !s.supportGrantId ? limitFor(s.principalType)?.idleMinutes : null;
+    if (!s || !idleMinutes) return null;
+    const left = timeLeft(s, s.at);
+    return { idleSeconds: idleMinutes * 60, idleLeft: left.idle ?? idleMinutes * 60, maxLeft: left.max! };
+  }
+
+  /**
+   * Of these open pages' sessions, the ones whose sign-in is over. Looks at the whole sign-in: a
+   * page opened before a renewal still holds the older session.
+   */
+  async endedOf(sessionIds: string[]): Promise<Set<string>> {
+    if (!sessionIds.length) return new Set();
+    // `sessions.family_id` is written out: a column given by name loses its table here, and would match itself.
+    const rows = await this.db.asSystem((tx) =>
+      tx
+        .select({
+          id: sessions.id,
+          at: dbNow,
+          principalType: sessions.principalType,
+          signedInAt: sessions.signedInAt,
+          supportGrantId: sessions.supportGrantId,
+          lastActivityAt: sql<Date | null>`(select max(f.last_activity_at) from sessions f where f.family_id = sessions.family_id)`.mapWith((v: string | Date) => new Date(v)),
+          live: sql<boolean>`exists (select 1 from sessions f where f.family_id = sessions.family_id and f.revoked_at is null and f.expires_at > now())`,
+        })
+        .from(sessions)
+        .where(inArray(sessions.id, sessionIds)),
+    );
+    const open = new Set(rows.filter((r) => r.live && !whyOver(r, r.at)).map((r) => r.id));
+    return new Set(sessionIds.filter((id) => !open.has(id)));
+  }
+
   /** Whether this person may still have a session at all. */
-  private async accountOpen(tx: Tx, type: PrincipalType, id: string): Promise<boolean> {
+  private async accountState(tx: Tx, type: PrincipalType, id: string): Promise<'open' | 'suspended' | 'closed'> {
     if (type === 'subscriber') {
-      const [c] = await tx.select({ id: customers.id }).from(customers).where(and(eq(customers.id, id), isNull(customers.deletedAt)));
-      return !!c;
+      const [c] = await tx.select({ status: customers.status, suspensionReason: customers.suspensionReason }).from(customers).where(and(eq(customers.id, id), isNull(customers.deletedAt)));
+      if (!c) return 'closed';
+      return signInAccess(c) === 'blocked' ? 'suspended' : 'open';
     }
     const table = type === 'staff' ? staffUsers : type === 'reseller' ? resellers : platformUsers;
     const [u] = await tx.select({ status: table.status }).from(table).where(eq(table.id, id));
-    return u?.status === 'active';
+    return u?.status === 'active' ? 'open' : 'closed';
   }
 
   private async belongsTo(tenantId: string | null, slug: string | null): Promise<boolean> {
@@ -236,24 +346,31 @@ export class SessionService {
           lastUsedAt: sessions.lastUsedAt,
           createdAt: sessions.createdAt,
           methods: sessions.authMethods,
-          signedInAt: sql<Date>`(select min(f.created_at) from sessions f where f.family_id = ${sessions.familyId})`,
+          at: dbNow,
+          principalType: sessions.principalType,
+          supportGrantId: sessions.supportGrantId,
+          startedAt: sessions.signedInAt,
+          lastActivityAt: sessions.lastActivityAt,
+          signedInAt: sql<Date>`(select min(f.created_at) from sessions f where f.family_id = sessions.family_id)`,
         })
         .from(sessions)
         .where(and(eq(sessions.principalType, type), eq(sessions.principalId, principalId), isNull(sessions.revokedAt), gt(sessions.expiresAt, new Date())))
         .orderBy(desc(sessions.createdAt))
         .limit(50),
     );
+    // Over, but its browser has not come back to hear it.
+    const open = rows.filter((r) => !whyOver({ ...r, signedInAt: r.startedAt }, r.at));
     // Two tabs that renewed together hold two links of one sign-in for a while: show it once.
-    const current = rows.find((r) => r.id === currentSessionId)?.familyId;
+    const current = open.find((r) => r.id === currentSessionId)?.familyId;
     const seen = new Set<string>();
-    const devices = rows.filter((r) => !seen.has(r.familyId) && seen.add(r.familyId));
+    const devices = open.filter((r) => !seen.has(r.familyId) && seen.add(r.familyId));
     return devices.map((r) => ({
       id: r.familyId,
       userAgent: r.userAgent,
       ip: r.ip,
       signedInAt: new Date(r.signedInAt).toISOString(),
-      // The live link was minted at the last refresh: that is when the device was last active.
-      lastUsedAt: r.createdAt.toISOString(),
+      // Customers' apps do not report activity: for them, the last renewal.
+      lastUsedAt: ((limitFor(r.principalType)?.idleMinutes && r.lastActivityAt) || r.createdAt).toISOString(),
       current: r.familyId === current,
       methods: r.methods,
     }));
@@ -389,6 +506,12 @@ export class SessionService {
   }
 
   private async buildPayload(type: PrincipalType, id: string, tenantId: string | null, sessionId: string | null): Promise<SessionPayload> {
+    const payload = await this.payloadOf(type, id, tenantId, sessionId);
+    const limits = sessionId ? await this.timeLeft(sessionId) : null;
+    return limits ? { ...payload, limits } : payload;
+  }
+
+  private async payloadOf(type: PrincipalType, id: string, tenantId: string | null, sessionId: string | null): Promise<SessionPayload> {
     const access = sessionId ? signAccessToken({ sub: id, typ: type, tid: tenantId ?? undefined, sid: sessionId }) : null;
     const base = { accessToken: access?.token ?? '', expiresAt: access?.expiresAt.toISOString() ?? '' };
 
@@ -409,7 +532,7 @@ export class SessionService {
 
     const payload = await this.db.withTenant(tenantId!, async (tx): Promise<SessionPayload> => {
       const [t] = await tx
-        .select({ id: tenants.id, slug: tenants.slug, name: tenants.name, status: tenants.status })
+        .select({ id: tenants.id, slug: tenants.slug, name: tenants.name, status: tenants.status, closingAt: tenants.closingAt, closedAt: tenants.closedAt })
         .from(tenants)
         .where(eq(tenants.id, tenantId!))
         .limit(1);
@@ -491,6 +614,7 @@ export class SessionService {
         permissions: [],
         staffRoles: [],
         mustChangePassword: c.mustChangePassword,
+        payOnly: signInAccess(c) === 'pay_only',
       };
     });
     if (payload.role === 'staff' && payload.security) {

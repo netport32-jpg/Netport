@@ -66,7 +66,7 @@ export class PlatformService {
     private readonly invoicing: SaasInvoicingService,
   ) {}
 
-  // ---------- prepaid SMS credits ----------
+  // ---------- message balances ----------
 
   getTenantSmsBalance(tenantId: string) {
     return this.credits.getBalance(tenantId);
@@ -74,29 +74,26 @@ export class PlatformService {
 
   creditTenantSms(
     tenantId: string,
-    input: { segments: number; kesAmount?: number; note?: string; createdById?: string },
+    input: { amountKes: number; note?: string; createdById?: string },
   ) {
-    return this.credits.credit(tenantId, input.segments, {
+    return this.credits.credit(tenantId, Math.round(input.amountKes * 100), {
       reason: 'topup',
-      kesAmount: input.kesAmount,
       note: input.note,
       createdById: input.createdById,
     });
   }
 
-  async debitTenantSms(
+  debitTenantSms(
     tenantId: string,
-    input: { segments: number; note?: string; createdById?: string },
+    input: { amountKes: number; note?: string; createdById?: string },
   ) {
-    const r = await this.credits.debitAdjustment(tenantId, input.segments, {
+    return this.credits.debitAdjustment(tenantId, Math.round(input.amountKes * 100), {
       note: input.note,
       createdById: input.createdById,
     });
-    if (!r.ok) throw badRequest('INSUFFICIENT_SMS_CREDITS', 'Not enough SMS credits to debit');
-    return { tenantId, balanceSegments: r.balanceAfter, segments: r.segments, ledgerId: r.ledgerId };
   }
 
-  setTenantSmsPricing(tenantId: string, patch: { priceKesPerSegment?: number; lowThreshold?: number }) {
+  setTenantSmsPricing(tenantId: string, patch: { priceKes?: number; lowBalanceKes?: number }) {
     return this.credits.setPricing(tenantId, patch);
   }
 
@@ -106,10 +103,6 @@ export class PlatformService {
       from: opts.from ? new Date(opts.from) : undefined,
       to: opts.to ? new Date(opts.to) : undefined,
     });
-  }
-
-  mpesaSmsTopupStub(tenantId: string, segments: number) {
-    return this.credits.mpesaTopupStub(tenantId, segments);
   }
 
   private async plans(): Promise<Map<string, PlanRow>> {
@@ -249,6 +242,9 @@ export class PlatformService {
         scheduledPurgeAt: eraseDate(t.scheduledPurgeAt)?.toISOString(),
         createdAt: t.createdAt.toISOString(),
         deletedAt: t.deletedAt?.toISOString(),
+        /** The owner asked to close the account: when it closes, and when it did. */
+        closingAt: t.closingAt?.toISOString() ?? null,
+        closedAt: t.closedAt?.toISOString() ?? null,
         notes: t.notes ?? undefined,
       };
     });
@@ -409,10 +405,14 @@ export class PlatformService {
           // Keeps the first date when it was already suspended; a reactivated ISP is never purged.
           ...(status === 'suspended' ? { suspendedAt: sql`coalesce(${tenants.suspendedAt}, now())` } : { suspendedAt: null, scheduledPurgeAt: null }),
         })
-        .where(and(eq(tenants.id, id), isNull(tenants.deletedAt)))
+        .where(and(eq(tenants.id, id), isNull(tenants.deletedAt), isNull(tenants.closedAt)))
         .returning({ id: tenants.id }),
     );
-    if (!t) throw notFound('Tenant', 'TENANT_NOT_FOUND');
+    if (!t) {
+      // Also checks that the ISP exists. A closed one comes back only through its closing request.
+      if ((await this.getTenant(id)).closedAt) throw conflict('TENANT_CLOSED', 'The owner closed this account. Use Open again under Accounts being closed.');
+      throw notFound('Tenant', 'TENANT_NOT_FOUND');
+    }
     return this.getTenant(id);
   }
 
@@ -442,7 +442,8 @@ export class PlatformService {
           scheduledPurgeAt: null,
           suspendedAt: null,
           suspendedReason: null,
-          status: sql`case when ${tenants.trialEndsAt} > now() then 'trial' else 'active' end`,
+          // One whose owner had closed it stays closed.
+          status: sql`case when ${tenants.closedAt} is not null then 'suspended' when ${tenants.trialEndsAt} > now() then 'trial' else 'active' end`,
         })
         .where(and(eq(tenants.id, id), isNotNull(tenants.deletedAt), isNull(tenants.erasedAt)))
         .returning({ id: tenants.id }),

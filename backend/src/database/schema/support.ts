@@ -114,6 +114,26 @@ export const ticketEvents = pgTable(
   (t) => [index('ticket_events_ticket_idx').on(t.ticketId, t.createdAt)],
 );
 
+/** Private staff notes. Kept apart from ticketEvents, which customers read, so no customer page can show one. */
+export const ticketNotes = pgTable(
+  'ticket_notes',
+  {
+    id: pk(),
+    tenantId: tenantRef(),
+    ticketId: uuid('ticket_id')
+      .notNull()
+      .references(() => tickets.id, { onDelete: 'cascade' }),
+    authorId: uuid('author_id').references(() => staffUsers.id, { onDelete: 'set null' }),
+    body: text('body').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index('ticket_notes_ticket_idx').on(t.ticketId, t.createdAt),
+    index('ticket_notes_tenant_idx').on(t.tenantId),
+    index('ticket_notes_author_id_fk_idx').on(t.authorId),
+  ],
+);
+
 export type NotificationType = 'expiry' | 'payment' | 'outage' | 'promo' | 'system';
 
 export const notifications = pgTable(
@@ -146,12 +166,17 @@ export const notifications = pgTable(
 
 export type BroadcastSmsStatus = 'not_requested' | 'queued' | 'failed';
 
+/** An offer needs marketing consent and counts towards one a day; a service notice reaches everyone. */
+export type BroadcastKind = 'offer' | 'notice';
+
 export const broadcasts = pgTable(
   'broadcasts',
   {
     id: pk(),
     tenantId: tenantRef(),
     type: text('type').$type<NotificationType>().notNull(),
+    /** Null = sent before this choice existed: type 'promo' was an offer, the rest were notices. */
+    kind: text('kind').$type<BroadcastKind>(),
     title: text('title').notNull(),
     body: text('body').notNull(),
     segment: text('segment').$type<'all' | 'active' | 'expiring' | 'suspended'>().notNull(),
@@ -172,9 +197,14 @@ export const broadcasts = pgTable(
 export type MessageEventKey =
   | 'payment_success'
   | 'payment_failed'
+  | 'renewal_reminder_7d'
+  | 'renewal_reminder_5d'
   | 'renewal_reminder_3d'
+  | 'renewal_reminder_2d'
   | 'renewal_reminder_1d'
   | 'expiry_today'
+  | 'expiry_1d_ago'
+  | 'expiry_3d_ago'
   | 'service_suspended'
   | 'service_restored'
   | 'outage'

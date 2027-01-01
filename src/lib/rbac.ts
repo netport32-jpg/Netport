@@ -24,6 +24,7 @@ export type PermissionCode =
   | "payments.refund"
   | "payments.approve"
   | "payments.export"
+  | "payments.import"
   | "finance.view"
   | "invoices.manage"
   | "expenses.manage"
@@ -46,6 +47,10 @@ export type PermissionCode =
   | "campaigns.manage"
   | "vouchers.view"
   | "vouchers.manage"
+  | "messages.view"
+  | "messages.resend"
+  | "messages.wallet"
+  | "messages.gateways"
   | "broadcasts.send"
   | "templates.manage"
   | "analytics.view"
@@ -104,6 +109,7 @@ export const PERMISSIONS: PermissionDef[] = [
   { code: "payments.approve",     module: "finance",   label: "Approve manual payments", description: "Mark manual / bank payments as received and match unmatched ones." },
   { code: "payments.refund",      module: "finance",   label: "Refund payments",       description: "Issue refunds on completed payments." },
   { code: "payments.export",      module: "finance",   label: "Export payments",       description: "Download CSV / PDF payment reports." },
+  { code: "payments.import", module: "finance", label: "Import statements", description: "Upload an M-Pesa or bank statement, check the preview and credit the payments in it." },
   { code: "finance.view",         module: "finance",   label: "See revenue figures",   description: "Revenue, churn and MRR figures, expenses, VAT and what you owe NetPort." },
   { code: "invoices.manage",      module: "finance",   label: "Write invoices and quotes", description: "Create, edit, send and mark paid the invoices and quotes you write yourself (installation, equipment, corporate links)." },
   { code: "expenses.manage",      module: "finance",   label: "Record expenses",       description: "Add, edit and remove business expenses. Seeing them needs See revenue figures." },
@@ -124,6 +130,10 @@ export const PERMISSIONS: PermissionDef[] = [
   // Messages
   { code: "inbox.view",           module: "messages",  label: "See the chat inbox",    description: "Read WhatsApp and in-app conversations, including what the assistant did." },
   { code: "inbox.reply",          module: "messages",  label: "Answer chats",          description: "Take over a conversation from the assistant, reply, hand it back and close it." },
+  { code: "messages.view", module: "messages", label: "See sent messages", description: "See every SMS and email sent, what it cost and whether it arrived. Phone numbers are partly hidden." },
+  { code: "messages.resend", module: "messages", label: "Resend messages", description: "Send a message that did not arrive again. It uses the message balance. Includes See sent messages." },
+  { code: "messages.wallet", module: "messages", label: "See message balance and top up", description: "See the message balance, top-ups and charges, pay NetPort for more, and choose when to be warned that it runs low." },
+  { code: "messages.gateways", module: "messages", label: "Change SMS gateway", description: "Connect your own SMS gateway and set the sender name." },
   { code: "broadcasts.send",      module: "messages",  label: "Send messages",         description: "Send SMS / announcements to groups of customers, and renewal reminders." },
   { code: "templates.manage",     module: "messages",  label: "Change message templates", description: "Create and edit the receipt, reminder and outage message templates." },
   // Network
@@ -156,7 +166,7 @@ export const PERMISSIONS: PermissionDef[] = [
   { code: "audit.view",           module: "team",      label: "See the activity log",  description: "Inspect who did what." },
   // Settings
   { code: "settings.manage",      module: "settings",  label: "Change business settings", description: "Branding, payment and SMS providers, ticket and outage rules, integrations." },
-  { code: "billing.manage",       module: "settings",  label: "Pay NetPort",           description: "See and pay your NetPort plan invoices, change plan and buy SMS credits." },
+  { code: "billing.manage",       module: "settings",  label: "Pay NetPort",           description: "See and pay your NetPort plan invoices, change plan and top up the message balance." },
   { code: "assistant.manage",     module: "settings",  label: "Set up the assistant",  description: "Turn the support assistant on, choose its quality tier and spending caps, and connect WhatsApp." },
   { code: "developers.manage",    module: "settings",  label: "Manage API keys and webhooks", description: "Create and revoke API keys and webhook endpoints that let other systems read and change your data." },
 ];
@@ -199,7 +209,7 @@ export const PRESET_ROLES: PresetRoleDef[] = [
       "customers.view", "customers.extend", "customers.location",
       "plans.view",
       "tickets.view", "tickets.respond", "tickets.resolve",
-      "inbox.view", "inbox.reply",
+      "inbox.view", "inbox.reply", "messages.view", "messages.resend",
       "feedback.view", "feedback.request",
       "compensation.manage", "jobs.view",
       "vouchers.view",
@@ -213,7 +223,8 @@ export const PRESET_ROLES: PresetRoleDef[] = [
       "overview.view",
       "customers.search",
       "plans.view",
-      "payments.view", "payments.refund", "payments.approve", "payments.export",
+      "payments.view", "payments.refund", "payments.approve", "payments.export", "payments.import",
+      "messages.view", "messages.wallet",
       "finance.view",
       "invoices.manage",
       "expenses.manage",
@@ -233,6 +244,7 @@ export const PRESET_ROLES: PresetRoleDef[] = [
       "campaigns.view", "campaigns.manage",
       "vouchers.view", "vouchers.manage",
       "referrals.view", "referrals.manage",
+      "messages.view", "messages.resend",
       "broadcasts.send", "templates.manage",
       "feedback.view", "analytics.view",
       "resellers.view", "resellers.manage",

@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
 import { z } from 'zod';
-import { Audit, CurrentStaff, Principals, RequirePermissions } from '../common/decorators';
+import { Audit, CurrentStaff, Principals, RequireAnyPermission, RequirePermissions } from '../common/decorators';
 import type { StaffPrincipal } from '../common/principal';
 import { listOf } from '../common/pagination';
 import { zBody, zPhone } from '../common/zod.pipe';
@@ -17,6 +17,7 @@ import {
   type TenantPlanTier,
 } from '../database/schema';
 import { MessagingCreditsService } from '../messaging/messaging-credits.service';
+import { WalletWarningsService } from '../messaging/wallet-warnings.service';
 import { badRequest, notFound } from '../common/errors';
 import { PlatformReceivingService } from './platform-receiving.service';
 import { PlatformPaymentsService } from './platform-payments.service';
@@ -27,7 +28,7 @@ import { CHECKOUT_REFERENCE, MIN_AI_TOPUP_KES, MIN_SMS_TOPUP_KES } from './platf
 
 const tier = z.enum(['starter', 'growth', 'scale', 'enterprise']);
 const claimProvider = z.enum(['mpesa', 'bank']);
-/** SMS credits by how many messages, or by how much money (what most ISPs think in). */
+/** A top-up by how much money, or by how many SMS of 160 characters. */
 const smsAmount = z
   .object({
     segments: z.coerce.number().int().min(1).max(1_000_000).optional(),
@@ -55,6 +56,7 @@ export class SaasBillingController {
     private readonly payments: PlatformPaymentsService,
     private readonly lifecycle: PlatformLifecycleService,
     private readonly credits: MessagingCreditsService,
+    private readonly warnings: WalletWarningsService,
     private readonly invoicing: SaasInvoicingService,
   ) {}
 
@@ -85,18 +87,7 @@ export class SaasBillingController {
         .limit(24),
     );
     const open = invoices.find((i) => i.status === 'open' || i.status === 'overdue');
-    const balance = await this.credits.getBalance(s.tenantId);
-    // ISPs with their own SMS gateway only use NetPort credits as a fallback, if at all.
-    const smsRoute = await this.db.withTenant(s.tenantId, async (tx) => ({
-      own: (
-        await tx
-          .select({ n: count() })
-          .from(tenantSmsGateways)
-          .where(and(eq(tenantSmsGateways.tenantId, s.tenantId), eq(tenantSmsGateways.isActive, true), isNotNull(tenantSmsGateways.verifiedAt)))
-      )[0].n,
-      fallback: (await tx.select({ f: tenantSettings.smsPlatformFallback }).from(tenantSettings).where(eq(tenantSettings.tenantId, s.tenantId)))[0]?.f ?? true,
-    }));
-    const sms = { ...balance, ownGateways: Number(smsRoute.own), platformFallback: smsRoute.fallback, minTopUpKes: MIN_SMS_TOPUP_KES };
+    const sms = await this.smsWallet(s.tenantId);
     // Assistant credit, so whoever pays NetPort sees it next to SMS credit (1 credit = KES 0.01).
     const ai = await this.db.withTenant(s.tenantId, async (tx) => {
       const [b] = await tx.select({ c: assistantBalances.balanceCredits }).from(assistantBalances).where(eq(assistantBalances.tenantId, s.tenantId));
@@ -181,6 +172,29 @@ export class SaasBillingController {
     };
   }
 
+  private async smsWallet(tenantId: string) {
+    const balance = await this.warnings.balance(tenantId);
+    // ISPs with their own SMS gateway only use the NetPort balance as a fallback, if at all.
+    const smsRoute = await this.db.withTenant(tenantId, async (tx) => ({
+      own: (
+        await tx
+          .select({ n: count() })
+          .from(tenantSmsGateways)
+          .where(and(eq(tenantSmsGateways.tenantId, tenantId), eq(tenantSmsGateways.isActive, true), isNotNull(tenantSmsGateways.verifiedAt)))
+      )[0].n,
+      fallback: (await tx.select({ f: tenantSettings.smsPlatformFallback }).from(tenantSettings).where(eq(tenantSettings.tenantId, tenantId)))[0]?.f ?? true,
+    }));
+    return { ...balance, ownGateways: Number(smsRoute.own), platformFallback: smsRoute.fallback, minTopUpKes: MIN_SMS_TOPUP_KES };
+  }
+
+  /** The message balance and how to pay for more, without the rest of the bill. */
+  @RequireAnyPermission('billing.manage', 'messages.wallet')
+  @Get('sms-credits')
+  async smsCredits(@CurrentStaff() s: StaffPrincipal) {
+    const [sms, used, receiving] = await Promise.all([this.smsWallet(s.tenantId), this.credits.usedThisMonth(s.tenantId), this.getReceivingInstructions(s)]);
+    return { sms: { ...sms, usedThisMonthKes: used.usedKes, sentThisMonth: used.messages }, receiving };
+  }
+
   /** What the console shows on every page: a bill to pay, or the trial's last days. */
   @RequirePermissions('billing.manage')
   @Get('notice')
@@ -258,7 +272,7 @@ export class SaasBillingController {
     return this.payments.stkPayInvoice(s, { invoiceId: id, phone: b.phone });
   }
 
-  @RequirePermissions('billing.manage')
+  @RequireAnyPermission('billing.manage', 'messages.wallet')
   @Audit('saas.sms_claim', 'platform_payment')
   @Post('sms-credits/claim')
   claimSms(
@@ -268,7 +282,7 @@ export class SaasBillingController {
     return this.payments.claimSmsCredits(s, b);
   }
 
-  @RequirePermissions('billing.manage')
+  @RequireAnyPermission('billing.manage', 'messages.wallet')
   @Audit('saas.sms_stk', 'platform_payment')
   @Post('sms-credits/stk')
   stkSms(
@@ -338,7 +352,7 @@ export class SaasBillingController {
     return this.payments.startCheckout(s, { kind: 'saas_invoice', invoiceId: id });
   }
 
-  @RequirePermissions('billing.manage')
+  @RequireAnyPermission('billing.manage', 'messages.wallet')
   @Audit('saas.sms_checkout', 'platform_payment')
   @Post('sms-credits/checkout')
   checkoutSms(
@@ -351,14 +365,14 @@ export class SaasBillingController {
   // ---- Following one payment ----
 
   /** For the page waiting on an M-Pesa prompt or Paystack: checks with them when it is overdue. */
-  @RequirePermissions('billing.manage')
+  @RequireAnyPermission('billing.manage', 'messages.wallet')
   @Get('payments/:id')
   payment(@CurrentStaff() s: StaffPrincipal, @Param('id', ParseUUIDPipe) id: string) {
     return this.payments.getForTenant(s, id);
   }
 
   /** "I paid but it isn't showing": the receipt code for one payment we could not confirm. */
-  @RequirePermissions('billing.manage')
+  @RequireAnyPermission('billing.manage', 'messages.wallet')
   @Audit('saas.payment_claim', 'platform_payment')
   @Post('payments/:id/claim')
   claimPayment(
@@ -370,7 +384,7 @@ export class SaasBillingController {
   }
 
   /** After Paystack sends the ISP back: confirms with Paystack (never trusts the address). */
-  @RequirePermissions('billing.manage')
+  @RequireAnyPermission('billing.manage', 'messages.wallet')
   @Post('checkout/:reference/confirm')
   confirmCheckout(@CurrentStaff() s: StaffPrincipal, @Param('reference') reference: string) {
     if (!CHECKOUT_REFERENCE.test(reference)) throw badRequest('INVALID_REFERENCE', 'Unknown payment reference');
@@ -383,7 +397,7 @@ export class SaasBillingController {
     return listOf(await this.payments.listForTenant(s.tenantId));
   }
 
-  @RequirePermissions('billing.manage')
+  @RequireAnyPermission('billing.manage', 'messages.wallet')
   @Post('sms-credits/estimate')
   async estimateSms(
     @CurrentStaff() s: StaffPrincipal,
@@ -391,11 +405,7 @@ export class SaasBillingController {
   ) {
     const bal = await this.credits.getBalance(s.tenantId);
     const q = await this.payments.quote(s.tenantId, { kind: 'sms_credits', ...b });
-    return {
-      segments: q.segments ?? 0,
-      priceKesPerSegment: bal.priceKesPerSegment,
-      estimatedKes: q.amountKes,
-      balanceSegments: bal.balanceSegments,
-    };
+    const creditKes = (q.creditCents ?? 0) / 100;
+    return { amountKes: q.amountKes, creditKes, bonusKes: Math.round((creditKes - q.amountKes) * 100) / 100, messages: q.segments ?? 0, priceKes: bal.priceKes, balanceKes: bal.balanceKes };
   }
 }

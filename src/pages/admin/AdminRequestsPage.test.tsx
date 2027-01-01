@@ -92,6 +92,15 @@ describe("New requests", () => {
     expect(screen.getByRole("button", { name: "I called them" })).toBeEnabled();
   });
 
+  it("explains why there is nothing to choose when the ISP sells no home packages", async () => {
+    show(STAFF, [{ ...REQ, plan: null }], "/admin/requests?id=r1");
+    fireEvent.click(await screen.findByRole("button", { name: "Book visit" }));
+    const dialog = await screen.findByRole("dialog", { name: /Book a visit/ });
+    expect(await within(dialog).findByText("No home packages yet")).toBeInTheDocument();
+    expect(within(dialog).getByRole("link", { name: "Add a package" })).toHaveAttribute("href", "/admin/plans");
+    expect(within(dialog).getByRole("combobox", { name: "Package" })).toBeDisabled();
+  });
+
   it("books with the package they chose and shows the server's reason when it can't", async () => {
     show(STAFF, [REQ], "/admin/requests?id=r1");
     fireEvent.click(await screen.findByRole("button", { name: "Book visit" }));

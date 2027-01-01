@@ -1,5 +1,6 @@
 import { Global, Module } from '@nestjs/common';
 import { env } from '../config/env';
+import { ConnectionCheckModule } from '../connection-check/connection-check.module';
 import { CustomersModule } from '../customers/customers.module';
 import { JobsModule } from '../jobs/jobs.module';
 import { PaymentsModule } from '../payments/payments.module';
@@ -27,7 +28,7 @@ import { WhatsappWebhookController } from './whatsapp-webhook.controller';
 /** Support assistant, WhatsApp channel and human inbox (§9.3, §19). */
 @Global()
 @Module({
-  imports: [CustomersModule, PaymentsModule, TicketsModule, JobsModule],
+  imports: [CustomersModule, PaymentsModule, TicketsModule, JobsModule, ConnectionCheckModule],
   controllers: [KnowledgeController, AssistantSettingsController, WhatsappController, InboxController, MyAssistantController, PlatformAssistantController, WhatsappWebhookController, WaTemplatesController],
   providers: [
     AssistantService,

@@ -27,6 +27,8 @@ import {
 import { incidentRef } from '../incidents/incident-rules';
 import { IncidentsService, type IncidentRow } from '../incidents/incidents.service';
 import { chunk } from '../marketing/segments';
+import { quietHoursEnd } from '../common/quiet-hours';
+import { reminderPrefs } from '../billing/renewal-reminders.service';
 import { MessagingService } from '../messaging/messaging.service';
 import { estimateSmsSegments } from '../messaging/sms-segments';
 import { QUEUES, QueueService } from '../queues/queue.service';
@@ -211,7 +213,7 @@ export class CompensationService implements OnModuleInit {
         needsApproval: total > policy.approvalAbove,
         approvalAbove: policy.approvalAbove,
         message,
-        sms: input.notifySms ? { recipients: fresh.length, segmentsPerMessage: per, totalSegments: per * fresh.length } : null,
+        sms: input.notifySms ? { recipients: fresh.length, segmentsPerMessage: per, totalSegments: per * fresh.length, ...(await this.messaging.smsCost(tenantId, 'lifecycle', per, fresh.length)) } : null,
         sample: fresh.slice(0, 20).map((c, i) => ({ customerId: c.customerId, fullName: c.fullName, accountNumber: c.accountNumber, value: values[i] })),
       };
     });
@@ -318,6 +320,12 @@ export class CompensationService implements OnModuleInit {
       if (r.status !== 'draft') throw conflict('COMPENSATION_NOT_DRAFT', `This compensation is already ${r.status}`);
       const { count, total } = await this.freeze(tx, r);
       if (!count) throw unprocessable('COMPENSATION_EMPTY', 'Nobody matches (or everyone was already compensated for this outage)');
+      if (r.notifySms) {
+        // Before it is promised to anybody: everyone is told, or the SMS is taken out of the draft.
+        const outage = await this.outage(tx, r.incidentId);
+        const text = r.message ?? defaultCompensationMessage({ isp: await ispName(tx, r.tenantId), grant: r.grant, seconds: this.seconds(r.grant, outage), incident: !!outage });
+        await this.messaging.mustAfford(r.tenantId, 'lifecycle', estimateSmsSegments(text).segments, count);
+      }
       const policy = await this.policy(tx, r.tenantId);
       const selfApprove = total <= policy.approvalAbove;
       const now = new Date();
@@ -477,7 +485,15 @@ export class CompensationService implements OnModuleInit {
       smsBody: body,
       respectPrefs: false,
       messageClass: 'lifecycle',
+      // Given by itself when an outage ended: no reason to wake anybody. Staff who decide see it go at once.
+      notBefore: run.decidedById || !phone ? null : await this.quietUntil(run.tenantId),
     });
+  }
+
+  private async quietUntil(tenantId: string): Promise<Date | null> {
+    const [s] = await this.db.withTenant(tenantId, (tx) => tx.select({ reminderPrefs: tenantSettings.reminderPrefs, timezone: tenantSettings.timezone }).from(tenantSettings).where(eq(tenantSettings.tenantId, tenantId)));
+    const p = reminderPrefs(s);
+    return p.quiet ? quietHoursEnd(new Date(), s?.timezone ?? 'Africa/Nairobi', { from: p.quietFrom, to: p.quietTo }) : null;
   }
 
   // ---------------------------------------------------------------- automatic outage credit (§8.2)

@@ -85,7 +85,7 @@ export default function PlatformReceivingPage() {
       <header>
         <h1 className="text-2xl font-semibold tracking-tight">Receiving methods</h1>
         <p className="text-sm text-muted-foreground">
-          Where ISPs pay NetPort SaaS fees and SMS credits. Never the subscriber Paybill — configure your Till/bank only.
+          Where ISPs pay NetPort SaaS fees and message top-ups. Never the subscriber Paybill — configure your Till/bank only.
         </p>
       </header>
 

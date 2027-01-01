@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Loader2, Plus, Search } from "lucide-react";
@@ -8,6 +9,7 @@ import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
+import { CollectionsSection } from "@/components/admin/equipment/CollectionsSection";
 import { useAdminPermissions } from "@/components/admin/useAdminPermissions";
 import { errorMessage } from "@/lib/api";
 import { adminApi } from "@/lib/admin-api";
@@ -31,6 +33,8 @@ const STATUS_ORDER: EquipmentStatus[] = ["in_stock", "with_technician", "install
 export default function AdminEquipmentPage() {
   const { can } = useAdminPermissions();
   const canManage = can("equipment.manage");
+  const [params, setParams] = useSearchParams();
+  const collecting = params.get("tab") === "collect";
   const [status, setStatus] = useState<EquipmentStatus | "">("");
   const [kind, setKind] = useState<EquipmentKind | "">("");
   const [search, setSearch] = useState("");
@@ -40,6 +44,7 @@ export default function AdminEquipmentPage() {
     queryKey: ["equipment", status, kind, q],
     queryFn: () => infraApi.equipment({ status: status || undefined, kind: kind || undefined, search: q || undefined }),
     placeholderData: (p) => p,
+    enabled: !collecting,
   });
   const s = data?.summary ?? {};
 
@@ -50,8 +55,14 @@ export default function AdminEquipmentPage() {
           <h1 className="text-2xl font-semibold tracking-tight">Equipment</h1>
           <p className="text-sm text-muted-foreground">Routers, ONUs, radios and cable you own: in the store, with a technician, or installed at a customer or site.</p>
         </div>
-        {canManage && <Button onClick={() => setEditing("new")}><Plus className="mr-1.5 h-4 w-4" aria-hidden />Add equipment</Button>}
+        {canManage && !collecting && <Button onClick={() => setEditing("new")}><Plus className="mr-1.5 h-4 w-4" aria-hidden />Add equipment</Button>}
       </header>
+
+      <div className="flex gap-2" role="group" aria-label="Show">
+        <Button size="sm" variant={collecting ? "outline" : "default"} aria-pressed={!collecting} onClick={() => setParams({})}>All equipment</Button>
+        <Button size="sm" variant={collecting ? "default" : "outline"} aria-pressed={collecting} onClick={() => setParams({ tab: "collect" })}>To collect</Button>
+      </div>
+      {collecting ? <CollectionsSection /> : <>
 
       <section className="grid gap-3 sm:grid-cols-3 lg:grid-cols-5" aria-label="Summary">
         {STATUS_ORDER.map((k) => (
@@ -115,6 +126,7 @@ export default function AdminEquipmentPage() {
           </table>
         </div>
       )}
+      </>}
       {editing && <ItemDialog item={editing === "new" ? null : editing} onClose={() => setEditing(null)} />}
     </div>
   );

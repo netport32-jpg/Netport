@@ -28,7 +28,7 @@ export const ADMIN_NAV: NavSection[] = [
       { to: "/admin/queue", label: "Find a customer", perm: "customers.search" },
       { to: "/admin/customers", label: "All customers", perm: "customers.view" },
       { to: "/admin/requests", label: "New requests", perm: "customers.view" },
-      { to: "/admin/approvals", label: "Approvals", perm: "customers.extend" },
+      { to: "/admin/approvals", label: "Approvals", perm: ["customers.extend", "payments.approve"] },
       { to: "/admin/customers/import", label: "Import customers", perm: "customers.import" },
     ],
   },
@@ -87,6 +87,7 @@ export const ADMIN_NAV: NavSection[] = [
     items: [
       { to: "/admin/inbox", label: "Inbox", perm: "inbox.view" },
       { to: "/admin/broadcasts", label: "Send a message", perm: "broadcasts.send" },
+      { to: "/admin/messages", label: "Sent messages", perm: "messages.view" },
       { to: "/admin/templates", label: "Message templates", perm: ["templates.manage", "broadcasts.send"] },
     ],
   },
@@ -139,7 +140,7 @@ export const ADMIN_NAV: NavSection[] = [
  */
 export const NETPORT_NAV: NavSection[] = [
   { id: "np-billing", label: "Plan & billing", icon: Receipt, to: "/admin/billing", perm: "billing.manage" },
-  { id: "np-credits", label: "SMS & AI credits", icon: Coins, to: "/admin/billing/sms", perm: "billing.manage" },
+  { id: "np-credits", label: "SMS & AI credits", icon: Coins, to: "/admin/billing/sms", perm: ["billing.manage", "messages.wallet"] },
   { id: "np-ideas", label: "Ideas for NetPort", icon: Lightbulb, to: "/admin/feedback-to-netport" },
   { id: "np-help", label: "Help & guides", icon: BookOpen, to: "/admin/docs" },
 ];

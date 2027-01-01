@@ -33,8 +33,11 @@ function pgError(err: unknown): { code: string; constraint?: string; message?: s
   return cause ? pgError(cause) : null;
 }
 
-/** The database is away, restarting, full or too slow: say "try again", not "something broke". */
-const UNAVAILABLE_PG = new Set(['57P01', '57P02', '57P03', '57014', '53300', '08000', '08001', '08003', '08006']);
+/**
+ * The database is away, restarting, full or too slow, or two people changed the same records at once
+ * and this one lost (40P01, 40001): nothing was saved. Say "try again", not "something broke".
+ */
+const UNAVAILABLE_PG = new Set(['57P01', '57P02', '57P03', '57014', '53300', '08000', '08001', '08003', '08006', '40P01', '40001']);
 const UNAVAILABLE_TEXT = /ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|Connection terminated|timeout exceeded when trying to connect|Query read timeout/;
 
 export function isUnavailable(err: unknown, depth = 0): boolean {
@@ -95,7 +98,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
     // body-parser (http-errors): too large, malformed JSON, bad encoding — client errors, not 500s.
     const he = exception as { status?: unknown; expose?: unknown; type?: unknown };
     if (typeof he?.status === 'number' && he.status >= 400 && he.status < 500 && he.expose === true && typeof he.type === 'string') {
-      const message = he.status === 413 ? 'Request body is too large' : he.type === 'entity.parse.failed' ? 'Malformed request body' : 'Invalid request body';
+      const message = he.status === 413 ? 'This is too large to send. Choose a smaller file or a shorter period, and send it in parts.' : he.type === 'entity.parse.failed' ? 'Malformed request body' : 'Invalid request body';
       return { statusCode: he.status, error: STATUS_CODES[he.status] ?? 'BAD_REQUEST', message };
     }
     const pg = pgError(exception);

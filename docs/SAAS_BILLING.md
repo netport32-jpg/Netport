@@ -1,6 +1,6 @@
 # ISP → NetPort SaaS billing
 
-How NetPort (platform owner) bills ISPs for the product, collects payment on the **owner’s Till/bank**, and meters prepaid SMS credits. Subscriber M-Pesa never passes through NetPort.
+How NetPort (platform owner) bills ISPs for the product, collects payment on the **owner’s Till/bank**, and keeps each ISP's message balance. Subscriber M-Pesa never passes through NetPort.
 
 ## Product decisions
 
@@ -16,7 +16,7 @@ How NetPort (platform owner) bills ISPs for the product, collects payment on the
 | **Starting a plan** | Removed on 24 December 2026: nobody pays a first month in advance. A `plan_start` payment made before that still settles into credit. |
 | **Advance credit** | Not stored: credit = paid advance invoices − `credit_applied_kes` on non-void invoices. `invoiceMonth` takes it off the month's gross; fully covered → invoice `paid`, reference `ADVANCE`, no review needed. Voiding a bill gives its credit back. |
 | **Receipt codes** | Only for reconciliation. Online payments (STK, Paystack) confirm by themselves: `GET /saas-billing/payments/:id` follows one (queries Daraja STK status after 25 s; re-verifies Paystack). If it never shows: `POST /saas-billing/payments/:id/claim {reference}` → `pending_approval` for the platform owner. Manual Paybill/Till/bank payments use `claim`. A code is accepted once (`REFERENCE_ALREADY_USED`, unique `(provider, provider_receipt)`). |
-| **SMS top-up** | By amount: `amountKes` (at least KES 50, `TOPUP_TOO_SMALL`) buys `floor(amount ÷ price per segment)`; `segments` still accepted. Exactly one of the two. Page: *Billing → SMS credits*. |
+| **SMS top-up** | By amount: `amountKes` (at least KES 50, `TOPUP_TOO_SMALL`) adds that amount plus the bonus to the message balance, in money; `segments` still accepted. Exactly one of the two. Pages: *Messages* and *SMS & AI credits*. See [COMMS.md](./COMMS.md). |
 | **On pay success** | Invoice → paid; tenant → `active`; `billing_period_end` extended ~1 month; purge cleared. SMS claims credit `tenant_message_balances`. |
 | **Due and late** | 7 days to pay. Emails: the bill, 2 days before the due date, on the day, when late, when paused, and 7 days and 1 day before deletion (`platform_invoices.reminder_stage` keeps reminders to one each). The console shows the bill on every page to staff who can pay (`GET /saas-billing/notice`). Paused 3 days after the due date (`suspend_after_days`). |
 | **Grace** | Default **30 days** after suspension (`suspension_grace_days`: 7 \| 14 \| 30 on receiving settings). |
@@ -96,7 +96,7 @@ Migration: `backend/drizzle/0009_saas_owner_billing.sql`.
 ## UI
 
 - **Admin → Billing → Plan & payments** (`/admin/billing`) — price, next bill date, this month so far, pay bills (M-Pesa prompt, Paystack, or Paybill/Till/bank + code), receipts  
-- **Admin → Billing → SMS credits** (`/admin/billing/sms`) — top up by amount, recent top-ups  
+- **Admin → SMS & AI credits** (`/admin/billing/sms`) — top up by amount, recent top-ups  
 - **Platform → Receiving** — Till/bank + grace  
 - **Platform → Billing** — invoices, claims queue, lifecycle run  
 - **Platform → Prices** — hotspot %, PPPoE rate, minimum; limits and features  
@@ -117,7 +117,7 @@ Prefer DB receiving config. Optional fallback for STK consumer key/secret:
 3. Platform → Billing: generate / create invoice for a trial/active tenant.  
 4. Admin → Billing (as ISP): see invoice + Till instructions; submit claim **or** STK.  
 5. Platform → Billing: approve claim (or wait for STK callback) → tenant `active`, `billing_period_end` set.  
-6. Admin → Billing: buy SMS credits (claim/STK) → approve → balance rises.  
+6. Admin → Billing: top up the message balance (claim/STK) → approve → balance rises.  
 7. **Suspend loop:** set invoice overdue (or run lifecycle after due) → `past_due` → `suspended` → admin locked except Billing; subscriber login fails with ISP suspended message.  
 8. Pay during grace → restore `active`, clear `scheduled_purge_at`.  
 9. Or let grace expire → `purge_scheduled` → lifecycle hard-deletes (irreversible — use a throwaway tenant).  
@@ -127,6 +127,12 @@ Prefer DB receiving config. Optional fallback for STK consumer key/secret:
 - [PRICING_UNIT_ECONOMICS.md](./PRICING_UNIT_ECONOMICS.md)  
 - [COMMS.md](./COMMS.md) — SMS prepaid ledger  
 - [MPESA.md](./MPESA.md) — subscriber collection (separate from this flow)  
+
+## Closing at the owner's request
+
+Plan & billing, *Close this account* (`/saas-billing/closing`, owner only, fresh identity check). It closes at the end of the billing month, or of the free trial. Until then nothing changes and the owner can cancel. Platform → ISPs lists the requests, and the team gets an email.
+
+On the day, after the last bill is made, the lifecycle job sets `suspended` + `closed_at` and removes any erase date. Everything can be read and downloaded, nothing changed; the customer app and online payments stop; no router is touched. Paying the last bill or *Reactivate* does not open it: *Open again* on the request does. Nothing is deleted by itself: deleting a closed ISP is a separate decision.
 
 ## Deleting an ISP
 

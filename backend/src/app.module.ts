@@ -41,6 +41,7 @@ import { NotificationsModule } from './notifications/notifications.module';
 import { WorkerModule } from './queues/worker.module';
 import { PlansModule } from './plans/plans.module';
 import { AnalyticsModule } from './analytics/analytics.module';
+import { ConnectionCheckModule } from './connection-check/connection-check.module';
 import { InfrastructureModule } from './infrastructure/infrastructure.module';
 import { FinanceModule } from './finance/finance.module';
 import { DeveloperModule } from './developer/developer.module';
@@ -89,6 +90,7 @@ export const DOMAIN_MODULES = [
   imports: [
     AnalyticsModule,
     InfrastructureModule,
+    ConnectionCheckModule,
     FinanceModule,
     DeveloperModule,
     LoggerModule.forRoot(loggerParams),

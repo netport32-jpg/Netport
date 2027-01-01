@@ -1,8 +1,9 @@
 import { sql } from 'drizzle-orm';
-import { boolean, index, integer, jsonb, pgTable, primaryKey, text, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { bigint, boolean, index, integer, jsonb, pgTable, primaryKey, text, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { createdAt, pk, ts, updatedAt } from './_common';
 import { tenants } from './platform';
-import { customers } from './billing';
+import { customers, payments } from './billing';
+import { tenantCollectionAccounts } from './tenancy';
 
 const tenantRef = () =>
   uuid('tenant_id')
@@ -130,4 +131,118 @@ export const legacyPayments = pgTable(
     index('legacy_payments_customer_idx').on(t.tenantId, t.customerId, t.paidAt),
     uniqueIndex('legacy_payments_ref_uq').on(t.tenantId, t.sourceSystem, t.externalRef).where(sql`external_ref is not null`),
   ],
+);
+
+// ---------------------------------------------------------------- statement uploads
+
+/** `stopped`: the server restarted half-way. Importing the file again finishes it. */
+export type StatementImportStatus = 'running' | 'completed' | 'stopped';
+export type StatementUndoStatus = 'requested' | 'running' | 'done';
+
+/** One uploaded M-Pesa or bank statement. */
+export const statementImports = pgTable(
+  'statement_imports',
+  {
+    id: pk(),
+    tenantId: tenantRef(),
+    provider: text('provider').$type<'mpesa' | 'bank'>().notNull(),
+    /** The Paybill or Till the statement is for, when it is known. */
+    collectionAccountId: uuid('collection_account_id').references(() => tenantCollectionAccounts.id, { onDelete: 'set null' }),
+    fileName: text('file_name'),
+    /** SHA-256 of the rows, so a file and the same text pasted count as one. */
+    fileHash: text('file_hash').notNull(),
+    /** One per preview: pressing Confirm twice is one import. */
+    requestKey: uuid('request_key'),
+    status: text('status').$type<StatementImportStatus>().notNull().default('running'),
+    periodFrom: ts('period_from'),
+    periodTo: ts('period_to'),
+    lineCount: integer('line_count').notNull().default(0),
+    /** Money out, fees and failed lines: counted, not kept. */
+    ignoredCount: integer('ignored_count').notNull().default(0),
+    importedById: uuid('imported_by_id'),
+    completedAt: ts('completed_at'),
+    undoStatus: text('undo_status').$type<StatementUndoStatus>(),
+    undoReason: text('undo_reason'),
+    undoRequestedById: uuid('undo_requested_by_id'),
+    undoRequestedAt: ts('undo_requested_at'),
+    undoDecidedById: uuid('undo_decided_by_id'),
+    undoSelfApproved: boolean('undo_self_approved').notNull().default(false),
+    undoneAt: ts('undone_at'),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex('statement_imports_request_uq').on(t.tenantId, t.requestKey).where(sql`request_key is not null`),
+    uniqueIndex('statement_imports_running_uq').on(t.tenantId, t.fileHash).where(sql`status = 'running'`),
+    index('statement_imports_tenant_idx').on(t.tenantId, t.createdAt),
+    index('statement_imports_hash_idx').on(t.tenantId, t.fileHash),
+    index('statement_imports_collection_account_id_fk_idx').on(t.collectionAccountId),
+  ],
+);
+
+/**
+ * credited: on a customer's account now. claim: the same, by confirming what a customer had reported.
+ * recorded: NetPort already had it. held: may be a repeat, staff decide. unmatched: no customer yet.
+ * small: under one shilling, kept but nothing to credit.
+ */
+export type StatementOutcome = 'credited' | 'claim' | 'recorded' | 'held' | 'unmatched' | 'small' | 'error';
+
+/** What one line of a statement did. Saved together with the money it moved. */
+export const statementImportLines = pgTable(
+  'statement_import_lines',
+  {
+    id: pk(),
+    tenantId: tenantRef(),
+    importId: uuid('import_id')
+      .notNull()
+      .references(() => statementImports.id, { onDelete: 'cascade' }),
+    line: integer('line').notNull(),
+    code: text('code'),
+    amountCents: bigint('amount_cents', { mode: 'number' }),
+    paidAt: ts('paid_at'),
+    accountRef: text('account_ref'),
+    outcome: text('outcome').$type<StatementOutcome>().notNull(),
+    message: text('message'),
+    paymentId: uuid('payment_id').references(() => payments.id),
+    /** This import made the payment row. */
+    createdPayment: boolean('created_payment').notNull().default(false),
+    /** This import put the money on the customer's account. */
+    creditedPayment: boolean('credited_payment').notNull().default(false),
+    undoResult: text('undo_result').$type<'reversed' | 'withdrawn' | 'kept'>(),
+    undoMessage: text('undo_message'),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex('statement_import_lines_line_uq').on(t.importId, t.line),
+    index('statement_import_lines_code_idx').on(t.importId, t.code),
+    index('statement_import_lines_tenant_id_fk_idx').on(t.tenantId),
+    index('statement_import_lines_payment_id_fk_idx').on(t.paymentId),
+  ],
+);
+
+/** Asking M-Pesa for payments NetPort never heard about, per collection account. No row means off. */
+export const missedPaymentChecks = pgTable(
+  'missed_payment_checks',
+  {
+    accountId: uuid('account_id')
+      .primaryKey()
+      .references(() => tenantCollectionAccounts.id, { onDelete: 'cascade' }),
+    tenantId: tenantRef(),
+    enabled: boolean('enabled').notNull().default(false),
+    /** The Safaricom line in the Paybill's records; Safaricom asks for it once. */
+    nominatedNumber: text('nominated_number'),
+    registeredAt: ts('registered_at'),
+    lastCheckedAt: ts('last_checked_at'),
+    /** M-Pesa was asked about everything up to this moment. */
+    coveredUntil: ts('covered_until'),
+    lastError: text('last_error'),
+    lastRecoveredAt: ts('last_recovered_at'),
+    recoveredCount: integer('recovered_count').notNull().default(0),
+    /** A time M-Pesa no longer answers for (older than 48 hours): it needs a statement. */
+    gapFrom: ts('gap_from'),
+    gapTo: ts('gap_to'),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index('missed_payment_checks_tenant_id_fk_idx').on(t.tenantId), index('missed_payment_checks_due_idx').on(t.lastCheckedAt).where(sql`enabled`)],
 );

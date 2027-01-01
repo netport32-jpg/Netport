@@ -261,6 +261,20 @@ export interface ConnectionPrefs {
 
 export const DEFAULT_CONNECTION_PREFS: ConnectionPrefs = { payWhen: 'after_install', remindAfterHours: 2, websiteForm: true };
 
+/** Which automatic payment reminders go out, and when nothing that can wait is sent. */
+export interface ReminderPrefs {
+  /** Days before the package ends; 0 is the same day. */
+  before: number[];
+  /** Days after it ended, while something is left to pay. */
+  after: number[];
+  quiet: boolean;
+  /** Whole hours on the ISP's own clock. */
+  quietFrom: number;
+  quietTo: number;
+}
+
+export const DEFAULT_REMINDER_PREFS: ReminderPrefs = { before: [3, 1], after: [], quiet: true, quietFrom: 20, quietTo: 7 };
+
 export const tenantSettings = pgTable('tenant_settings', {
   tenantId: uuid('tenant_id')
     .primaryKey()
@@ -309,6 +323,7 @@ export const tenantSettings = pgTable('tenant_settings', {
   routerUpdatePrefs: jsonb('router_update_prefs').$type<RouterUpdatePrefs>().notNull().default(DEFAULT_ROUTER_UPDATE_PREFS),
   statusPage: jsonb('status_page').$type<StatusPagePrefs>().notNull().default(DEFAULT_STATUS_PAGE_PREFS),
   connectionPrefs: jsonb('connection_prefs').$type<ConnectionPrefs>().notNull().default(DEFAULT_CONNECTION_PREFS),
+  reminderPrefs: jsonb('reminder_prefs').$type<ReminderPrefs>().notNull().default(DEFAULT_REMINDER_PREFS),
   /** Monthly "What's new" email to the owner. Opt-in. */
   whatsNewDigest: boolean('whats_new_digest').notNull().default(false),
   /** Month (YYYY-MM) the last digest was sent for. */
@@ -322,6 +337,8 @@ export const tenantSettings = pgTable('tenant_settings', {
   kraPin: text('kra_pin'),
   /** Printed at the bottom of invoices and quotes (bank details, payment terms). */
   invoiceFooter: text('invoice_footer'),
+  /** Credit one person may give (or take) by hand per day, in KES; above it someone else approves. */
+  staffCreditDailyLimit: integer('staff_credit_daily_limit').notNull().default(5000),
   updatedAt: updatedAt(),
 });
 

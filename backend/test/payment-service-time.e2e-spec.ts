@@ -30,6 +30,8 @@ describe('Payments: service time and access', () => {
     jest.spyOn(ctx.app.get(HubClient), 'addPeer').mockResolvedValue(undefined);
     disconnect = jest.spyOn(ctx.app.get(HubClient), 'disconnect');
     t = await setupTenant(ctx, { planPrice: BASIC });
+    // These tests give many customers credit in one day; the daily staff limit has its own tests.
+    await ctx.http().put('/approvals/credit-limit').set(auth(t.ownerToken)).send({ limitKes: 1_000_000 }).expect(200);
     proId = (await ctx.http().post('/plans').set(auth(t.ownerToken)).send({ name: 'Pro 20', speedMbps: 20, price: PRO, billingCycleDays: 30 }).expect(201)).body.id;
     radius = (await ctx.http().post('/network/routers').set(auth(t.ownerToken)).send({ name: 'Core', role: 'pppoe', mode: 'radius' }).expect(201)).body.router;
   });
@@ -177,15 +179,22 @@ describe('Payments: service time and access', () => {
       await expectOnline(c);
     });
 
-    it('11: only the old price difference arrives: the customer gets the time that money is worth, never nothing', async () => {
+    it('11: only the old price difference arrives: it stays as credit, and the rest buys the full month', async () => {
       const c = await customer();
+      await ctx.admin.query(`update subscriptions set expires_at = now() + interval '10 days' where customer_id = $1`, [c.id]);
       const upgrade = await choose(c.id, proId);
       await ctx.admin.query(`update subscriptions set expires_at = now() - interval '5 minutes' where customer_id = $1`, [c.id]);
       await paybill(c, upgrade.amount);
       const d = await detail(c.id);
-      expect(d.subscription.plan.id).toBe(proId);
-      expect(daysLeft(d.subscription.expiresAt)).toBeCloseTo((30 * upgrade.amount) / PRO, 0);
-      expect(d.credit).toBe(0);
+      expect(upgrade.amount).toBe(500);
+      expect(d.credit).toBe(upgrade.amount);
+      expect(d.subscription.leftToPay).toMatchObject({ planId: proId, price: PRO, amount: PRO - upgrade.amount, dueNow: true });
+      expect(daysLeft(d.subscription.expiresAt)).toBeLessThan(0);
+      await paybill(c, PRO - upgrade.amount);
+      const after = await detail(c.id);
+      expect(after.subscription.plan.id).toBe(proId);
+      expect(after.credit).toBe(0);
+      expect(daysLeft(after.subscription.expiresAt)).toBeCloseTo(30, 0);
       await expectOnline(c);
     });
   });

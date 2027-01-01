@@ -6,6 +6,8 @@ import { acceptInvite, describeInvite, errorMessage } from "@/lib/api";
 import { landingFor, useAuth } from "@/stores/auth";
 import { isSignInStep, type Session, type SignInStep } from "@/lib/types";
 import { SignInSteps } from "@/components/auth/SignInSteps";
+import { GoogleButton } from "@/components/auth/GoogleButton";
+import { googleApi } from "@/lib/google";
 import { AuthHeading, Field, FormError, SubmitButton, passwordProblem } from "./shared";
 
 /** Staff / platform-owner invitation: set a password and sign straight in. */
@@ -87,6 +89,7 @@ export default function AcceptInvitePage() {
         <FormError message={error} />
         <SubmitButton busy={busy}>Accept invitation</SubmitButton>
       </form>
+      {invite.data.principalType === "staff" && <GoogleButton start={() => googleApi.acceptInvite(token)} onError={setError} />}
     </section>
   );
 }

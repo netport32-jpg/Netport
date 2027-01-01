@@ -138,6 +138,9 @@ const dunningSchema = z
   })
   .strict();
 
+/** Shillings with at most two decimals, for message balances. */
+const zMoney = z.coerce.number().min(0.01).max(10_000_000).refine((v) => Math.abs(v * 100 - Math.round(v * 100)) < 1e-6, 'At most two decimals');
+
 @Principals('platform_owner')
 @Controller('platform')
 export class PlatformController {
@@ -496,7 +499,7 @@ export class PlatformController {
     return this.platform.inviteOwner(o, b);
   }
 
-  // ---------- prepaid SMS credits ----------
+  // ---------- message balances ----------
 
   @Get('messaging/usage')
   messagingUsage(
@@ -531,14 +534,13 @@ export class PlatformController {
       zBody(
         z
           .object({
-            segments: z.coerce.number().int().min(1).max(10_000_000),
-            kesAmount: zKes.optional(),
+            amountKes: zMoney,
             note: z.string().trim().max(500).optional(),
           })
           .strict(),
       ),
     )
-    b: { segments: number; kesAmount?: number; note?: string },
+    b: { amountKes: number; note?: string },
   ) {
     return this.platform.creditTenantSms(id, { ...b, createdById: o.id });
   }
@@ -553,13 +555,13 @@ export class PlatformController {
       zBody(
         z
           .object({
-            segments: z.coerce.number().int().min(1).max(10_000_000),
+            amountKes: zMoney,
             note: z.string().trim().max(500).optional(),
           })
           .strict(),
       ),
     )
-    b: { segments: number; note?: string },
+    b: { amountKes: number; note?: string },
   ) {
     return this.platform.debitTenantSms(id, { ...b, createdById: o.id });
   }
@@ -573,24 +575,14 @@ export class PlatformController {
       zBody(
         z
           .object({
-            priceKesPerSegment: z.coerce.number().min(0.05).max(100).transform((v) => Math.round(v * 100) / 100).optional(),
-            lowThreshold: z.coerce.number().int().min(0).max(1_000_000).optional(),
+            priceKes: z.coerce.number().min(0.05).max(100).transform((v) => Math.round(v * 100) / 100).optional(),
+            lowBalanceKes: z.coerce.number().min(0).max(1_000_000).optional(),
           })
           .strict(),
       ),
     )
-    b: { priceKesPerSegment?: number; lowThreshold?: number },
+    b: { priceKes?: number; lowBalanceKes?: number },
   ) {
     return this.platform.setTenantSmsPricing(id, b);
-  }
-
-  /** Stub: M-Pesa STK top-up for SMS credits (manual platform credit for v1). */
-  @PlatformRoles('finance')
-  @Post('tenants/:id/messaging/topup-mpesa')
-  mpesaTopup(
-    @Param('id', ParseUUIDPipe) id: string,
-    @Body(zBody(z.object({ segments: z.coerce.number().int().min(1).max(1_000_000) }).strict())) b: { segments: number },
-  ) {
-    return this.platform.mpesaSmsTopupStub(id, b.segments);
   }
 }

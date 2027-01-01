@@ -27,10 +27,14 @@ import { PlatformPaymentsService } from '../platform/platform-payments.service';
 import { RetentionService } from '../platform/retention.service';
 import { RecycleService } from '../workspace/recycle.service';
 import { SaasOpsService } from '../platform/saas-ops.service';
+import { SmsStockService } from '../platform/sms-stock.service';
+import { DeliveryResultsService } from '../messaging/gateways/delivery-results.service';
+import { WalletWarningsService } from '../messaging/wallet-warnings.service';
 import { WhatsNewService } from '../whats-new/whats-new.service';
 import { WebhookSender } from '../developer/webhook-sender.service';
 import { ConnectionPaymentsService } from '../connections/connection-payments.service';
 import { ConnectionsService } from '../connections/connections.service';
+import { ReferralRewardsService } from '../marketing/referral-rewards.service';
 import { PushService } from '../notifications/push.service';
 
 type Handler = (job: Job) => Promise<unknown>;
@@ -57,11 +61,15 @@ export const SCHEDULES: { queue: QueueName; name: string; everyMs: number }[] = 
   { queue: QUEUES.assistant, name: 'close-idle', everyMs: 60 * 60_000 },
   { queue: QUEUES.assistant, name: 'purge-transcripts', everyMs: 24 * 60 * 60_000 },
   { queue: QUEUES.billing, name: 'tick', everyMs: 15 * 60_000 },
+  { queue: QUEUES.billing, name: 'referral-rewards', everyMs: 60 * 60_000 },
   { queue: QUEUES.billing, name: 'saas-ops', everyMs: 60 * 60_000 },
   { queue: QUEUES.billing, name: 'retention', everyMs: 24 * 60 * 60_000 },
   { queue: QUEUES.billing, name: 'whats-new-digest', everyMs: 60 * 60_000 },
   { queue: QUEUES.notifications, name: 'webhooks-deliver', everyMs: 10_000 },
   { queue: QUEUES.notifications, name: 'push-send', everyMs: 5_000 },
+  { queue: QUEUES.notifications, name: 'sms-results', everyMs: 60_000 },
+  { queue: QUEUES.notifications, name: 'sms-stock', everyMs: 60 * 60_000 },
+  { queue: QUEUES.notifications, name: 'message-balances', everyMs: 15 * 60_000 },
   { queue: QUEUES.notifications, name: 'webhooks-purge', everyMs: 24 * 60 * 60_000 },
 ];
 
@@ -107,6 +115,10 @@ export class WorkerHost implements OnApplicationShutdown {
     private readonly alerts: AlertsService,
     private readonly connections: ConnectionsService,
     private readonly connectionPayments: ConnectionPaymentsService,
+    private readonly smsResults: DeliveryResultsService,
+    private readonly walletWarnings: WalletWarningsService,
+    private readonly smsStock: SmsStockService,
+    private readonly referralRewards: ReferralRewardsService,
   ) {}
 
   private handlers(): Record<QueueName, Handler> {
@@ -142,6 +154,9 @@ export class WorkerHost implements OnApplicationShutdown {
         if (job.name === 'email') return this.messaging.processEmailJob(job.data as Parameters<MessagingService['processEmailJob']>[0]);
         if (job.name === 'webhooks-deliver') return this.webhooks.deliverDue();
         if (job.name === 'push-send') return this.push.sendDue();
+        if (job.name === 'sms-results') return this.smsResults.run();
+        if (job.name === 'sms-stock') return this.smsStock.refresh();
+        if (job.name === 'message-balances') return this.walletWarnings.sweep();
         if (job.name === 'webhooks-purge') return this.webhooks.purgeOld();
         return Promise.resolve(null);
       },
@@ -158,6 +173,7 @@ export class WorkerHost implements OnApplicationShutdown {
           return this.compensation.processApply(d.tenantId, d.runId);
         }
         if (job.name === 'retention') return Promise.all([this.retention.run(), this.recycle.eraseExpired()]).then(([r, erasedCustomers]) => ({ ...r, erasedCustomers }));
+        if (job.name === 'referral-rewards') return this.referralRewards.run();
         if (job.name === 'saas-ops') return this.saasOps.runHourly();
         if (job.name === 'whats-new-digest') return this.whatsNew.sendDigests();
         return this.billing.handle(job.name, job.data as Record<string, unknown>);

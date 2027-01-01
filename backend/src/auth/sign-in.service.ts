@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { and, eq, isNull, ne, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 import type { AuthenticationResponseJSON, RegistrationResponseJSON } from '@simplewebauthn/server';
 import { DatabaseService, type Tx } from '../database/database.service';
 import { platformUsers, staffUsers, tenants } from '../database/schema';
@@ -28,6 +28,9 @@ export type SignInOutcome =
   | { kind: 'workspace'; challenge: string; workspaces: { slug: string; name: string }[] };
 
 type StaffRow = typeof staffUsers.$inferSelect;
+/** What was proved before the second step. Kept with the pending sign-in and shown in the device list. */
+type FirstProof = 'pwd' | 'google';
+const firstProof = (data: Record<string, unknown>): FirstProof => (data.first === 'google' ? 'google' : 'pwd');
 
 /**
  * Staff and platform-owner sign-in: password → (workspace choice) → second factor or first
@@ -116,12 +119,33 @@ export class SignInService {
       }
       throw unauthorized('Incorrect email or password', 'INVALID_CREDENTIALS');
     }
-    if (matched.length === 1) return this.continueStaff(matched[0].user);
+    return this.openWorkspaces(matched, 'pwd');
+  }
 
+  /** Google vouched for these accounts (auth/google). Everything after that is as with a password. */
+  async staffWithGoogle(staffIds: string[]): Promise<SignInOutcome | null> {
+    const found = staffIds.length
+      ? await this.db.asSystem((tx) =>
+          tx
+            .select({ user: staffUsers, slug: tenants.slug, name: tenants.name })
+            .from(staffUsers)
+            .innerJoin(tenants, eq(tenants.id, staffUsers.tenantId))
+            .where(and(inArray(staffUsers.id, staffIds), isNull(tenants.deletedAt), ne(tenants.status, 'cancelled')))
+            .orderBy(tenants.name)
+            .limit(MAX_WORKSPACES),
+        )
+      : [];
+    if (!found.length) return null;
+    const open = found.filter((c) => c.user.status === 'active');
+    return this.openWorkspaces(open.length ? open : found, 'google');
+  }
+
+  private async openWorkspaces(matched: { user: StaffRow; slug: string; name: string }[], first: FirstProof): Promise<SignInOutcome> {
+    if (matched.length === 1) return this.continueStaff(matched[0].user, first);
     const challenge = await this.mfa.createChallenge(
       { type: 'staff', id: matched[0].user.id, tenantId: null },
       'workspace',
-      { candidates: matched.map((m) => ({ tenantId: m.user.tenantId, staffId: m.user.id, slug: m.slug })) },
+      { candidates: matched.map((m) => ({ tenantId: m.user.tenantId, staffId: m.user.id, slug: m.slug })), first },
       600,
     );
     return { kind: 'workspace', challenge, workspaces: matched.map((m) => ({ slug: m.slug, name: m.name })) };
@@ -135,14 +159,16 @@ export class SignInService {
     if (!(await this.mfa.consumeChallenge(ch.id))) throw unauthorized('This sign-in expired. Start again.', 'CHALLENGE_EXPIRED');
     const [user] = await this.db.withTenant(pick.tenantId, (tx) => tx.select().from(staffUsers).where(eq(staffUsers.id, pick.staffId)).limit(1));
     if (!user) throw unauthorized('This sign-in expired. Start again.', 'CHALLENGE_EXPIRED');
-    return this.continueStaff(user);
+    return this.continueStaff(user, firstProof(ch.data));
   }
 
-  private async continueStaff(user: StaffRow): Promise<SignInOutcome> {
+  private async continueStaff(user: StaffRow, first: FirstProof): Promise<SignInOutcome> {
     if (user.status === 'suspended') throw forbidden('Your account is suspended', 'ACCOUNT_SUSPENDED');
     if (user.status !== 'active') throw forbidden('Accept your invitation first', 'INVITE_PENDING');
     if (!user.emailVerifiedAt) throw forbidden('Verify your email address to continue', 'EMAIL_NOT_VERIFIED');
-    return this.secondStep({ type: 'staff', id: user.id, tenantId: user.tenantId }, user.mfaGraceUntil);
+    const who: MfaSubject = { type: 'staff', id: user.id, tenantId: user.tenantId };
+    if (first === 'google') await this.assertNotLocked(who);
+    return this.secondStep(who, user.mfaGraceUntil, first);
   }
 
   private async staffFailure(user: StaffRow, email: string) {
@@ -187,8 +213,8 @@ export class SignInService {
   }
 
   /** Accepting an invitation proves the email, not a second factor: the same rules apply after. */
-  afterInvite(who: MfaSubject): Promise<SignInOutcome> {
-    return this.secondStep(who, null);
+  afterInvite(who: MfaSubject, first: FirstProof = 'pwd'): Promise<SignInOutcome> {
+    return this.secondStep(who, null, first);
   }
 
   // ----------------------------------------------------------------- second factor
@@ -198,10 +224,10 @@ export class SignInService {
    * (counted from the first sign-in that needed it), then must enrol to get in; platform
    * owners must enrol straight away.
    */
-  private async secondStep(who: MfaSubject, graceUntil: Date | null): Promise<SignInOutcome> {
+  private async secondStep(who: MfaSubject, graceUntil: Date | null, first: FirstProof = 'pwd'): Promise<SignInOutcome> {
     const status = await this.mfa.status(who);
     if (status.enrolled) {
-      const challenge = await this.mfa.createChallenge(who, 'mfa');
+      const challenge = await this.mfa.createChallenge(who, 'mfa', { first });
       const methods: MfaMethod[] = [];
       if (status.passkeys > 0) methods.push('passkey');
       if (status.totp > 0) methods.push('totp');
@@ -210,17 +236,17 @@ export class SignInService {
       return { kind: 'mfa', challenge, methods, passkey };
     }
     if (status.required) {
-      if (who.type === 'platform_owner') return { kind: 'enroll', challenge: await this.mfa.createChallenge(who, 'enroll', {}, 1800) };
+      if (who.type === 'platform_owner') return { kind: 'enroll', challenge: await this.mfa.createChallenge(who, 'enroll', { first }, 1800) };
       if (!graceUntil) {
         graceUntil = new Date(Date.now() + MFA_GRACE_DAYS * 86_400_000);
         await this.db.withTenant(who.tenantId!, (tx) =>
           tx.update(staffUsers).set({ mfaGraceUntil: graceUntil }).where(and(eq(staffUsers.id, who.id), isNull(staffUsers.mfaGraceUntil))),
         );
       } else if (graceUntil <= new Date()) {
-        return { kind: 'enroll', challenge: await this.mfa.createChallenge(who, 'enroll', {}, 1800) };
+        return { kind: 'enroll', challenge: await this.mfa.createChallenge(who, 'enroll', { first }, 1800) };
       }
     }
-    return { kind: 'session', session: await this.finish(who, { methods: ['pwd'] }) };
+    return { kind: 'session', session: await this.finish(who, { methods: [first] }) };
   }
 
   async passkeyOptions(token: string) {
@@ -252,7 +278,7 @@ export class SignInService {
     if (method === 'recovery') await this.recoveryCodeUsed(ch.subject);
     const now = new Date();
     // A factor entered seconds ago also counts as a step-up for the next five minutes.
-    return { kind: 'session', session: await this.finish(ch.subject, { mfaAt: now, stepUpAt: now, methods: ['pwd', method] }) };
+    return { kind: 'session', session: await this.finish(ch.subject, { mfaAt: now, stepUpAt: now, methods: [firstProof(ch.data), method] }) };
   }
 
   // ----------------------------------------------------------------- enrolment during sign-in
@@ -281,7 +307,7 @@ export class SignInService {
     return this.finishEnrolment(ch, 'passkey', codes);
   }
 
-  private async finishEnrolment(ch: { id: string; subject: MfaSubject }, method: MfaMethod, recoveryCodes: string[] | null): Promise<SignInOutcome> {
+  private async finishEnrolment(ch: { id: string; subject: MfaSubject; data: Record<string, unknown> }, method: MfaMethod, recoveryCodes: string[] | null): Promise<SignInOutcome> {
     if (!(await this.mfa.consumeChallenge(ch.id))) throw unauthorized('This sign-in expired. Start again.', 'CHALLENGE_EXPIRED');
     await this.audit.record({
       action: 'security.mfa_enrolled',
@@ -292,7 +318,7 @@ export class SignInService {
       metadata: { method },
     });
     const now = new Date();
-    return { kind: 'session', session: await this.finish(ch.subject, { mfaAt: now, stepUpAt: now, methods: ['pwd', method] }), recoveryCodes };
+    return { kind: 'session', session: await this.finish(ch.subject, { mfaAt: now, stepUpAt: now, methods: [firstProof(ch.data), method] }), recoveryCodes };
   }
 
   // ----------------------------------------------------------------- helpers

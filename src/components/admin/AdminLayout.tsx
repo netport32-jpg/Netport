@@ -10,6 +10,7 @@ import { formatDate } from "@/lib/format";
 import { useAdminPermissions } from "@/components/admin/useAdminPermissions";
 import { useLiveConsole } from "@/lib/live";
 import { Skeleton } from "@/components/ui/skeleton";
+import { kesText } from "@/lib/messages-api";
 import { adminApi } from "@/lib/admin-api";
 import { cn } from "@/lib/utils";
 import { LimitBanner } from "@/components/admin/PlanLimits";
@@ -32,7 +33,7 @@ const titles: Record<string, string> = {
 
 export function AdminLayout() {
   const location = useLocation();
-  const { session, permissionsReady, can } = useAdminPermissions();
+  const { session, permissionsReady, can, canAny } = useAdminPermissions();
   const tenantName = session?.tenant?.name;
   const tenantStatus = session?.tenant?.status;
   const saasLocked = tenantStatus === "suspended" || tenantStatus === "purge_scheduled";
@@ -51,7 +52,7 @@ export function AdminLayout() {
   const { data: smsBal } = useQuery({
     queryKey: ["admin", "messaging-credits"],
     queryFn: adminApi.getMessagingCredits,
-    enabled: permissionsReady && can("billing.manage") && !saasLocked,
+    enabled: permissionsReady && canAny(["billing.manage", "messages.wallet"]) && !saasLocked,
     staleTime: 60_000,
     retry: false,
   });
@@ -89,9 +90,21 @@ export function AdminLayout() {
             <div className="flex items-start gap-2 border-b border-danger/30 bg-danger-soft px-4 py-2 text-sm text-danger">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
               <p>
-                Workspace suspended for unpaid NetPort fees.{" "}
+                {session?.tenant?.closedAt ? "This account is closed. You can read and download your data, but not change it." : "Workspace suspended for unpaid NetPort fees."}{" "}
                 <Link to="/admin/billing" className="font-semibold underline underline-offset-2">
-                  Open Billing to pay and restore access
+                  {session?.tenant?.closedAt ? "See what you can do" : "Open Billing to pay and restore access"}
+                </Link>
+              </p>
+            </div>
+          )}
+
+          {!saasLocked && !onBilling && session?.tenant?.closingAt && can("billing.manage") && (
+            <div className="flex items-start gap-2 border-b border-warning/30 bg-warning-soft px-4 py-2 text-sm text-warning">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+              <p>
+                This account closes on {formatDate(session.tenant.closingAt)}.{" "}
+                <Link to="/admin/billing" className="font-semibold underline underline-offset-2">
+                  See or cancel
                 </Link>
               </p>
             </div>
@@ -111,13 +124,13 @@ export function AdminLayout() {
             </div>
           )}
 
-          {smsBal?.lowBalance && (
+          {smsBal?.lowBalance && location.pathname !== "/admin/messages" && location.pathname !== "/admin/billing/sms" && (
             <div className="flex items-start gap-2 border-b border-warning/30 bg-warning-soft px-4 py-2 text-sm text-warning">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
               <p>
-                Low SMS credits ({smsBal.balanceSegments} segments).{" "}
-                <Link to="/admin/billing" className="font-semibold underline underline-offset-2">
-                  Buy credits in Billing
+                {smsBal.level === "empty" || smsBal.balanceKes <= 0 ? "Messages have stopped: your message balance is used up" : smsBal.level === "urgent" ? `Urgent: only ${kesText(smsBal.balanceKes)} left for messages` : `Your message balance is low: ${kesText(smsBal.balanceKes)} left`}.{" "}
+                <Link to="/admin/billing/sms" className="font-semibold underline underline-offset-2">
+                  Top up
                 </Link>
               </p>
             </div>

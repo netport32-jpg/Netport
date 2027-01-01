@@ -34,6 +34,49 @@ export interface StkQueryResult {
   resultDesc: string;
 }
 
+export interface PulledTransaction {
+  code: string;
+  amount: string;
+  /** As sent. The documentation shows `2020-08-05T10:13:00Z`. */
+  time: string;
+  billReference: string;
+  phone: string;
+  type: string;
+}
+
+/**
+ * Finds the payments in a Pull Transactions answer. Safaricom's documentation names the fields but
+ * shows no full example, so this accepts them at any depth (`Response: [[{…}]]` is what others
+ * report), with any letter case, and also as JSON inside a string.
+ */
+export function readPulled(data: unknown, depth = 0): PulledTransaction[] {
+  if (depth > 6 || data === null || data === undefined) return [];
+  if (typeof data === 'string') {
+    if (!/^\s*[[{]/.test(data)) return [];
+    try {
+      return readPulled(JSON.parse(data), depth + 1);
+    } catch {
+      return [];
+    }
+  }
+  if (Array.isArray(data)) return data.flatMap((d) => readPulled(d, depth + 1));
+  if (typeof data !== 'object') return [];
+  const text = (v: unknown) => (typeof v === 'string' || typeof v === 'number' ? String(v).trim() : '');
+  const o = Object.fromEntries(Object.entries(data).map(([k, v]) => [k.toLowerCase(), v])) as Record<string, unknown>;
+  const code = text(o.transactionid ?? o.transid);
+  if (!code) return Object.values(data).flatMap((d) => readPulled(d, depth + 1));
+  return [
+    {
+      code: code.toUpperCase(),
+      amount: text(o.amount ?? o.transamount),
+      time: text(o.trxdate ?? o.transtime),
+      billReference: text(o.billreference ?? o.billrefnumber),
+      phone: text(o.msisdn),
+      type: text(o.transactiontype),
+    },
+  ];
+}
+
 export class DarajaError extends Error {
   constructor(
     message: string,
@@ -80,6 +123,10 @@ export abstract class DarajaClient {
     creds: DarajaCredentials,
     req: { shortcode: string; confirmationUrl: string; validationUrl: string; responseType: 'Completed' | 'Cancelled' },
   ): Promise<{ description: string }>;
+  /** One-time step before `pullTransactions` works for a short code. Already registered counts as done. */
+  abstract registerPull(creds: DarajaCredentials, req: { shortcode: string; nominatedNumber: string; callbackUrl: string }): Promise<{ description: string }>;
+  /** Payments made to a short code between two moments, at most 48 hours ago. `offset` skips that many. */
+  abstract pullTransactions(creds: DarajaCredentials, req: { shortcode: string; from: Date; to: Date; offset: number }): Promise<PulledTransaction[]>;
 }
 
 function describeAxios(err: unknown): DarajaError {
@@ -89,6 +136,11 @@ function describeAxios(err: unknown): DarajaError {
   }
   return new DarajaError(err instanceof Error ? err.message : 'Daraja request failed');
 }
+
+const pullCode = (d: Record<string, unknown>): string => {
+  const v = d.ResponseCode ?? d.ResponseStatus ?? d.errorCode;
+  return typeof v === 'string' || typeof v === 'number' ? String(v) : '';
+};
 
 export class HttpDarajaClient extends DarajaClient {
   private readonly logger = new Logger('Daraja');
@@ -192,7 +244,41 @@ export class HttpDarajaClient extends DarajaClient {
       throw describeAxios(err);
     }
   }
+
+  private async pull(creds: DarajaCredentials, step: 'register' | 'query', body: object): Promise<Record<string, unknown>> {
+    const token = await this.getToken(creds);
+    try {
+      const res = await axios.post(`${baseUrl(creds.environment)}/pulltransactions/v1/${step}`, body, { headers: { Authorization: `Bearer ${token}` }, timeout: env.MPESA_HTTP_TIMEOUT_MS });
+      return (res.data ?? {}) as Record<string, unknown>;
+    } catch (err) {
+      // "Nothing found" and "already registered" may come with an error status.
+      const data = err instanceof AxiosError ? (err.response?.data as Record<string, unknown> | undefined) : undefined;
+      if (data && pullCode(data) === '1001') return data;
+      throw describeAxios(err);
+    }
+  }
+
+  async registerPull(creds: DarajaCredentials, req: { shortcode: string; nominatedNumber: string; callbackUrl: string }): Promise<{ description: string }> {
+    const d = await this.pull(creds, 'register', { ShortCode: req.shortcode, RequestType: 'Pull', NominatedNumber: req.nominatedNumber, CallBackURL: req.callbackUrl });
+    const code = pullCode(d);
+    const description = typeof d.ResponseDescription === 'string' ? d.ResponseDescription : 'Registered';
+    if (!['1000', '1001', '0'].includes(code)) throw new DarajaError(description, code);
+    return { description };
+  }
+
+  async pullTransactions(creds: DarajaCredentials, req: { shortcode: string; from: Date; to: Date; offset: number }): Promise<PulledTransaction[]> {
+    const d = await this.pull(creds, 'query', { ShortCode: req.shortcode, StartDate: pullDate(req.from), EndDate: pullDate(req.to), OffSetValue: String(req.offset) });
+    const code = pullCode(d);
+    if (code === '1001') return [];
+    const found = readPulled(d);
+    // An answer we cannot read must not pass for "no payments".
+    if (code !== '1000' && code !== '0' && !found.length) throw new DarajaError(typeof d.ResponseMessage === 'string' ? d.ResponseMessage : 'M-Pesa gave an answer we could not read', code);
+    return found;
+  }
 }
+
+/** `YYYY-MM-DD HH:mm:ss` in Kenyan time. */
+const pullDate = (at: Date) => darajaTimestamp(at).replace(/^(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)$/, '$1-$2-$3 $4:$5:$6');
 
 /** Deterministic fake used in tests and local "mock" driver mode. Never allowed in production. */
 export class MockDarajaClient extends DarajaClient {
@@ -222,5 +308,21 @@ export class MockDarajaClient extends DarajaClient {
 
   registerC2b(): Promise<{ description: string }> {
     return Promise.resolve({ description: 'Success' });
+  }
+
+  /** What M-Pesa would list, by short code, and an error to answer with instead. */
+  readonly pullable = new Map<string, PulledTransaction[]>();
+  readonly pullCalls: { shortcode: string; from: Date; to: Date; offset: number }[] = [];
+  failPull: DarajaError | null = null;
+
+  registerPull(): Promise<{ description: string }> {
+    return this.failPull ? Promise.reject(this.failPull) : Promise.resolve({ description: 'Shortcode Registered Successfully' });
+  }
+
+  pullTransactions(_c: DarajaCredentials, req: { shortcode: string; from: Date; to: Date; offset: number }): Promise<PulledTransaction[]> {
+    if (this.failPull) return Promise.reject(this.failPull);
+    this.pullCalls.push(req);
+    const all = (this.pullable.get(req.shortcode) ?? []).filter((t) => new Date(t.time) >= req.from && new Date(t.time) <= req.to);
+    return Promise.resolve(all.slice(req.offset, req.offset + 100));
   }
 }

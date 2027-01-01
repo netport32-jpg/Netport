@@ -10,11 +10,12 @@ import { Badge } from "@/components/ui/badge";
 import { Money } from "@/components/ui/money";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { ConnectionCheckCard } from "@/components/customer/ConnectionCheckCard";
 import { MyVouchersCard } from "@/components/customer/MyVouchersCard";
 import { CampaignBanner } from "@/components/customer/CampaignBanner";
 import { FeedbackPrompt } from "@/components/customer/FeedbackPrompt";
 import { ShareLocationCard } from "@/components/customer/ShareLocationCard";
-import { expiryLabel, formatAppDate } from "@/components/customer/helpers";
+import { expiryLabel, formatAppDate, leftToShow } from "@/components/customer/helpers";
 import { useAuth } from "@/stores/auth";
 import { RouterActionsCard } from "@/components/customer/RouterActionsCard";
 import { useBranding } from "@/hooks/use-branding";
@@ -37,7 +38,9 @@ export default function DashboardPage() {
   const days = sub?.expiresAt ? daysUntil(sub.expiresAt) : null;
   const expiringSoon = days !== null && days <= 7 && days >= 0;
   const expired = days !== null && days < 0;
-  const renewAmount = sub?.plan.price ?? 0;
+  const left = leftToShow(sub?.leftToPay);
+  const renewPlan = left?.planName ?? sub?.plan.name;
+  const renewAmount = sub?.leftToPay?.planId ? sub.leftToPay.amount : (sub?.plan.price ?? 0);
   const creditBal = credit?.balance ?? sub?.creditBalance ?? 0;
   const unread = (notifs ?? []).filter((n) => !n.readAt).length;
 
@@ -136,9 +139,9 @@ export default function DashboardPage() {
               <div className="rounded-lg bg-surface-sunken p-3">
                 <p className="text-xs text-muted-foreground">Credit</p>
                 <Money amount={creditBal} className="mt-0.5 block text-base font-semibold" />
-                {(sub.outstandingBalance > 0 || (instr?.amountDue ?? 0) > 0) && (
+                {left && (
                   <p className="mt-0.5 text-xs text-danger">
-                    Due <Money amount={instr?.amountDue || sub.outstandingBalance} className="font-medium" />
+                    Left to pay <Money amount={left.amount} className="font-medium" />
                   </p>
                 )}
               </div>
@@ -146,7 +149,7 @@ export default function DashboardPage() {
 
             <Button asChild size="xl" className="mt-5 w-full">
               <Link to="/app/subscription">
-                {expired || !sub.expiresAt ? "Pay" : "Renew"} {sub.plan.name} — <Money amount={renewAmount} />
+                {expired || !sub.expiresAt ? "Pay" : "Renew"} {renewPlan}{renewAmount > 0 && <> — <Money amount={renewAmount} /></>}
               </Link>
             </Button>
 
@@ -170,12 +173,13 @@ export default function DashboardPage() {
           <AlertDescription className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <span>Renew now to keep your internet on without interruption.</span>
             <Button asChild size="lg" variant={expired ? "destructive" : "default"}>
-              <Link to="/app/subscription">Renew — <Money amount={renewAmount} /></Link>
+              <Link to="/app/subscription">Renew{renewAmount > 0 && <> — <Money amount={renewAmount} /></>}</Link>
             </Button>
           </AlertDescription>
         </Alert>
       )}
 
+      <ConnectionCheckCard />
       <FeedbackPrompt />
       <ShareLocationCard />
       <OutageFeed notifications={notifs} />

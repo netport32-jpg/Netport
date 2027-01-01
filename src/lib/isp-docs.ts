@@ -112,7 +112,7 @@ export const ISP_DOC_GUIDES: DocGuide[] = [
     ],
     fixes: [
       { problem: "The router checks stay grey.", fix: "Make sure the router has internet, that you pasted the whole line, and that the command hadn't expired (each one works once, for a limited time). Press Re-run setup command to get a fresh one." },
-      { problem: "The test payment didn't show up.", fix: "Wait two minutes. Then check the Suspense tab under Finance → Payments: if the account number didn't match a customer, it waits there for you to match it." },
+      { problem: "The test payment didn't show up.", fix: "Wait two minutes. Then check the Unmatched payments tab under Finance → Payments: if the account number didn't match a customer, it waits there for you to match it." },
     ],
   },
   {
@@ -182,7 +182,7 @@ export const ISP_DOC_GUIDES: DocGuide[] = [
         points: [
           "The account number the customer types is matched to their NetPort account number. If that fails, NetPort tries the paying phone number.",
           "A matched payment extends their package and sends the receipt SMS. If they were cut off, they come back online.",
-          "Anything that can't be matched waits in Finance → Payments → Suspense, so nothing is lost.",
+          "Anything that can't be matched waits in Finance → Payments → Unmatched payments, so nothing is lost.",
         ],
       },
       {
@@ -191,13 +191,13 @@ export const ISP_DOC_GUIDES: DocGuide[] = [
       },
     ],
     fixes: [
-      { problem: "Payments arrive in M-Pesa but not in NetPort.", fix: "Check the keys under M-Pesa collection accounts, and that you used production keys, not sandbox ones. Then look at the Suspense tab: payments with a wrong account number wait there." },
-      { problem: "A customer paid to the wrong account number.", fix: "Finance → Payments → Suspense: find the payment and allocate it to the right customer. It's recorded in the activity log with your name." },
+      { problem: "Payments arrive in M-Pesa but not in NetPort.", fix: "Check the keys under M-Pesa collection accounts, and that you used production keys, not sandbox ones. Then look at the Unmatched payments tab: payments with a wrong account number wait there. If they are not there either, import your M-Pesa statement with Finance → Payments → Import statement." },
+      { problem: "A customer paid to the wrong account number.", fix: "Finance → Payments → Unmatched payments: find the payment and choose the right customer. It's recorded in the activity log with your name." },
     ],
   },
   {
     slug: "payments-refunds-approvals",
-    title: "Payments that need a person: suspense, cash, refunds and approvals",
+    title: "Payments that need a person: unmatched, statements, cash, refunds and approvals",
     summary: "Matching stray payments, recording cash and bank transfers, refunds and the second-person check.",
     chapter: "money",
     minutes: 10,
@@ -205,17 +205,37 @@ export const ISP_DOC_GUIDES: DocGuide[] = [
     where: { label: "Open Payments", to: "/admin/payments" },
     sections: [
       {
-        heading: "Suspense: payments without a customer",
+        heading: "Unmatched payments: no customer yet",
         steps: [
-          "Finance → Payments → Suspense lists payments that didn't match anyone.",
-          "Search for the right customer and allocate the payment. They're credited and reconnected if they were due.",
+          "Finance → Payments → Unmatched payments lists payments that didn't match anyone.",
+          "Choose the right customer for the payment. They're credited and reconnected if they were due.",
         ],
+      },
+      {
+        heading: "Import a statement",
+        intro: "Use it when payments are missing, for example after your internet or NetPort was down.",
+        steps: [
+          "Download the statement from the M-Pesa portal or your bank, as Excel or CSV.",
+          "Finance → Payments → Import statement. Choose the file, or drop it there.",
+          "Look at what each line will do. Nothing changes until you press Import.",
+          "Open it again later under Statements. Differences shows payments that are only in NetPort or only in the statement.",
+          "Wrong file? Open it under Statements and choose Undo this import. A second person approves it under Refunds to approve.",
+        ],
+      },
+      {
+        heading: "Give or take off credit by hand",
+        steps: [
+          "Open the customer and choose Adjust credit. Write the amount and why.",
+          "One person can add up to KES 5,000 a day alone, and take off as much. More waits under Customers → Approvals until someone else approves it.",
+          "The owner changes the daily amount on the Approvals page. 0 means every credit needs a second person.",
+        ],
+        points: ["Press Steps next to a payment to see where it is: received, matched, credited, internet on.", "Money records are never changed. Correct a mistake with a new line."],
       },
       {
         heading: "Cash and bank transfers",
         steps: [
           "Finance → Payments → Record manual payment. Find the customer, enter the amount, choose M-Pesa (manual entry) or Bank transfer, and add the reference.",
-          "If your settings require it, the payment waits for a second staff member to approve it (maker-checker) before it counts.",
+          "If your settings require it, the payment waits for a second staff member to approve it before it counts.",
         ],
       },
       {
@@ -223,13 +243,13 @@ export const ISP_DOC_GUIDES: DocGuide[] = [
         steps: [
           "Open the payment and choose Request a refund, with the reason.",
           "Send the money back yourself on the M-Pesa Org portal (NetPort can't move money).",
-          "Mark the refund complete in Refund queue and paste the M-Pesa reference.",
+          "Mark the refund complete in Refunds to approve and paste the M-Pesa reference.",
         ],
         warn: "Large refunds wait for a second person, above the limit set for the role. That protects you if a staff account is misused.",
       },
       {
         heading: "Approvals for extra time",
-        intro: "When a staff member gives a customer more days than their role allows, the request goes to Customers → Approvals. Approve or decline it there; requests lapse after 48 hours.",
+        intro: "When a staff member gives a customer more days than their role allows, the request goes to Customers → Approvals. Approve or decline it there; requests end after 3 days.",
       },
     ],
   },
@@ -349,6 +369,8 @@ export const ISP_DOC_GUIDES: DocGuide[] = [
         points: [
           "Routers are checked every minute. When one goes quiet, an uplink fails or many customers drop at once, an outage opens under Support → Outages.",
           "The customers behind it get one SMS from you, so fewer of them call. A field job can be created for the technician on call.",
+          "Customers get one message when it starts and one when it is fixed, also when two outages hit them at once. To send an update, save a new expected fix time and press Tell affected customers: you see how many people get it and the cost first.",
+          "Nobody in an outage is asked to pay until it is over.",
           "The Outages menu shows a count while any are open.",
         ],
       },
@@ -392,6 +414,10 @@ export const ISP_DOC_GUIDES: DocGuide[] = [
       },
       {
         heading: "Equipment",
+        points: [
+          "To collect lists your equipment at customers who left: the plan was cancelled, the customer was removed, or nothing was paid for 30 days. Book a visit, then mark the item collected, lost or written off.",
+          "When the customer is active again, the line closes by itself. Customers are never charged from this list.",
+        ],
         intro: "Network → Equipment is your stock book: what's in the store, with which technician, installed at which customer, faulty or retired. Serial numbers must be unique.",
       },
     ],
@@ -585,6 +611,18 @@ export const ISP_DOC_GUIDES: DocGuide[] = [
         ],
       },
       {
+        heading: "Plan visits in the calendar",
+        steps: [
+          "Support → Field jobs → Calendar shows a day or a week for each technician. On a phone it is a list by day. All times are Nairobi times.",
+          "Press Move to choose another time or technician. The customer is told the new time. A red note warns when a technician has two visits at the same time.",
+          "When a visit did not happen, press Missed, say why, and book a new time.",
+        ],
+        points: [
+          "Customers can ask for another time in their app. Nothing changes until you press Accept or Decline, and then they are told.",
+          "Technicians without the wider permission see only their own visits.",
+        ],
+      },
+      {
         heading: "On the day",
         steps: [
           "The technician presses On my way: the customer gets an SMS. Directions to the home open in Google Maps. No pin yet? Press Ask the customer to share their location.",
@@ -697,14 +735,15 @@ export const ISP_DOC_GUIDES: DocGuide[] = [
         steps: [
           "Marketing → Referrals → Program configuration. Name it and choose the reward: a discount on the next renewal, free days, account credit in KES, or a voucher.",
           "Set Days as a customer before inviting friends. 0 lets new customers invite straight away.",
-          "Set Qualifying payments before reward (the friend must pay this many times) and Max referrals per month.",
+          "Set Qualifying payments before reward (how many times the friend must pay the full price) and Max referrals per month.",
           "Settings → Business settings → What customers can do in the app: turn on Refer a friend.",
         ],
       },
       {
         heading: "Built-in protection",
         points: [
-          "The reward is only given after the friend pays, so a sign-up alone earns nothing. Reversed and repeated payments don't count.",
+          "The reward is given 14 days after the friend's first full payment. Until then you and the customer see \"Waiting until\" with the date. A sign-up, a part payment or a repeated payment earns nothing.",
+          "If the friend's payment is fully returned, the reward is cancelled. What wasn't used is taken back. What was already used is shown to you as \"to recover\": NetPort never stops the customer's internet for it. A part refund changes nothing.",
           "Only the customer who invites gets a reward, once per friend. Their own plan must be active when the friend pays.",
           "Credit goes to their balance and free days to their plan. A discount or voucher becomes a personal code that works once, shown under Refer a friend in the app.",
           "A friend whose phone or email already belongs to a customer can't be referred, and nobody can refer themselves.",
@@ -724,16 +763,30 @@ export const ISP_DOC_GUIDES: DocGuide[] = [
       {
         heading: "Send a message",
         steps: [
-          "Messages → Send a message → New broadcast. Choose the type (promotion, outage notice, expiry reminder or system update).",
+          "Messages → Send a message → New broadcast. Choose Offer (sales and discounts) or Service notice (outages, payments, account news).",
           "Choose who gets it: all customers, active only, expiring in 7 days, or suspended.",
           "Choose in-app only, in-app + SMS, or SMS only, then write it or start from a template. Recent broadcasts shows what went out.",
         ],
-        tip: "Keep SMS under 160 characters and avoid emoji, so each message is one SMS part.",
+        points: [
+          "An offer goes only to customers who agreed to offers, and each customer gets at most one offer a day. Offers from your campaigns count too. Before you send, you see how many are left out and why.",
+          "A service notice reaches everyone you choose and has no daily limit. Don't use it for sales.",
+        ],
+        tip: "Keep SMS under 160 characters and avoid emoji, so each message costs the price of one SMS. Before you send, the page shows what it costs in shillings.",
+      },
+      {
+        heading: "See what was sent and send again",
+        steps: [
+          "Messages → Sent messages: find a customer by name or phone and see whether each message arrived. Download the list for your records.",
+          "The Not delivered tab says why in plain words. Press Send again, or choose many. You see the cost first.",
+          "\"Not sure\" means the SMS company did not answer. The message may have arrived, so sending it again can reach the customer twice.",
+        ],
+        points: ["Sign-in codes, passwords and private links are never kept or sent again. Other texts are kept for 90 days."],
       },
       {
         heading: "Templates and campaigns",
         points: [
           "Messages → Message templates: the wording of receipts, reminders and notices. Change them to sound like you.",
+          "Settings → Messages → Payment reminders: the days customers are reminded, the quiet hours when reminders and offers wait, and about how many go out in the next 24 hours.",
           "Marketing → Campaigns: offers with start and end dates, shown in the app and tracked to renewals. Marketing → Promo codes for discount codes.",
           "Offers go only to customers who agreed to receive them. Receipts, reminders and outage notices always go out.",
         ],
@@ -845,8 +898,10 @@ export const ISP_DOC_GUIDES: DocGuide[] = [
       {
         heading: "SMS & AI credits",
         points: [
-          "Your NetPort account → SMS & AI credits. Type how much to spend (at least KES 50), see what it buys, and pay.",
-          "If you added your own SMS gateway, messages go through it; NetPort credits are only a backup if you allow that.",
+          "Your NetPort account → SMS & AI credits. The message balance is money: each SMS of up to 160 characters takes its price from it. Type how much to add (at least KES 50) and pay; bigger amounts get extra money.",
+          "If you added your own SMS gateway, messages go through it and cost you nothing here; the NetPort balance is only a backup if you allow that.",
+          "Sign-in codes still go out when the balance is empty, up to KES 20 below zero. The next top-up pays that back.",
+          "Messages → Settings → Warn us before messages stop: choose at which balance you are told, and who gets the email besides the owner. You hear once at each level and once when messages have stopped.",
         ],
       },
     ],

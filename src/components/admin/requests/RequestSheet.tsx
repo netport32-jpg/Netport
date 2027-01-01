@@ -172,7 +172,7 @@ function Details({ r }: { r: ConnectionRequest }) {
           <Row label="Installation">
             {canAny(SEE_JOBS) ? <Link to={`/admin/jobs/${r.jobId}`} className="font-medium text-primary hover:underline">Open job {r.jobRef && <span className="font-mono text-xs">{r.jobRef}</span>}</Link> : r.jobRef}
             <span className="block text-xs text-muted-foreground">
-              {[r.jobStatus && JOB_STATUS_LABEL[r.jobStatus], r.visitStart ? at(r.visitStart) : "No time set", r.technicianName ?? "No technician yet"].filter(Boolean).join(" · ")}
+              {[r.jobStatus && r.jobStatus !== "open" && JOB_STATUS_LABEL[r.jobStatus], r.visitStart ? at(r.visitStart) : "No time set", r.technicianName ?? "No technician yet"].filter(Boolean).join(" · ")}
             </span>
           </Row>
         )}

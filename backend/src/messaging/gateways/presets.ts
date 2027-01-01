@@ -1,4 +1,4 @@
-import type { HttpSmsSpec } from './gateway-spec';
+import type { HttpSmsSpec, SmsLookups } from './gateway-spec';
 
 export interface PresetField {
   key: string;
@@ -22,6 +22,8 @@ export interface SmsPreset {
   /** Where the ISP pastes our inbound / delivery-report URLs in the provider's dashboard. */
   webhookHelp?: string;
   spec: HttpSmsSpec;
+  /** Only what the provider documents. */
+  lookups?: SmsLookups;
 }
 
 /** Shared by Celcom Africa and Advanta (same platform). Their docs spell the code key both ways. */
@@ -175,7 +177,7 @@ export const SMS_PRESETS: readonly SmsPreset[] = [
     checkedOn: '2026-12-22',
     fields: [{ key: 'apiKey', label: 'API key', secret: true, required: true, help: 'Texin dashboard → API.' }],
     senderRequired: false,
-    webhookHelp: 'Texin has no delivery-report webhook; messages show as sent once Texin accepts them.',
+    webhookHelp: 'Nothing to paste: NetPort asks Texin itself whether each message arrived.',
     spec: {
       method: 'POST',
       url: 'https://sms.texin.co.ke/api/send_sms',
@@ -183,6 +185,16 @@ export const SMS_PRESETS: readonly SmsPreset[] = [
       body: { api_key: '{{secret.apiKey}}', recipient: '{{to}}', message: '{{message}}', sender_id: '{{sender}}' },
       success: { paths: ['success'], equals: ['true'] },
       messageIdPaths: ['message_id'],
+    },
+    // Texin documents the status "sent" only. "delivered" and "failed" are taken at their word; any other stays "sent".
+    lookups: {
+      status: {
+        request: { method: 'POST', url: 'https://sms.texin.co.ke/api/check_status', bodyFormat: 'json', body: { api_key: '{{secret.apiKey}}', message_id: '{{ref}}' } },
+        path: 'status',
+        delivered: ['delivered'],
+        failed: ['failed', 'undelivered'],
+      },
+      balance: { request: { method: 'POST', url: 'https://sms.texin.co.ke/api/get_balance', bodyFormat: 'json', body: { api_key: '{{secret.apiKey}}' } }, path: 'sms_balance' },
     },
   },
   {

@@ -298,6 +298,8 @@ export class SmsGatewaysService implements OnApplicationBootstrap {
       relatedType: 'sms_gateway_test',
       relatedId: gw.id,
       gatewayId: gw.id,
+      text: message,
+      canAsk: !!presetByKey(gw.provider)?.lookups?.status,
     });
     const health: GatewayHealth = {
       ok: attempt.ok,

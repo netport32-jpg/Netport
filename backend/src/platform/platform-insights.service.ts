@@ -12,6 +12,14 @@ const num = (v: unknown) => Number(v ?? 0);
 const iso = (v: unknown) => (v instanceof Date ? v.toISOString() : typeof v === 'string' && v ? v : null);
 
 /**
+ * Every ISP's message balance in cents, with what the server version that counts SMS changed since
+ * (the same sum as `drift` in messaging/wallet-rules.ts), and the price of one SMS in cents.
+ */
+export const WALLETS = sql`(select tenant_id,
+  balance_cents + ceil((balance_segments - converted_segments) * price_kes_per_segment::numeric * 100) as cents,
+  floor(price_kes_per_segment::numeric * 100) as price from tenant_message_balances)`;
+
+/**
  * The owner's view across ISPs: what's going wrong inside one ISP, money owed in service
  * (credits sold but not used), revenue month by month, and how trials turn into customers.
  */
@@ -44,7 +52,7 @@ export class PlatformInsightsService {
       const accC = counts(access);
       const issues: string[] = [];
       if ((smsC.failed ?? 0) > 0) issues.push(`${smsC.failed} SMS failed to send`);
-      if ((smsC.skipped_unpaid ?? 0) > 0) issues.push(`${smsC.skipped_unpaid} SMS skipped: no SMS credit`);
+      if ((smsC.skipped_unpaid ?? 0) > 0) issues.push(`${smsC.skipped_unpaid} SMS not sent: the message balance was too low`);
       if ((payC.failed ?? 0) > 0) issues.push(`${payC.failed} customer payments failed`);
       if (callbacks.length) issues.push(`${callbacks.reduce((s, r) => s + num(r.n), 0)} M-Pesa callbacks rejected or errored`);
       if ((accC.failed ?? 0) > 0) issues.push(`${accC.failed} router commands failed (suspend/restore may be out of step)`);
@@ -77,8 +85,8 @@ export class PlatformInsightsService {
       const [liab] = rowsOf(
         await tx.execute(sql`
           select
-            coalesce((select sum(b.balance_segments * b.price_kes_per_segment) from tenant_message_balances b join tenants t on t.id = b.tenant_id where t.deleted_at is null), 0) as sms_kes,
-            coalesce((select sum(b.balance_segments) from tenant_message_balances b join tenants t on t.id = b.tenant_id where t.deleted_at is null), 0) as sms_segments,
+            coalesce((select sum(greatest(b.cents, 0)) / 100.0 from ${WALLETS} b join tenants t on t.id = b.tenant_id where t.deleted_at is null), 0) as sms_kes,
+            coalesce((select sum(case when b.price > 0 then floor(greatest(b.cents, 0) / b.price) else 0 end) from ${WALLETS} b join tenants t on t.id = b.tenant_id where t.deleted_at is null), 0) as sms_segments,
             coalesce((select sum(a.balance_credits) from assistant_balances a join tenants t on t.id = a.tenant_id where t.deleted_at is null), 0) as ai_credits,
             coalesce((
               select sum(credit) from (

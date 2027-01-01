@@ -136,6 +136,9 @@ export function voucherLabel(v: Pick<MyVoucher, "type" | "value">): string {
 
 // ---------------------------------------------------------------- referrals
 
+/** not_given: it should have been given by now, but could not be. */
+export type RewardState = "waiting" | "given" | "not_given" | "cancelled";
+
 export interface MyReferral {
   id: string;
   programId: string;
@@ -144,6 +147,7 @@ export interface MyReferral {
   /** Referee's first name only. */
   refereeName: string | null;
   status: ReferralStatus;
+  reward?: { state: RewardState; waitingUntil: string | null } | null;
   createdAt: string;
   qualifiedAt: string | null;
   rewardedAt: string | null;
@@ -164,6 +168,9 @@ export interface MyReferralReward {
   status: ReferralRewardStatus;
   /** Null = earned, but the ISP has not given it yet. */
   givenAt: string | null;
+  state?: RewardState;
+  /** The day a waiting reward is given, if the friend's payment still stands. */
+  waitingUntil?: string | null;
   expiresAt: string | null;
   createdAt: string;
 }

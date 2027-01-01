@@ -26,7 +26,7 @@ export default function PrivacyPage() {
   return (
     <LegalLayout
       title="Privacy notice"
-      updated="31 December 2026"
+      updated="1 January 2027"
       toc={TOC}
       intro="How NetPort handles personal data: for the internet providers who use it, their staff, and the customers they serve."
       summary={
@@ -157,6 +157,7 @@ export default function PrivacyPage() {
           <tr><td>Cloudflare (Turnstile)</td><td>Telling people from bots on sign-in pages</td><td>Global</td></tr>
           <tr><td>Map tile provider</td><td>Showing maps in the network map (receives your IP address, not customer data)</td><td>Global</td></tr>
           <tr><td>Google Maps</td><td>Only when staff press <em>Directions</em>: the home's location opens in Google Maps on their own device</td><td>Global</td></tr>
+          <tr><td>Google (Sign in with Google)</td><td>Only when an ISP's staff choose <em>Continue with Google</em>: Google tells us their name, email address and Google account number, and learns that they signed in to NetPort. We do not see their Google password, mail or files</td><td>Global</td></tr>
         </tbody>
       </table></div>
       <p>
@@ -192,6 +193,7 @@ export default function PrivacyPage() {
           <tr><td>A customer the ISP deletes</td><td>Can be restored for 30 days; then their personal details are erased. Payment records stay, as tax law requires</td></tr>
           <tr><td>A customer's home location</td><td>Until the customer shares a new one, the ISP removes it, or the customer's account is deleted</td></tr>
           <tr><td>Support assistant chats</td><td>The period the ISP sets (7 to 730 days), then deleted</td></tr>
+          <tr><td>Texts of SMS sent to customers</td><td>Encrypted, and deleted after 90 days. The record that a message was sent, and whether it arrived, stays. Codes, passwords and private links are never kept</td></tr>
           <tr><td>Security and audit logs</td><td>Up to 2 years</td></tr>
           <tr><td>NetPort invoices and payment records</td><td>As long as tax law requires (currently at least 5 years)</td></tr>
           <tr><td>Backups, where kept</td><td>Overwritten on a rolling basis, within 35 days</td></tr>

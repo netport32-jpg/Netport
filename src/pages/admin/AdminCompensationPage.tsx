@@ -17,6 +17,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { useAdminPermissions } from "@/components/admin/useAdminPermissions";
+import { smsCostText } from "@/lib/messages-api";
 import { errorMessage, listPlans } from "@/lib/api";
 import { formatCurrency, formatDate, relativeTime } from "@/lib/format";
 import { routerApi } from "@/lib/router-api";
@@ -337,7 +338,7 @@ function PlanDialog({ open, onOpenChange, incidentId }: { open: boolean; onOpenC
                   <p className="text-lg font-semibold tabular-nums">{formatCurrency(p.totalValue)}</p>
                   <p className="text-xs text-muted-foreground">{p.duration ? `${p.duration} each, ` : ""}value at their package price</p>
                 </div>
-                {p.sms && <p className="text-xs text-muted-foreground">{p.sms.totalSegments.toLocaleString()} SMS credits</p>}
+                {p.sms && <p className="text-xs text-muted-foreground">{smsCostText(p.sms.recipients, p.sms.segmentsPerMessage, p.sms.costKes, p.sms.balanceKes)}{p.sms.balanceWarning && <b className="text-warning"> {p.sms.balanceWarning}</b>}</p>}
                 <p className={`flex items-start gap-1 text-xs ${p.needsApproval ? "text-warning" : "text-success"}`}>
                   <ShieldCheck className="mt-0.5 h-3 w-3 shrink-0" aria-hidden />
                   {p.needsApproval ? `Over ${formatCurrency(p.approvalAbove)}: someone else approves it` : "Within your limit: applied straight away"}

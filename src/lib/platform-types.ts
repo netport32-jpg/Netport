@@ -293,7 +293,7 @@ export interface PlatformOwner {
 }
 
 export const formatKes = (n: number) =>
-  new Intl.NumberFormat("en-KE", { style: "currency", currency: "KES", maximumFractionDigits: 0 }).format(n);
+  new Intl.NumberFormat("en-KE", { style: "currency", currency: "KES", currencyDisplay: "code", maximumFractionDigits: 0 }).format(n);
 
 // ---------- owner insights ----------
 

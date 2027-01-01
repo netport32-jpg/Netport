@@ -24,7 +24,7 @@ import { toast } from "@/hooks/use-toast";
 import { useAdminPermissions } from "@/components/admin/useAdminPermissions";
 import { cn } from "@/lib/utils";
 import {
-  AlertTriangle, CheckCircle2, Clock, LifeBuoy, Layers, Filter, MapPin, Plus, MessageSquare,
+  AlertTriangle, CheckCircle2, Clock, LifeBuoy, Layers, Filter, Lock, MapPin, Plus, MessageSquare,
 } from "lucide-react";
 import type { Customer, Ticket, TicketPriority, TicketStatus } from "@/lib/types";
 
@@ -133,8 +133,7 @@ export default function AdminSmartTicketsPage() {
           <h1 className="font-display text-2xl font-bold tracking-tight md:text-3xl">Smart tickets</h1>
           <p className="text-sm text-muted-foreground">Categorised queue with SLA tracking and bulk outage resolution.</p>
           <p className="mt-1 text-xs text-muted-foreground">
-            Phase 2: automatic NAS outage detection is not built yet — use bulk resolve after you confirm an
-            outage is fixed.
+            Outages are found on the Outages page. When one is fixed, resolve its tickets here together.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -366,13 +365,17 @@ function TicketDetailDialog({
   const qc = useQueryClient();
   const { can } = useAdminPermissions();
   const [comment, setComment] = useState("");
+  const [note, setNote] = useState(false);
   const { data: ticket, isLoading } = useQuery({
     queryKey: ["tickets", "detail", id],
     queryFn: () => opsApi.getTicket(id!),
     enabled: !!id,
   });
 
-  useEffect(() => setComment(""), [id]);
+  useEffect(() => {
+    setComment("");
+    setNote(false);
+  }, [id]);
 
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ["tickets", "detail", id] });
@@ -380,13 +383,13 @@ function TicketDetailDialog({
   };
 
   const addComment = useMutation({
-    mutationFn: () => opsApi.commentOnTicket(id!, comment.trim()),
-    onSuccess: () => {
+    mutationFn: (v: { body: string; internal: boolean }) => opsApi.commentOnTicket(id!, v.body, v.internal),
+    onSuccess: (_, v) => {
       setComment("");
-      toast({ title: "Reply sent", description: "The customer has been notified." });
+      toast(v.internal ? { title: "Private note saved", description: "Only staff can see it." } : { title: "Reply sent", description: "The customer has been notified." });
       refresh();
     },
-    onError: fail("Couldn't send reply"),
+    onError: (e, v) => fail(v.internal ? "Couldn't save the note" : "Couldn't send reply")(e),
   });
 
   const askLocation = useMutation({
@@ -446,19 +449,41 @@ function TicketDetailDialog({
             <p className="whitespace-pre-line text-sm text-muted-foreground">{ticket.description || "—"}</p>
             <ul className="max-h-64 space-y-2 overflow-y-auto">
               {ticket.events.map((e) => (
-                <li key={e.id} className="rounded-xl bg-muted/40 p-3 text-xs">
+                <li key={e.id} className={cn("rounded-xl p-3 text-xs", e.internal ? "border border-dashed border-warning/60 bg-warning-soft" : "bg-muted/40")}>
+                  {e.internal && (
+                    <p className="mb-1 flex items-center gap-1 font-semibold">
+                      <Lock className="h-3 w-3" aria-hidden /> Private note · only staff see this
+                    </p>
+                  )}
                   <div className="flex justify-between gap-2 text-muted-foreground">
                     <span className="font-semibold text-foreground">{e.actorName ?? e.actorType}</span>
                     <span>{relativeTime(e.createdAt)}</span>
                   </div>
-                  <p className="mt-1">{describeEvent(e.type, e.body, e.data)}</p>
+                  <p className="mt-1 whitespace-pre-line break-words">{describeEvent(e.type, e.body, e.data)}</p>
                 </li>
               ))}
             </ul>
             {canRespond && (
               <div className="space-y-1.5">
-                <Label htmlFor="reply">Reply to customer</Label>
-                <Textarea id="reply" rows={3} maxLength={2000} value={comment} onChange={(e) => setComment(e.target.value)} />
+                <div role="group" aria-label="Who is this for?" className="grid grid-cols-2 gap-1 rounded-lg bg-muted p-1">
+                  {[false, true].map((v) => (
+                    <button
+                      key={String(v)}
+                      type="button"
+                      aria-pressed={note === v}
+                      disabled={addComment.isPending}
+                      onClick={() => setNote(v)}
+                      className={cn("flex min-h-9 items-center justify-center gap-1.5 rounded-md px-2 text-sm font-medium", note === v ? "bg-card shadow-xs" : "text-muted-foreground")}
+                    >
+                      {v && <Lock className="h-3.5 w-3.5" aria-hidden />}
+                      {v ? "Private note" : "Reply to customer"}
+                    </button>
+                  ))}
+                </div>
+                <Label htmlFor="reply" className="block pt-1 text-xs font-normal text-muted-foreground">
+                  {note ? "Only staff can see this. The customer is not told, and is still waiting for a reply." : "The customer sees this and gets a message."}
+                </Label>
+                <Textarea id="reply" className={cn(note && "border-dashed border-warning/60 bg-warning-soft")} rows={3} maxLength={2000} value={comment} onChange={(e) => setComment(e.target.value)} />
               </div>
             )}
           </div>
@@ -471,8 +496,8 @@ function TicketDetailDialog({
           )}
           <Button variant="ghost" onClick={() => onOpenChange(false)}>Close</Button>
           {canRespond && (
-            <Button  disabled={!comment.trim() || addComment.isPending || !ticket} onClick={() => addComment.mutate()}>
-              {addComment.isPending ? "Sending…" : "Send reply"}
+            <Button  disabled={!comment.trim() || addComment.isPending || !ticket} onClick={() => addComment.mutate({ body: comment.trim(), internal: note })}>
+              {addComment.isPending ? (note ? "Saving…" : "Sending…") : note ? "Save private note" : "Send reply"}
             </Button>
           )}
         </DialogFooter>

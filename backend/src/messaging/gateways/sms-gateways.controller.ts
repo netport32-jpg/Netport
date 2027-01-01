@@ -2,7 +2,7 @@ import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Put, 
 import { Throttle } from '@nestjs/throttler';
 import { desc, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { Audit, CurrentStaff, RequirePermissions, RequireStepUp } from '../../common/decorators';
+import { Audit, CurrentStaff, RequireAnyPermission, RequireStepUp } from '../../common/decorators';
 import { offsetOf, paged, zPageQuery } from '../../common/pagination';
 import type { StaffPrincipal } from '../../common/principal';
 import { zBody, zPhone } from '../../common/zod.pipe';
@@ -54,7 +54,7 @@ const testSchema = z.object({ to: zPhone }).strict();
 const previewSchema = z.object({ spec: httpSmsSpecSchema, config: zConfig.default({}) }).strict();
 
 /** Settings → Messaging → SMS gateways (§18). */
-@RequirePermissions('settings.manage')
+@RequireAnyPermission('messages.gateways', 'settings.manage')
 @Controller('sms-gateways')
 export class SmsGatewaysController {
   constructor(

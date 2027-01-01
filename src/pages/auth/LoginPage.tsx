@@ -19,6 +19,7 @@ export default function LoginPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const login = useAuth((s) => s.login);
+  const ended = useAuth((s) => s.ended);
   const setPendingIdentifier = useAuth((s) => s.setPendingIdentifier);
   const { onTenantSurface, tenantKnown, isLoading: brandingLoading, branding, tenant, auth } = useBranding();
   const resolvedSlug = currentTenantSlug();
@@ -137,6 +138,12 @@ export default function LoginPage() {
             : "Use the phone, email, or account number your provider has on file."
         }
       />
+
+      {ended === "suspended" && (
+        <p role="status" className="rounded-lg border bg-muted/40 p-3 text-sm">
+          Your account is suspended, so you were signed out. Contact your provider.
+        </p>
+      )}
 
       <form onSubmit={usingOtp ? onOtpSubmit : onPasswordSubmit} className="space-y-5" noValidate>
         <Field

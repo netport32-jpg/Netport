@@ -9,6 +9,8 @@ export const MAX_ROWS = 10_000;
 export const MAX_COLUMNS = 80;
 const MAX_BYTES = 15 * 1024 * 1024;
 const MAX_CELL = 2000;
+/** Unpacked size of one part of a workbook: a small file can hold gigabytes. */
+const MAX_UNPACKED = 120 * 1024 * 1024;
 
 export interface Sheet {
   headers: string[];
@@ -76,8 +78,12 @@ const textOf = (el: Element) => byTag(el, "t").map((t) => t.textContent ?? "").j
 export function parseXlsx(bytes: Uint8Array): string[][] {
   let files: Record<string, Uint8Array>;
   try {
-    files = unzipSync(bytes, { filter: (f) => f.name.startsWith("xl/") && f.name.endsWith(".xml") || f.name.endsWith(".rels") });
-  } catch {
+    files = unzipSync(bytes, { filter: (f) => {
+      if (f.originalSize > MAX_UNPACKED) throw new SpreadsheetError("This workbook is too large to open here. Save the sheet as CSV and try again.");
+      return f.name.startsWith("xl/") && f.name.endsWith(".xml") || f.name.endsWith(".rels");
+    } });
+  } catch (e) {
+    if (e instanceof SpreadsheetError) throw e;
     throw new SpreadsheetError("This file isn't a readable Excel workbook. Save it as .xlsx or CSV and try again.");
   }
   const read = (name: string) => (files[name] ? strFromU8(files[name]) : null);
@@ -164,4 +170,46 @@ export function pickColumns(sheet: Sheet, columns: Record<string, string>): { he
   const headers = [...new Set(Object.values(columns))].filter((h) => sheet.headers.includes(h));
   const idx = headers.map((h) => sheet.headers.indexOf(h));
   return { headers, rows: sheet.rows.map((r) => idx.map((i) => r[i] ?? "")) };
+}
+
+// ---------------------------------------------------------------- statements
+
+/** What the server takes in one upload. */
+const MAX_STATEMENT_BYTES = 5_000_000;
+const startsWith = (b: Uint8Array, ...head: number[]) => head.every((v, i) => b[i] === v);
+const csvCell = (v: string) => (/[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+
+const tooLarge = () => new SpreadsheetError("This statement is over 5 MB. Download a shorter period and upload it in parts.");
+/** For text from a workbook or pasted in. */
+export function checkStatementSize(text: string): void {
+  if (new Blob([text]).size > MAX_STATEMENT_BYTES) throw tooLarge();
+}
+
+/**
+ * An M-Pesa or bank statement as CSV text. Every line stays where it was, so the line numbers in
+ * messages are the ones in the file. The server finds the heading row and reads the columns.
+ */
+export async function readStatement(file: File): Promise<string> {
+  if (file.size > MAX_STATEMENT_BYTES) throw tooLarge();
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  if (!bytes.length) throw new SpreadsheetError("The file is empty.");
+  if (startsWith(bytes, 0x25, 0x50, 0x44, 0x46)) throw new SpreadsheetError("This is a PDF. On the M-Pesa portal, download the statement as Excel or CSV and choose that file.");
+  // Excel wraps a workbook with a password in its old file format, so the two look alike from outside.
+  if (startsWith(bytes, 0xd0, 0xcf, 0x11, 0xe0)) {
+    throw new SpreadsheetError(
+      file.name.toLowerCase().endsWith(".xls")
+        ? "Old .xls files cannot be read. Open it in Excel, choose File, Save As, and pick .xlsx or CSV."
+        : "This file has a password. Open it in Excel, save a copy without the password, and choose the copy.",
+    );
+  }
+  let text: string;
+  if (startsWith(bytes, 0x50, 0x4b)) text = parseXlsx(bytes).map((r) => Array.from(r, (c) => csvCell(c ?? "")).join(",")).join("\n");
+  else {
+    const utf16 = startsWith(bytes, 0xff, 0xfe) ? "utf-16le" : startsWith(bytes, 0xfe, 0xff) ? "utf-16be" : "utf-8";
+    text = new TextDecoder(utf16).decode(bytes);
+    if (text.includes("\u0000")) throw new SpreadsheetError("This is not a statement. Choose the CSV or Excel file you downloaded from M-Pesa or your bank.");
+  }
+  if (!text.trim()) throw new SpreadsheetError("The file is empty.");
+  checkStatementSize(text);
+  return text;
 }

@@ -1,4 +1,5 @@
 import type { customers, plans, subscriptions } from '../database/schema';
+import type { LeftToPay } from '../billing/billing.service';
 import { toPlanDto } from '../plans/plan.dto';
 
 type CustomerRow = typeof customers.$inferSelect;
@@ -64,6 +65,7 @@ export function toSubscriptionDto(
   plan: PlanRow,
   money: { due: number; credit: number },
   scheduled: { plan: PlanRow; effectiveAt: Date } | null = null,
+  left: LeftToPay | null = null,
 ) {
   return {
     id: s.id,
@@ -81,6 +83,8 @@ export function toSubscriptionDto(
     /** Amount still owed on open invoices after applying credit. */
     outstandingBalance: money.due,
     creditBalance: Math.max(0, money.credit),
+    /** What is left to pay for the package, after credit. Screens show this figure and never work out their own. */
+    leftToPay: left,
     /** Paid plan change that starts when the current period ends. */
     scheduledChange: scheduled ? { plan: toPlanDto(scheduled.plan), effectiveAt: scheduled.effectiveAt.toISOString() } : null,
   };

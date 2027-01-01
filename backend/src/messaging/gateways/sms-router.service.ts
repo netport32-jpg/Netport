@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable, Logger } from '@nestjs/common';
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, or } from 'drizzle-orm';
 import { decryptSecret } from '../../common/crypto';
 import { DatabaseService } from '../../database/database.service';
 import {
@@ -12,14 +12,15 @@ import {
   type MessageLedgerReason,
   type SmsRouteClass,
 } from '../../database/schema';
+import { keepsText } from '../kept-text';
 import { agreedToMarketing } from '../marketing-consent';
-import { MessagingCreditsService } from '../messaging-credits.service';
+import { MessagingCreditsService, type DeliveryLogInput } from '../messaging-credits.service';
 import { SmsSender } from '../senders';
 import { countSmsSegments } from '../sms-segments';
 import { resolveSmsSender } from '../sms-resolve';
 import { SmsGatewayClient } from './gateway.client';
 import type { HttpSmsSpec } from './gateway-spec';
-import { specFor } from './presets';
+import { presetByKey, specFor } from './presets';
 import { PlatformSmsService } from './platform-sms.service';
 
 export interface OutboundSms {
@@ -31,6 +32,9 @@ export interface OutboundSms {
   key?: string;
   relatedType?: string | null;
   relatedId?: string | null;
+  customerId?: string | null;
+  /** The delivery log row this is sent again for. */
+  resendOfId?: string | null;
   /** NetPort pays (platform → ISP messages): platform provider, no credit debit. */
   platformPaid?: boolean;
   /** Platform sender override (platform messages only). */
@@ -43,7 +47,8 @@ export interface SmsResult {
   /** Gateway name or the platform provider. */
   via: string | null;
   providerMessageId?: string;
-  reason?: 'insufficient_credits' | 'delivery_failed' | 'duplicate' | 'no_consent';
+  /** `no_answer`: a provider went silent, so it may have arrived; it is not tried again by itself. */
+  reason?: 'insufficient_credits' | 'delivery_failed' | 'duplicate' | 'no_consent' | 'no_answer';
   /** True when the message key was already sent earlier (nothing sent now). */
   duplicate?: boolean;
 }
@@ -88,9 +93,10 @@ export function routeClassOf(c: DeliveryMessageClass): SmsRouteClass {
 
 /**
  * Sends every SMS (§18): the ISP's own gateways for this message class in priority order,
- * failing over on error or timeout, then NetPort's provider when allowed (debiting message
- * credits only there). Each logical message has one key; a key already sent is never sent again,
- * so queue retries and racing workers cannot double-send.
+ * failing over when one refuses, then NetPort's provider when allowed (charging the message balance
+ * only there). Each logical message has one key; a key already sent is never sent again, so queue
+ * retries and racing workers cannot double-send. A provider that does not answer may have sent it:
+ * then only a code goes on to the next provider, because somebody is waiting for it.
  */
 @Injectable()
 export class SmsRouter {
@@ -136,6 +142,22 @@ export class SmsRouter {
     const route = msg.tenantId && !msg.platformPaid ? await this.route(msg.tenantId) : null;
     const cls = routeClassOf(msg.messageClass);
     const candidates = this.order((route?.gateways ?? []).filter((g) => g.classes.includes(cls)));
+    const keep = keepsText(msg);
+    const base: DeliveryLogInput = {
+      tenantId: msg.tenantId,
+      channel: 'sms',
+      messageClass: msg.messageClass,
+      to: msg.to,
+      segments,
+      status: 'failed',
+      relatedType: msg.relatedType,
+      relatedId: msg.relatedId,
+      customerId: msg.customerId ?? (msg.relatedType === 'customer' ? msg.relatedId : null),
+      resendOfId: msg.resendOfId,
+      messageKey: key,
+      text: keep ? msg.message : null,
+      textHidden: !keep,
+    };
     let attempt = 0;
     for (const gw of candidates) {
       attempt++;
@@ -147,46 +169,32 @@ export class SmsRouter {
         config: gw.config,
         secrets: gw.secrets,
       });
+      const unsure = !r.ok && r.ambiguous && cls !== 'otp';
       await this.credits.logDelivery({
-        tenantId: msg.tenantId,
-        channel: 'sms',
-        messageClass: msg.messageClass,
-        to: msg.to,
-        segments,
-        status: r.ok ? 'sent' : 'failed',
+        ...base,
+        status: r.ok ? 'sent' : unsure ? 'unknown' : 'failed',
         provider: gw.provider,
         providerMessageId: r.providerMessageId,
         error: r.ok ? null : r.reason,
-        relatedType: msg.relatedType,
-        relatedId: msg.relatedId,
         gatewayId: gw.id,
-        messageKey: key,
         attempt,
+        canAsk: !!presetByKey(gw.provider)?.lookups?.status,
       });
       void this.recordHealth(msg.tenantId!, gw, r.ok, r.latencyMs, r.reason);
       if (r.ok) return { sent: true, segments, via: gw.name, providerMessageId: r.providerMessageId ?? undefined };
       this.logger.warn({ tenantId: msg.tenantId, gateway: gw.id, reason: r.reason, ambiguous: r.ambiguous }, 'SMS gateway attempt failed');
+      if (unsure) return { sent: false, segments, via: gw.name, reason: 'no_answer' };
     }
 
     const usePlatform = !route || route.platformFallback || candidates.length === 0;
     if (!usePlatform) return { sent: false, segments, via: null, reason: 'delivery_failed' };
-    return this.viaPlatform(msg, key, segments, attempt + 1, route?.tenantSender ?? null);
+    return this.viaPlatform(msg, base, key, segments, attempt + 1, route?.tenantSender ?? null);
   }
 
-  private async viaPlatform(msg: OutboundSms, key: string, segments: number, attempt: number, tenantSender: string | null): Promise<SmsResult> {
-    const base = {
-      tenantId: msg.tenantId,
-      channel: 'sms' as const,
-      messageClass: msg.messageClass,
-      to: msg.to,
-      segments,
-      provider: this.platform.name,
-      relatedType: msg.relatedType,
-      relatedId: msg.relatedId,
-      messageKey: key,
-      attempt,
-    };
+  private async viaPlatform(msg: OutboundSms, common: DeliveryLogInput, key: string, segments: number, attempt: number, tenantSender: string | null): Promise<SmsResult> {
+    const base = { ...common, provider: this.platform.name, attempt };
     let ledgerId: string | null = null;
+    let chargedCents: number | null = null;
     if (msg.tenantId && !msg.platformPaid && this.credits.isBillableClass(msg.messageClass)) {
       const reserved = await this.credits.reserve(msg.tenantId, segments, {
         reason: LEDGER_REASON[msg.messageClass] ?? 'lifecycle',
@@ -199,24 +207,34 @@ export class SmsRouter {
         await this.credits.logDelivery({ ...base, status: 'skipped_unpaid' });
         return { sent: false, segments, via: null, reason: 'insufficient_credits' };
       }
-      ledgerId = reserved.billed ? reserved.ledgerId : null;
+      ledgerId = reserved.ledgerId;
+      chargedCents = reserved.chargedCents;
     }
     const sender = msg.tenantId ? resolveSmsSender(tenantSender) : (msg.senderId ?? resolveSmsSender(null));
+    const evenIfUnsure = routeClassOf(msg.messageClass) === 'otp';
     // NetPort's providers in order (Texin, TalkSasa, ...), then the environment provider; every attempt is logged.
-    const won = await this.platformSms.send({ to: msg.to, message: msg.message, senderId: sender, ref: key }, (a, n) =>
-      this.credits.logDelivery({
+    const won = await this.platformSms.send({ to: msg.to, message: msg.message, senderId: sender, ref: key, evenIfUnsure }, (a, n) => {
+      const unsure = !a.ok && a.ambiguous && !evenIfUnsure;
+      return this.credits.logDelivery({
         ...base,
         provider: a.provider,
         attempt: attempt + n - 1,
-        status: a.ok ? 'sent' : 'failed',
+        status: a.ok ? 'sent' : unsure ? 'unknown' : 'failed',
         providerMessageId: a.providerMessageId ?? undefined,
         error: a.error,
         ledgerId,
+        chargedCents: a.ok || unsure ? chargedCents : null,
         costKes: a.ok && a.costKes != null ? a.costKes * segments : null,
-      }),
-    );
+        platformGatewayId: a.gatewayId,
+        canAsk: !!a.gatewayId && !!presetByKey(a.provider)?.lookups?.status,
+      });
+    });
+    if (won && !won.ok) {
+      // The charge stays; the delivery log line ('unknown', same ledger_id) says why. Money lines never change.
+      return { sent: false, segments, via: won.provider, reason: 'no_answer' };
+    }
     if (won) return { sent: true, segments, via: won.provider, providerMessageId: won.providerMessageId ?? undefined };
-    if (ledgerId && msg.tenantId) await this.credits.refund(msg.tenantId, segments, { note: 'Refund after SMS delivery failure', relatedType: msg.relatedType ?? undefined, relatedId: msg.relatedId ?? undefined });
+    if (ledgerId && msg.tenantId) await this.credits.refund(msg.tenantId, ledgerId);
     return { sent: false, segments, via: null, reason: 'delivery_failed' };
   }
 
@@ -227,12 +245,13 @@ export class SmsRouter {
     return [...gws.filter((g) => !resting(g)), ...gws.filter(resting)];
   }
 
+  /** Sent, perhaps sent, or sent again by a person: none of these may go out by itself once more. */
   private async alreadySent(tenantId: string, key: string): Promise<boolean> {
     const [row] = await this.db.withTenant(tenantId, (tx) =>
       tx
         .select({ id: messageDeliveryLogs.id })
         .from(messageDeliveryLogs)
-        .where(and(eq(messageDeliveryLogs.tenantId, tenantId), eq(messageDeliveryLogs.messageKey, key), eq(messageDeliveryLogs.status, 'sent')))
+        .where(and(eq(messageDeliveryLogs.tenantId, tenantId), eq(messageDeliveryLogs.messageKey, key), or(inArray(messageDeliveryLogs.status, ['sent', 'unknown']), isNotNull(messageDeliveryLogs.resentAt))))
         .limit(1),
     );
     return !!row;

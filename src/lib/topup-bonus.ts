@@ -7,10 +7,11 @@ const AI_BONUS: readonly [number, number][] = [[10_000, 0.08], [5_000, 0.05], [2
 
 const rate = (table: readonly [number, number][], kes: number) => table.find(([min]) => kes >= min)?.[1] ?? 0;
 
-export function smsForKes(kes: number, pricePerSms: number) {
-  const base = Math.floor(kes / Math.max(0.01, pricePerSms) + 1e-9);
-  const bonus = Math.floor(base * rate(SMS_BONUS, kes));
-  return { base, bonus, total: base + bonus, bonusPct: Math.round(rate(SMS_BONUS, kes) * 100) };
+/** What a top-up adds to the message balance, and about how many SMS that pays for. */
+export function smsTopUp(kes: number, pricePerSms: number) {
+  const bonusPct = Math.round(rate(SMS_BONUS, kes) * 100);
+  const cents = kes * (100 + bonusPct);
+  return { creditKes: cents / 100, bonusKes: (kes * bonusPct) / 100, bonusPct, messages: Math.floor(cents / Math.max(1, Math.floor(pricePerSms * 100 + 1e-6))) };
 }
 
 /** Assistant credit is shown in shillings (1 credit = KES 0.01). */

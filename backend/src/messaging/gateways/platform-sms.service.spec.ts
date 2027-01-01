@@ -20,7 +20,7 @@ function setup(rows: ReturnType<typeof row>[], results: Record<string, boolean>,
     return { ok: results[key], providerMessageId: results[key] ? `id-${key}` : null, reason: results[key] ? null : 'HTTP 500', latencyMs: 5, ambiguous: false, httpStatus: 200, snippet: null };
   }) };
   const fallback = { name: 'africastalking', send: jest.fn(async () => { if (!fallbackOk) throw new Error('down'); return { providerMessageId: 'at-1' }; }) };
-  const svc = new PlatformSmsService(db as never, client, fallback);
+  const svc = new PlatformSmsService(db as never, client as never, fallback);
   return { svc, client, fallback };
 }
 
@@ -49,6 +49,29 @@ describe('PlatformSmsService failover', () => {
     const { svc } = setup([resting, row('b', 'talksasa', 2, 0.3)], { texin: true, talksasa: true });
     const won = await svc.send(msg, async () => undefined);
     expect(won?.provider).toBe('talksasa');
+  });
+
+  it('stops when a provider does not answer, because it may have sent the SMS; a code goes on', async () => {
+    const silent = { ok: false, providerMessageId: null, reason: 'Timed out waiting for the provider', latencyMs: 10_000, ambiguous: true, httpStatus: null, snippet: null };
+    const rows = () => [row('a', 'texin', 1, 0.25), row('b', 'talksasa', 2, 0.3)];
+    const notice = setup(rows(), { texin: false, talksasa: true });
+    notice.client.send.mockResolvedValueOnce(silent as never);
+    expect(await notice.svc.send(msg, async () => undefined)).toMatchObject({ ok: false, ambiguous: true, provider: 'texin' });
+    expect(notice.client.send).toHaveBeenCalledTimes(1);
+
+    const code = setup(rows(), { texin: false, talksasa: true });
+    code.client.send.mockResolvedValueOnce(silent as never);
+    expect(await code.svc.send({ ...msg, evenIfUnsure: true }, async () => undefined)).toMatchObject({ ok: true, provider: 'talksasa' });
+  });
+
+  it('tells a timeout at the last provider from a refusal', async () => {
+    const { svc, fallback } = setup([], {});
+    fallback.send.mockRejectedValueOnce(Object.assign(new Error('timeout of 15000ms exceeded'), { isAxiosError: true, request: {}, code: 'ECONNABORTED' }));
+    expect(await svc.send(msg, async () => undefined)).toMatchObject({ ok: false, ambiguous: true });
+    for (const refused of [new Error('SMS rejected: InvalidPhoneNumber'), Object.assign(new Error('x'), { isAxiosError: true, request: {}, code: 'ECONNREFUSED' }), Object.assign(new Error('x'), { isAxiosError: true, request: {}, response: { status: 401 } })]) {
+      fallback.send.mockRejectedValueOnce(refused);
+      expect(await svc.send(msg, async () => undefined)).toBeNull();
+    }
   });
 
   it('returns null when every provider fails', async () => {

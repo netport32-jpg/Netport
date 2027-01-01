@@ -28,8 +28,7 @@ import {
 } from "@/lib/api";
 import { quoteMyVoucher, voucherLabel, type MyVoucher } from "@/lib/portal-api";
 import { cn } from "@/lib/utils";
-import type { Plan, Payment, PaymentInstructions, PlanChangeQuote } from "@/lib/types";
-import type { VoucherQuote } from "@/lib/advanced-types";
+import type { LeftToPay, Plan, Payment, PaymentInstructions, PlanChangeQuote } from "@/lib/types";
 import { useAuth } from "@/stores/auth";
 import { useBranding } from "@/hooks/use-branding";
 import { toast } from "@/hooks/use-toast";
@@ -63,7 +62,9 @@ export function PaymentSheet({ plan, onClose }: Props) {
   const [paymentId, setPaymentId] = useState<string | null>(null);
   const [finalPayment, setFinalPayment] = useState<Payment | null>(null);
   const [voucher, setVoucher] = useState<MyVoucher | null>(null);
-  const [quote, setQuote] = useState<VoucherQuote | null>(null);
+  /** What the customer typed; null = all that is left, as the server says. */
+  const [typedAmount, setTypedAmount] = useState<string | null>(null);
+  const [leftAfter, setLeftAfter] = useState<LeftToPay | null>(null);
   const [voucherCode, setVoucherCode] = useState("");
   const [voucherError, setVoucherError] = useState<string | null>(null);
   const [validating, setValidating] = useState(false);
@@ -80,9 +81,9 @@ export function PaymentSheet({ plan, onClose }: Props) {
   });
 
   // Server-priced: prorated upgrade, booked change at period end, or a full period.
-  const { data: change, error: changeError } = useQuery({
-    queryKey: ["plan-change-quote", plan?.id],
-    queryFn: () => getMyPlanChangeQuote(plan!.id),
+  const { data: change, error: changeError, refetch: retryQuote } = useQuery({
+    queryKey: ["plan-change-quote", plan?.id, voucher?.code ?? null],
+    queryFn: () => getMyPlanChangeQuote(plan!.id, voucher?.code),
     enabled: !!plan,
     staleTime: 30_000,
     retry: false,
@@ -100,7 +101,8 @@ export function PaymentSheet({ plan, onClose }: Props) {
     setPaymentId(null);
     setFinalPayment(null);
     setVoucher(null);
-    setQuote(null);
+    setTypedAmount(null);
+    setLeftAfter(null);
     setVoucherCode("");
     setVoucherError(null);
     setCountdown(STK_COUNTDOWN_S);
@@ -113,14 +115,20 @@ export function PaymentSheet({ plan, onClose }: Props) {
     qc.invalidateQueries({ queryKey: ["subscription"] });
     qc.invalidateQueries({ queryKey: ["payments"] });
     qc.invalidateQueries({ queryKey: ["payment-instructions"] });
+    qc.invalidateQueries({ queryKey: ["plan-change-quote"] });
     qc.invalidateQueries({ queryKey: ["credit"] });
     qc.invalidateQueries({ queryKey: ["invoices"] });
     qc.invalidateQueries({ queryKey: ["me", "vouchers"] });
   };
 
-  const settle = (p: Payment) => {
+  const settle = async (p: Payment) => {
     setFinalPayment(p);
-    if (p.status === "success") setStep("success");
+    if (p.status === "success") {
+      // The server says what is left now, so the receipt never guesses.
+      const fresh = await qc.fetchQuery({ queryKey: ["payment-instructions"], queryFn: getPaymentInstructions, staleTime: 0 }).catch(() => null);
+      setLeftAfter(fresh?.leftToPay?.dueNow && fresh.leftToPay.amount > 0 ? fresh.leftToPay : null);
+      setStep("success");
+    }
     else if (p.status === "pending_approval") setStep("claimed");
     else setStep("failed");
     refreshAccount();
@@ -153,7 +161,7 @@ export function PaymentSheet({ plan, onClose }: Props) {
         if (TERMINAL.includes(p.status)) {
           window.clearInterval(poll);
           window.clearInterval(tick);
-          settle(p);
+          void settle(p);
         }
       } catch {
         /* transient network — keep polling */
@@ -172,9 +180,13 @@ export function PaymentSheet({ plan, onClose }: Props) {
 
   const credit = instr?.creditBalance ?? 0;
   const basePrice = change?.amount ?? plan.price;
-  const priceAfterVoucher = quote?.final ?? basePrice;
-  const payable = Math.max(0, priceAfterVoucher - credit);
-  const payableWithoutVoucher = Math.max(0, basePrice - credit);
+  const discount = change?.discount ?? 0;
+  const payable = change?.toPay ?? basePrice;
+  const typed = typedAmount === null ? null : Number(typedAmount);
+  const amountError = typed !== null && (!Number.isInteger(typed) || typed < 1) ? "Enter a whole amount, 1 shilling or more." : null;
+  const chosen = amountError ? null : typed;
+  const payNow = chosen ?? payable;
+  const payOutside = chosen ?? change?.toPayOutside ?? payable;
   const blockedByPendingChange = isApiError(changeError) && changeError.code === "PLAN_CHANGE_PENDING";
   const stkLive = instr?.mpesa?.collectionMode === "stk_live" && !!instr?.mpesa?.stkEnabled;
   const ispName = branding?.appName || tenant?.name || "your ISP";
@@ -187,11 +199,10 @@ export function PaymentSheet({ plan, onClose }: Props) {
       if (!res.ok) {
         setVoucherError("error" in res ? res.error : "Invalid voucher");
         setVoucher(null);
-        setQuote(null);
         return;
       }
       setVoucher(res.voucher);
-      setQuote(res.quote);
+      setTypedAmount(null);
       toast({ title: `Voucher applied — saves ${formatKesPlain(res.quote.discount)}` });
     } catch (err) {
       setVoucherError(errorMessage(err));
@@ -202,7 +213,7 @@ export function PaymentSheet({ plan, onClose }: Props) {
 
   const removeVoucher = () => {
     setVoucher(null);
-    setQuote(null);
+    setTypedAmount(null);
     setVoucherCode("");
     setVoucherError(null);
   };
@@ -214,6 +225,7 @@ export function PaymentSheet({ plan, onClose }: Props) {
         idempotencyKey: newIdempotencyKey(),
         planId: plan.id,
         voucherCode: voucher?.code,
+        ...(chosen !== null ? { amount: chosen } : {}),
         phone: input?.phone,
       });
       setFinalPayment(p);
@@ -221,7 +233,7 @@ export function PaymentSheet({ plan, onClose }: Props) {
         setPaymentId(p.id);
         setStep("processing");
       } else {
-        settle(p);
+        await settle(p);
       }
     } catch (err) {
       if (isApiError(err) && (err.code === "STK_DISABLED" || err.code === "COLLECTION_NOT_CONFIGURED")) {
@@ -288,7 +300,7 @@ export function PaymentSheet({ plan, onClose }: Props) {
     });
   }
   for (const g of instr?.gateways ?? []) {
-    const usd = g.currency === "USD" && g.kesPerUsd ? Math.ceil((payableWithoutVoucher * 100) / g.kesPerUsd - 1e-9) / 100 : null;
+    const usd = g.currency === "USD" && g.kesPerUsd ? Math.ceil((payNow * 100) / g.kesPerUsd - 1e-9) / 100 : null;
     methods.push({
       id: `gw:${g.provider}`,
       label: g.label,
@@ -322,13 +334,14 @@ export function PaymentSheet({ plan, onClose }: Props) {
         idempotencyKey: newIdempotencyKey(),
         planId: plan.id,
         voucherCode: voucher?.code,
+        ...(chosen !== null ? { amount: chosen } : {}),
         returnOrigin: window.location.origin,
       });
       if (p.checkoutUrl) {
         window.location.assign(p.checkoutUrl);
         return;
       }
-      settle(p);
+      await settle(p);
       setRedirecting(null);
     } catch (err) {
       toast({ title: "Couldn't open the payment page", description: errorMessage(err, "Try again or choose another way to pay."), variant: "destructive" });
@@ -337,7 +350,7 @@ export function PaymentSheet({ plan, onClose }: Props) {
   };
 
   const handleMethodSelect = (id: MethodId) => {
-    if (redirecting) return;
+    if (redirecting || amountError) return;
     if (id.startsWith("gw:")) void openCheckout(id.slice(3));
     else if (id.startsWith("other:")) {
       setOtherId(id.slice(6));
@@ -354,10 +367,7 @@ export function PaymentSheet({ plan, onClose }: Props) {
   };
 
   const canGoBack = step === "stk-form" || step === "instructions" || step === "claim" || step === "other";
-  const partial =
-    finalPayment?.amountReceived != null &&
-    finalPayment.amountReceived > 0 &&
-    finalPayment.amountReceived < finalPayment.amount;
+  const partial = !!leftAfter;
 
   const shareReceipt = async () => {
     if (!finalPayment) return;
@@ -367,6 +377,7 @@ export function PaymentSheet({ plan, onClose }: Props) {
       amount: finalPayment.amount,
       amountReceived: finalPayment.amountReceived,
       providerRef: finalPayment.providerRef,
+      leftToPay: leftAfter?.amount ?? 0,
       planName: plan.name,
       paidAt: finalPayment.completedAt ?? finalPayment.createdAt,
       method: methodLabel(finalPayment),
@@ -402,7 +413,7 @@ export function PaymentSheet({ plan, onClose }: Props) {
                 </button>
               )}
               <SheetTitle className="text-xl font-semibold tracking-tight">
-                {step === "success" ? (partial ? "Partial payment received" : "Payment received") :
+                {step === "success" ? (partial ? "Part payment received" : "Payment received") :
                   step === "failed" ? "Payment didn't go through" :
                     step === "claimed" ? "Payment submitted" :
                       `Pay for ${plan.name}`}
@@ -412,7 +423,7 @@ export function PaymentSheet({ plan, onClose }: Props) {
                 {step === "stk-form" && "We'll send an M-Pesa prompt to your phone."}
                 {step === "processing" && "Check your phone and enter your M-Pesa PIN."}
                 {step === "success" && (partial
-                  ? "Added to your account credit. Service extends when the full amount is paid."
+                  ? "Added to your account. Your internet starts or renews when the full price is paid."
                   : "We've confirmed your payment.")}
                 {step === "failed" && "We couldn't complete this payment."}
                 {step === "timeout" && "We haven't received a confirmation yet."}
@@ -442,19 +453,19 @@ export function PaymentSheet({ plan, onClose }: Props) {
                 <span className="text-sm text-muted-foreground">{changeLabel(change)}</span>
                 <Money
                   amount={basePrice}
-                  className={cn("text-base font-semibold", (quote || credit !== 0) && "text-muted-foreground line-through")}
+                  className={cn("text-base font-semibold", (discount > 0 || credit !== 0) && "text-muted-foreground line-through")}
                 />
               </div>
-              {quote && voucher && (
+              {discount > 0 && (
                 <div className="flex items-baseline justify-between text-success">
-                  <span className="text-xs">{voucher.code} ({voucherLabel(voucher)})</span>
-                  <span className="text-sm font-semibold num">−{formatKesPlain(quote.discount)}</span>
+                  <span className="text-xs">{voucher ? `${voucher.code} (${voucherLabel(voucher)})` : "Offer"}</span>
+                  <span className="text-sm font-semibold num">−{formatKesPlain(discount)}</span>
                 </div>
               )}
               {credit > 0 && (
                 <div className="flex items-baseline justify-between text-success">
-                  <span className="text-xs">Account credit</span>
-                  <span className="text-sm font-semibold num">−{formatKesPlain(Math.min(credit, priceAfterVoucher))}</span>
+                  <span className="text-xs">Already on your account</span>
+                  <span className="text-sm font-semibold num">−{formatKesPlain(credit)}</span>
                 </div>
               )}
               {credit < 0 && (
@@ -463,9 +474,9 @@ export function PaymentSheet({ plan, onClose }: Props) {
                   <span className="text-sm font-semibold num">+{formatKesPlain(-credit)}</span>
                 </div>
               )}
-              {(quote || credit !== 0) && (
+              {(discount > 0 || credit !== 0) && (
                 <div className="flex items-baseline justify-between border-t border-border pt-2">
-                  <span className="text-sm font-semibold">You pay</span>
+                  <span className="text-sm font-semibold">Left to pay</span>
                   <Money amount={payable} className="text-xl font-bold text-primary" />
                 </div>
               )}
@@ -473,11 +484,6 @@ export function PaymentSheet({ plan, onClose }: Props) {
               {blockedByPendingChange && (
                 <p className="text-xs text-warning" role="alert">
                   You already have a plan change booked. Cancel it on the Plans page before choosing another plan.
-                </p>
-              )}
-              {!!instr?.amountDue && instr.amountDue > 0 && (
-                <p className="text-xs text-muted-foreground">
-                  Outstanding: <Money amount={instr.amountDue} className="font-semibold" />
                 </p>
               )}
             </div>
@@ -532,7 +538,38 @@ export function PaymentSheet({ plan, onClose }: Props) {
                   )}
                 </div>
 
-                {instrLoading ? (
+                {payable > 0 && change && (
+                  <div className="mb-4 space-y-1.5">
+                    <Label htmlFor="pay-amount">Amount to pay now (KES)</Label>
+                    <Input
+                      id="pay-amount"
+                      type="text"
+                      inputMode="numeric"
+                      className="h-12 text-base num"
+                      value={typedAmount ?? String(payable)}
+                      onChange={(e) => setTypedAmount(e.target.value.replace(/[^\d]/g, ""))}
+                      aria-invalid={!!amountError}
+                      aria-describedby="pay-amount-help"
+                    />
+                    <p id="pay-amount-help" className={cn("text-sm", amountError ? "text-danger" : "text-muted-foreground")} role={amountError ? "alert" : undefined}>
+                      {amountError ??
+                        (payNow < payable
+                          ? "This is a part payment. It stays on your account, and your internet starts or renews when the full price is paid."
+                          : payNow > payable
+                            ? "What you pay above the price stays on your account."
+                            : "You can pay less now and the rest later. Your internet starts or renews when the full price is paid.")}
+                    </p>
+                  </div>
+                )}
+
+                {changeError && !blockedByPendingChange ? (
+                  <Alert variant="destructive">
+                    <AlertDescription className="space-y-3">
+                      <p>{errorMessage(changeError, "Couldn't work out what is left to pay. Check your connection and try again.")}</p>
+                      <Button variant="outline" size="lg" onClick={() => retryQuote()}>Try again</Button>
+                    </AlertDescription>
+                  </Alert>
+                ) : instrLoading || (!change && !changeError) ? (
                   <div className="flex items-center justify-center py-10 text-base text-muted-foreground">
                     <Loader2 className="mr-2 h-5 w-5 animate-spin" /> Loading payment options…
                   </div>
@@ -546,7 +583,7 @@ export function PaymentSheet({ plan, onClose }: Props) {
                   <div className="space-y-3">
                     <Alert>
                       <AlertDescription>
-                        {quote && quote.final === 0
+                        {discount > 0 && discount >= basePrice
                           ? "This voucher covers the full plan. Confirm to activate."
                           : "Your account credit covers this plan. Confirm to activate."}
                       </AlertDescription>
@@ -616,7 +653,7 @@ export function PaymentSheet({ plan, onClose }: Props) {
                 <Button type="submit" size="xl" className="w-full" disabled={starting}>
                   {starting
                     ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Sending prompt…</>
-                    : <>Send <Money amount={payable} /> prompt</>}
+                    : <>Send <Money amount={payNow} /> prompt</>}
                 </Button>
                 {instr?.mpesa && (
                   <Button
@@ -636,8 +673,8 @@ export function PaymentSheet({ plan, onClose }: Props) {
               <InstructionsView
                 instr={instr}
                 which={instructionsFor}
-                amount={payableWithoutVoucher}
-                hasVoucher={!!quote}
+                amount={payOutside}
+                hasVoucher={!!voucher}
                 ispName={ispName}
                 onClaim={() => setStep("claim")}
                 onClose={onClose}
@@ -654,7 +691,7 @@ export function PaymentSheet({ plan, onClose }: Props) {
                     <CopyRow label="Pay to" value={o.number} />
                     {o.accountName && <CopyRow label="Name" value={o.accountName} mono={false} />}
                     {o.reference && <CopyRow label="Reference" value={o.reference} />}
-                    <CopyRow label="Amount (KES)" value={String(payableWithoutVoucher)} />
+                    <CopyRow label="Amount (KES)" value={String(payOutside)} />
                     {o.instructions && <p className="mt-3 whitespace-pre-line text-sm text-muted-foreground">{o.instructions}</p>}
                   </div>
                   <Button size="xl" className="w-full" onClick={() => { setClaimVia({ id: o.id, label: o.label }); setStep("claim"); }}>
@@ -667,7 +704,7 @@ export function PaymentSheet({ plan, onClose }: Props) {
             {step === "claim" && (
               <ClaimForm
                 via={claimVia}
-                defaultAmount={payableWithoutVoucher}
+                defaultAmount={payOutside}
                 defaultProvider={instr?.mpesa || !instr?.banks?.length ? "mpesa" : "bank"}
                 onSubmitted={(p) => {
                   setFinalPayment(p);
@@ -740,11 +777,11 @@ export function PaymentSheet({ plan, onClose }: Props) {
                   <CheckCircle2 className="h-8 w-8" />
                 </div>
                 <p className="mt-4 text-lg font-semibold">
-                  {partial ? "Partial payment received" : "You're paid up"}
+                  {partial ? "Part payment received" : "You're paid up"}
                 </p>
                 <p className="mt-1 text-base text-muted-foreground">
-                  {partial
-                    ? `We received ${formatKesPlain(finalPayment.amountReceived ?? 0)}. It's on your account as credit; your plan extends once the full amount is paid.`
+                  {leftAfter
+                    ? `We received ${formatKesPlain(finalPayment.amountReceived ?? 0)}. ${formatKesPlain(leftAfter.amount)} is left to pay${leftAfter.planName ? ` for ${leftAfter.planName}` : ""}.`
                     : change?.mode === "upgrade_now"
                       ? `You're now on ${plan.name} until ${formatAppDate(change.expiresAt)}.`
                       : change?.mode === "scheduled"
@@ -753,9 +790,7 @@ export function PaymentSheet({ plan, onClose }: Props) {
                 </p>
                 <div className="mt-5 rounded-xl border border-border bg-surface-sunken p-4 text-left text-sm">
                   <Row label="Amount" value={<Money amount={finalPayment.amountReceived ?? finalPayment.amount} className="font-semibold" />} />
-                  {quote && quote.discount > 0 && (
-                    <Row label="Voucher discount" value={`−${formatKesPlain(quote.discount)}`} />
-                  )}
+                  {leftAfter && <Row label="Left to pay" value={<Money amount={leftAfter.amount} className="font-semibold" />} />}
                   <Row label="Method" value={methodLabel(finalPayment)} />
                   {finalPayment.providerRef && (
                     <Row label="M-Pesa code" value={finalPayment.providerRef} mono />
@@ -864,7 +899,7 @@ function InstructionsView({
             `Reference: ${instr.accountNumber}`,
           ]),
           "",
-          "Partial payments become credit — service extends only when fully paid.",
+          "Part payments stay on your account. Your internet renews when the full price is paid.",
         ].join("\n");
     try {
       if (navigator.share) await navigator.share({ title: `${ispName} payment`, text });
@@ -929,7 +964,7 @@ function InstructionsView({
             : which === "bank"
               ? <>Quote <span className="font-mono font-semibold">{instr.accountNumber}</span> as your bank reference, then tap &quot;I&apos;ve already paid&quot;. Staff approve after statement match. </>
               : <>Quote <span className="font-mono font-semibold">{instr.accountNumber}</span> as your reference. </>}
-          Paying less than the full amount adds credit and does not extend your service until fully paid.
+          A part payment stays on your account. Your internet starts or renews when the full price is paid.
           {hasVoucher && " Vouchers apply only to in-app M-Pesa prompts."}
         </AlertDescription>
       </Alert>

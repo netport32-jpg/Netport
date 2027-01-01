@@ -81,6 +81,10 @@ const schema = z
     COOKIE_SECURE: bool(true),
     COOKIE_SAMESITE: z.enum(['lax', 'strict', 'none']).default('lax'),
 
+    /** Continue with Google for ISP staff (docs/GOOGLE_SIGN_IN.md). Both unset = off, and the button is hidden. */
+    GOOGLE_CLIENT_ID: optional.refine((v) => !v || /^[\w-]+\.apps\.googleusercontent\.com$/.test(v), 'copy the whole client ID, it ends with .apps.googleusercontent.com'),
+    GOOGLE_CLIENT_SECRET: optional,
+
     TOKEN_HASH_SECRET: z.string().min(32),
     DATA_ENCRYPTION_KEY: z.string().min(1),
     DATA_ENCRYPTION_KEY_PREVIOUS: z.string().optional(),
@@ -313,6 +317,9 @@ const schema = z
     if (env.EMAIL_PROVIDER === 'resend' && !env.RESEND_API_KEY) issue('RESEND_API_KEY', 'required for resend');
     if (env.META_APP_ID && (!env.META_APP_SECRET || !env.META_ES_CONFIG_ID || !env.META_WEBHOOK_VERIFY_TOKEN)) {
       issue('META_APP_SECRET', 'META_APP_SECRET, META_ES_CONFIG_ID and META_WEBHOOK_VERIFY_TOKEN are required with META_APP_ID');
+    }
+    if (!env.GOOGLE_CLIENT_ID !== !env.GOOGLE_CLIENT_SECRET) {
+      issue(env.GOOGLE_CLIENT_ID ? 'GOOGLE_CLIENT_SECRET' : 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET go together: set both, or neither');
     }
     if (env.COOKIE_SAMESITE === 'none' && !env.COOKIE_SECURE) {
       issue('COOKIE_SAMESITE', 'SameSite=None requires COOKIE_SECURE=true');

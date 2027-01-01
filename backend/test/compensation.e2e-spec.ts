@@ -23,6 +23,8 @@ describe('Compensation and compliance (e2e)', () => {
     jest.spyOn(ctx.app.get(HubClient), 'disconnect').mockResolvedValue({ acked: true });
     comp = ctx.app.get(CompensationService);
     a = await setupTenant(ctx, { planPrice: 3000 });
+    // Many customers get credit in one day here; the daily staff limit has its own tests.
+    await ctx.http().put('/approvals/credit-limit').set(auth(a.ownerToken)).send({ limitKes: 1_000_000 }).expect(200);
     b = await setupTenant(ctx);
     cs = await inviteStaff(ctx, a, 'customer_service');
     accountant = await inviteStaff(ctx, a, 'accounting');

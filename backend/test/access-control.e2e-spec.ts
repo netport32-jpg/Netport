@@ -44,14 +44,14 @@ describe('Access control (roles, tenant isolation, RBAC AND semantics)', () => {
 
     it('rejects a wrong OTP code and never accepts a fixed code', async () => {
       await ctx.http().post('/auth/otp/request').set('X-Tenant-Slug', a.slug).send({ identifier: customerA.phone }).expect(200);
-      const real = ctx.sms.lastCodeFor(customerA.phone);
+      const real = await ctx.sms.codeFor(customerA.phone);
       const wrong = real === '123456' ? '654321' : '123456';
       await ctx.http().post('/auth/otp/verify').set('X-Tenant-Slug', a.slug).send({ identifier: customerA.phone, code: wrong }).expect(400);
     });
 
     it('an OTP from tenant A cannot sign in on tenant B', async () => {
       await ctx.http().post('/auth/otp/request').set('X-Tenant-Slug', a.slug).send({ identifier: customerA.phone }).expect(200);
-      const code = ctx.sms.lastCodeFor(customerA.phone);
+      const code = await ctx.sms.codeFor(customerA.phone);
       await ctx.http().post('/auth/otp/verify').set('X-Tenant-Slug', b.slug).send({ identifier: customerA.phone, code }).expect(400);
     });
 

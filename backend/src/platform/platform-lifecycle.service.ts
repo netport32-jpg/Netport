@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
-import { and, asc, count, eq, gt, inArray, isNotNull, isNull, lt, lte, ne, or } from 'drizzle-orm';
+import { and, asc, count, eq, gt, inArray, isNotNull, isNull, lt, lte, ne, or, sql } from 'drizzle-orm';
 import { AuditService, type AuditEntry } from '../audit/audit.service';
 import { env } from '../config/env';
 import { DatabaseService, type Tx } from '../database/database.service';
@@ -15,6 +15,7 @@ import {
 import { MessagingService } from '../messaging/messaging.service';
 import { PlatformReceivingService } from './platform-receiving.service';
 import { billingPeriods } from './saas-billing.rules';
+import { IspClosingService } from './isp-closing.service';
 import { SaasInvoicingService } from './saas-invoicing.service';
 
 const DAY = 86_400_000;
@@ -44,6 +45,7 @@ export class PlatformLifecycleService {
     private readonly messaging: MessagingService,
     private readonly audit: AuditService,
     private readonly invoicing: SaasInvoicingService,
+    private readonly closing: IspClosingService,
   ) {}
 
   /**
@@ -56,7 +58,8 @@ export class PlatformLifecycleService {
     const now = new Date();
     const [t] = await tx.select().from(tenants).where(eq(tenants.id, tenantId)).for('no key update');
     // A late payment from a deleted ISP is still recorded, but must not cancel its erase date.
-    if (!t || t.deletedAt) return null;
+    // One from an ISP that closed its account pays its last bill and does not open it again.
+    if (!t || t.deletedAt || t.closedAt) return null;
 
     const base =
       t.billingPeriodEnd && t.billingPeriodEnd.getTime() > now.getTime() ? t.billingPeriodEnd : now;
@@ -99,7 +102,7 @@ export class PlatformLifecycleService {
   async startPlan(tx: Tx, tenantId: string, planTier: TenantPlanTier): Promise<AuditEntry | null> {
     const now = new Date();
     const [t] = await tx.select().from(tenants).where(eq(tenants.id, tenantId)).for('no key update');
-    if (!t || t.deletedAt) return null;
+    if (!t || t.deletedAt || t.closedAt) return null;
     const from = t.trialEndsAt && t.trialEndsAt > now ? t.trialEndsAt : now;
     const billingPeriodEnd = addMonthsUtc(from, 1);
     await tx
@@ -173,13 +176,13 @@ export class PlatformLifecycleService {
     return { applied };
   }
 
-  /** The free trial is over: the service carries on by itself and the first bill comes a month later. */
+  /** The free trial is over: the service carries on by itself and the first bill comes a month later. Not for an ISP that asked to stop. */
   async endTrials(now = new Date()) {
     const ended = await this.db.asSystem((tx) =>
       tx
         .update(tenants)
         .set({ status: 'active' })
-        .where(and(eq(tenants.status, 'trial'), lte(tenants.trialEndsAt, now), isNull(tenants.deletedAt)))
+        .where(and(eq(tenants.status, 'trial'), lte(tenants.trialEndsAt, now), isNull(tenants.deletedAt), isNull(tenants.closingAt)))
         .returning(),
     );
     for (const t of ended) {
@@ -428,6 +431,8 @@ export class PlatformLifecycleService {
         // The receipt number and amount prove the payment; who paid from which phone is not needed.
         await tx.update(platformPayments).set({ tenantId: id, phone: null, raw: null, submittedByStaffId: null }).where(received);
       }
+      // Money records are refused by the database unless this transaction names the ISP being erased.
+      await tx.execute(sql`select set_config('app.erase_isp', ${t.id}, true)`);
       await tx.delete(tenants).where(eq(tenants.id, t.id));
       return { invoicesKept: inv.n, paymentsKept: pay.n };
     });
@@ -468,7 +473,8 @@ export class PlatformLifecycleService {
     const purged = await this.purgeDueTenants(now);
     const run = await this.invoicing.generateMonthly({ automatic: true, now });
     const reminders = await this.invoicing.remindUnpaid(now);
+    const closing = await this.closing.closeDue(now);
     const invoices = { created: run.created.length };
-    return { deferred, trials, overdue, reminders, suspended, purgeMarked, purged, invoices, at: now.toISOString() };
+    return { deferred, trials, overdue, reminders, suspended, purgeMarked, purged, invoices, closing, at: now.toISOString() };
   }
 }

@@ -7,10 +7,12 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import { Money } from "@/components/ui/money";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { CloseAccountCard } from "@/components/admin/billing/CloseAccountCard";
 import { PayNetPort } from "@/components/admin/billing/PayNetPort";
 import { PayAheadCard } from "@/components/admin/billing/PayAheadCard";
 import { useCheckoutReturn } from "@/components/admin/billing/useCheckoutReturn";
 import { PlanLimitsCard } from "@/components/admin/PlanLimits";
+import { kesText } from "@/lib/messages-api";
 import { adminApi } from "@/lib/admin-api";
 import { errorMessage, isApiError } from "@/lib/api";
 import { formatDate } from "@/lib/format";
@@ -70,7 +72,7 @@ export default function AdminBillingPage() {
         </p>
       </header>
 
-      {locked && (
+      {locked && !session?.tenant?.closedAt && (
         <div role="alert" className="flex items-start gap-3 rounded-xl border border-danger/40 bg-danger-soft px-4 py-3 text-sm text-danger">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
           <div>
@@ -118,7 +120,7 @@ export default function AdminBillingPage() {
               : `${tenant.activeSubscribers.toLocaleString("en-KE")} active customers`}
           </p>
         </Tile>
-        <Tile label={creditKes > 0 ? "Paid in advance" : "SMS credits"}>
+        <Tile label={creditKes > 0 ? "Paid in advance" : "Message balance"}>
           {creditKes > 0 ? (
             <>
               <p className="text-lg font-semibold tabular-nums">
@@ -128,7 +130,9 @@ export default function AdminBillingPage() {
             </>
           ) : (
             <>
-              <p className="text-lg font-semibold tabular-nums">{sms.balanceSegments.toLocaleString("en-KE")}</p>
+              <p className="text-lg font-semibold tabular-nums">
+                <Money amount={sms.balanceKes} decimals />
+              </p>
               <Link to="/admin/billing/sms" className="text-xs text-primary underline-offset-4 hover:underline">
                 Top up
               </Link>
@@ -204,7 +208,7 @@ export default function AdminBillingPage() {
           <div>
             <h2 className="font-semibold">SMS & AI credits</h2>
             <p className="text-sm text-muted-foreground">
-              {sms.balanceSegments.toLocaleString("en-KE")} SMS left{sms.lowBalance ? ", running low" : ""}
+              {kesText(sms.balanceKes)} left for messages{sms.lowBalance ? ", running low" : ""}
               {data.ai.keyMode === "managed" ? `, ${formatKes(data.ai.balanceKes)} of AI assistant credit` : ""}. Top up by amount and pay the same way.
             </p>
           </div>
@@ -249,6 +253,8 @@ export default function AdminBillingPage() {
           </Table>
         )}
       </section>
+
+      {!session?.support && <CloseAccountCard />}
     </div>
   );
 }

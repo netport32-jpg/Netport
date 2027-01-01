@@ -6,6 +6,7 @@ import { Megaphone, Send, AlertTriangle, Tag, Bell } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Textarea } from "@/components/ui/textarea";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
@@ -13,6 +14,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { adminApi, type Broadcast, type BroadcastSmsStatus } from "@/lib/admin-api";
 import { consentApi } from "@/lib/sms-gateways-api";
+import { smsCostText } from "@/lib/messages-api";
 import { errorMessage } from "@/lib/api";
 import { broadcastSchema, type BroadcastInput } from "@/lib/validators";
 import { relativeTime } from "@/lib/format";
@@ -26,6 +28,14 @@ const TYPE_META = {
   expiry: { icon: Bell, color: "text-warning bg-warning/15" },
   system: { icon: Megaphone, color: "text-info bg-info/10" },
 } as const;
+
+const KINDS = [
+  { value: "offer", label: "Offer", help: "Discounts, new packages and other promotions. Goes only to customers who agreed to offers, and each customer gets at most one offer a day." },
+  { value: "notice", label: "Service notice", help: "Outages, planned work, payment or account news. Goes to everyone you choose." },
+] as const;
+
+/** Nothing chosen yet: staff must say what the message is. */
+const EMPTY: Partial<BroadcastInput> = { kind: undefined, type: "system", title: "", body: "", segment: "all", channels: ["in_app"], templateId: null };
 
 const SMS_STATUS_LABEL: Record<BroadcastSmsStatus, string> = {
   not_requested: "SMS not requested",
@@ -71,21 +81,23 @@ export default function AdminBroadcastsPage() {
 
   const form = useForm<BroadcastInput>({
     resolver: zodResolver(broadcastSchema),
-    defaultValues: { type: "promo", title: "", body: "", segment: "all", channels: ["in_app"], templateId: null },
+    defaultValues: EMPTY,
   });
 
   const titleWatch = form.watch("title");
   const bodyWatch = form.watch("body");
   const channelsWatch = form.watch("channels") ?? ["in_app"];
   const wantsSms = channelsWatch.includes("sms");
+  const kindWatch = form.watch("kind") as BroadcastInput["kind"] | undefined;
   const typeWatch = form.watch("type");
   const segmentWatch = form.watch("segment");
   const smsPreview = `${titleWatch || ""}: ${bodyWatch || ""}`.trim();
   // Who this actually reaches (promotions: only customers who agreed, §7.4) and what it costs.
   const deferredPreview = useDeferredValue(smsPreview);
-  const { data: audience } = useQuery({
-    queryKey: ["admin", "broadcast-audience", segmentWatch, typeWatch, wantsSms ? deferredPreview : ""],
-    queryFn: () => consentApi.audience(segmentWatch, typeWatch, wantsSms && deferredPreview.length > 1 ? deferredPreview : undefined),
+  const { data: audience, error: audienceError, refetch: retryAudience } = useQuery({
+    queryKey: ["admin", "broadcast-audience", segmentWatch, kindWatch, typeWatch, wantsSms ? deferredPreview : ""],
+    queryFn: () => consentApi.audience(segmentWatch, typeWatch, wantsSms && deferredPreview.length > 1 ? deferredPreview : undefined, kindWatch),
+    enabled: !!kindWatch,
     placeholderData: (prev) => prev,
     staleTime: 10_000,
   });
@@ -93,6 +105,7 @@ export default function AdminBroadcastsPage() {
   const send = useMutation({
     mutationFn: (d: BroadcastInput) =>
       adminApi.sendBroadcast({
+        kind: d.kind,
         type: d.type,
         title: d.title,
         body: d.body,
@@ -103,7 +116,8 @@ export default function AdminBroadcastsPage() {
     onSuccess: (b) => {
       toast(broadcastToast(b));
       qc.invalidateQueries({ queryKey: ["admin", "broadcasts"] });
-      form.reset({ type: "promo", title: "", body: "", segment: "all", channels: ["in_app"], templateId: null });
+      form.reset(EMPTY);
+      qc.invalidateQueries({ queryKey: ["admin", "broadcast-audience"] });
     },
     onError: (e) => toast({ title: "Couldn't send", description: errorMessage(e), variant: "destructive" }),
   });
@@ -124,19 +138,46 @@ export default function AdminBroadcastsPage() {
           <h2 className="font-display text-lg font-bold">New broadcast</h2>
           <p className="mb-4 text-sm text-muted-foreground">In-app and optional SMS. SMS only queues when a sender ID is configured.</p>
           <form onSubmit={form.handleSubmit((d) => send.mutate(d))} className="space-y-4">
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <Label>Type</Label>
+            <div className="space-y-1.5">
+              <Label id="bc-kind">What is this message?</Label>
+              <RadioGroup
+                aria-labelledby="bc-kind"
+                value={kindWatch ?? ""}
+                onValueChange={(v) => {
+                  form.setValue("kind", v as BroadcastInput["kind"], { shouldValidate: true });
+                  form.setValue("type", v === "offer" ? "promo" : "system");
+                }}
+                className="grid gap-2 sm:grid-cols-2"
+              >
+                {KINDS.map((k) => (
+                  <Label
+                    key={k.value}
+                    htmlFor={`bc-kind-${k.value}`}
+                    className={cn("flex cursor-pointer items-start gap-3 rounded-lg border p-3 font-normal", kindWatch === k.value ? "border-primary bg-primary-soft" : "border-border")}
+                  >
+                    <RadioGroupItem id={`bc-kind-${k.value}`} value={k.value} aria-describedby={`bc-kind-${k.value}-help`} aria-label={k.label} className="mt-0.5" />
+                    <span>
+                      <span className="block text-sm font-semibold">{k.label}</span>
+                      <span id={`bc-kind-${k.value}-help`} className="mt-1 block text-xs leading-relaxed text-muted-foreground">{k.help}</span>
+                    </span>
+                  </Label>
+                ))}
+              </RadioGroup>
+              {form.formState.errors.kind && <p className="text-xs text-destructive" role="alert">{form.formState.errors.kind.message}</p>}
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              {kindWatch === "notice" && <div className="space-y-1.5">
+                <Label htmlFor="bc-type">Type</Label>
                 <Select value={form.watch("type")} onValueChange={(v) => form.setValue("type", v as BroadcastInput["type"])}>
-                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectTrigger id="bc-type"><SelectValue /></SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="promo">Promotion</SelectItem>
                     <SelectItem value="outage">Outage notice</SelectItem>
                     <SelectItem value="expiry">Expiry reminder</SelectItem>
                     <SelectItem value="system">System update</SelectItem>
                   </SelectContent>
                 </Select>
-              </div>
+              </div>}
               <div className="space-y-1.5">
                 <Label>Audience</Label>
                 <Select value={form.watch("segment")} onValueChange={(v) => form.setValue("segment", v as BroadcastInput["segment"])}>
@@ -220,23 +261,28 @@ export default function AdminBroadcastsPage() {
               {form.formState.errors.body && <p className="text-xs text-destructive">{form.formState.errors.body.message}</p>}
             </div>
 
-            {audience && (
+            {kindWatch && audienceError && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/40 px-3 py-2 text-xs" role="alert">
+                <span>{errorMessage(audienceError, "Couldn't work out who this reaches.")}</span>
+                <Button type="button" size="sm" variant="outline" onClick={() => retryAudience()}>Try again</Button>
+              </div>
+            )}
+            {kindWatch && audience && (
               <div className="space-y-1 rounded-lg border border-border bg-surface-sunken px-3 py-2 text-xs text-muted-foreground" aria-live="polite">
                 <p>
                   <span className="font-semibold text-foreground">Reaches {audience.recipients} customer{audience.recipients === 1 ? "" : "s"}.</span>
                   {audience.excludedNoConsent > 0 && ` ${audience.excludedNoConsent} left out: they haven't agreed to offers.`}
+                  {!!audience.excludedOfferToday && ` ${audience.excludedOfferToday} left out: they already got an offer today.`}
                 </p>
-                {typeWatch === "promo" && audience.recipients === 0 && audience.total > 0 && (
+                {kindWatch === "offer" && audience.total > 0 && audience.excludedNoConsent === audience.total && (
                   <p>Nobody here has agreed to offers yet. Customers opt in from their app, on the Wi-Fi page, or by telling your staff.</p>
                 )}
                 {wantsSms && audience.optOutFooter && <p>SMS end with “{audience.optOutFooter}”.</p>}
                 {wantsSms &&
                   (audience.totalSegments !== null ? (
                     <p>
-                      {audience.segmentsPerMessage} segment{audience.segmentsPerMessage === 1 ? "" : "s"} each, {audience.totalSegments} in total.{" "}
-                      {audience.paidWithCredits
-                        ? `Paid from SMS credits (${audience.balanceSegments ?? "—"} left); it won't send if there aren't enough.`
-                        : "Sent through your own SMS gateway."}
+                      {smsCostText(audience.recipients, audience.segmentsPerMessage ?? 1, audience.costKes, audience.balanceKes)}
+                      {audience.balanceWarning && <b className={audience.costKes! > (audience.balanceKes ?? 0) ? "text-danger" : "text-warning"}> {audience.balanceWarning}</b>}
                     </p>
                   ) : (
                     <p>Add a title and message to see the SMS cost.</p>
@@ -276,7 +322,7 @@ export default function AdminBroadcastsPage() {
                         <p className="truncate font-semibold">{b.title}</p>
                         <p className="line-clamp-2 text-xs text-muted-foreground">{b.body}</p>
                         <p className="mt-1 text-[11px] text-muted-foreground">
-                          {b.recipientCount} recipients · {relativeTime(b.createdAt)}
+                          {b.kind === "offer" ? "Offer · " : b.kind === "notice" ? "Service notice · " : ""}{b.recipientCount} recipients · {relativeTime(b.createdAt)}
                           {(b.channels ?? []).includes("sms") || (b.smsStatus && b.smsStatus !== "not_requested") ? (
                             <>
                               {" · "}

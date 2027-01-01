@@ -7,7 +7,6 @@ import { approxDays } from '../billing/period';
 import { DatabaseService, type Tx } from '../database/database.service';
 import {
   connectionRequests,
-  customerCredits,
   customerPlanOverrides,
   customers,
   invoices,
@@ -195,23 +194,28 @@ export class CustomersService {
       .innerJoin(plans, eq(plans.id, subscriptions.planId))
       .where(eq(subscriptions.customerId, customerId));
     if (!row) return null;
-    const [money, booked] = await Promise.all([this.billing.amountDue(tx, customerId), this.billing.bookedChange(tx, row.s.id)]);
+    const [money, booked, left] = await Promise.all([this.billing.amountDue(tx, customerId), this.billing.bookedChange(tx, row.s.id), this.billing.leftToPay(tx, customerId)]);
     const [next] = booked ? await tx.select().from(plans).where(eq(plans.id, booked.toPlanId)) : [];
-    return toSubscriptionDto(row.s, row.p, money, next ? { plan: next, effectiveAt: booked!.effectiveAt } : null);
+    return toSubscriptionDto(row.s, row.p, money, next ? { plan: next, effectiveAt: booked!.effectiveAt } : null, left);
   }
 
   /** What choosing `planId` would cost and when it would take effect (no side effects). */
-  async previewPlanChange(tx: Tx, tenantId: string, customerId: string, planId: string) {
+  async previewPlanChange(tx: Tx, tenantId: string, customerId: string, planId: string, voucherCode?: string) {
     const [plan] = await tx.select().from(plans).where(and(eq(plans.id, planId), isNull(plans.deletedAt), eq(plans.isActive, true)));
     if (!plan) throw notFound('Plan', 'PLAN_NOT_FOUND');
     const [sub] = await tx.select().from(subscriptions).where(eq(subscriptions.customerId, customerId));
     const q = sub ? await this.billing.quoteChange(tx, sub, plan) : quotePlanChange({ current: null, target: pricedPlan(plan), expiresAt: null, live: false });
+    const left = await this.billing.leftForPlan(tx, { tenantId, customerId, plan, voucherCode });
     return {
       planId: plan.id,
       mode: q.mode,
       subtotal: q.subtotal,
       credit: q.credit,
       amount: q.amount,
+      /** Money off from an offer or voucher, and what the payment prompt asks for after credit and debts. */
+      discount: left.discount,
+      toPay: left.amount,
+      toPayOutside: left.amountOutside,
       period: q.period,
       periodDays: q.period ? approxDays(q.period) : 0,
       effectiveAt: q.effectiveAt.toISOString(),
@@ -220,11 +224,11 @@ export class CustomersService {
   }
 
   /** Subscriber quote: only for packages their catalogue offers. */
-  quotePlanChangeFor(tenantId: string, customerId: string, planId: string) {
+  quotePlanChangeFor(tenantId: string, customerId: string, planId: string, voucherCode?: string) {
     return this.db.tx(async (tx) => {
       await this.load(tx, customerId);
       await this.catalog.assertPurchasable(tx, { channel: 'app', customerId }, planId);
-      return this.previewPlanChange(tx, tenantId, customerId, planId);
+      return this.previewPlanChange(tx, tenantId, customerId, planId, voucherCode);
     });
   }
 
@@ -412,16 +416,6 @@ export class CustomersService {
         .set({ revokedAt: new Date(), revokedReason: 'account_deleted' })
         .where(and(eq(sessions.principalType, 'subscriber'), eq(sessions.principalId, id), isNull(sessions.revokedAt)));
       return { success: true };
-    });
-  }
-
-  /** Manual ledger adjustment (goodwill credit, correction). Positive credit is applied to open invoices. */
-  async adjustCredit(staff: StaffPrincipal, id: string, amount: number, note: string) {
-    return this.db.tx(async (tx) => {
-      await this.load(tx, id);
-      await tx.insert(customerCredits).values({ tenantId: staff.tenantId, customerId: id, amount, kind: 'adjustment', note, createdById: staff.id });
-      const settlement = amount > 0 ? await this.billing.settle(tx, staff.tenantId, id, { nextPeriod: 'unless_paused' }) : null;
-      return { balance: await this.billing.balance(tx, id), settledInvoices: settlement?.paidInvoiceIds ?? [] };
     });
   }
 

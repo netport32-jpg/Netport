@@ -5,11 +5,12 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useAdminPermissions } from "@/components/admin/useAdminPermissions";
 import { opsApi } from "@/lib/ops-api";
 
-/** Who goes. "none" means nobody yet. */
-export function TechnicianSelect({ id, value, onChange }: { id: string; value: string; onChange: (v: string) => void }) {
+/** Who goes. "none" means nobody yet. `options` saves asking for the staff list, which not every planner may see. */
+export function TechnicianSelect({ id, value, onChange, options }: { id: string; value: string; onChange: (v: string) => void; options?: { id: string; name: string }[] }) {
   const { can } = useAdminPermissions();
-  const canList = can("staff.view");
-  const staff = useQuery({ queryKey: ["admin", "staff"], queryFn: opsApi.listStaff, enabled: canList });
+  const canList = !!options || can("staff.view");
+  const staff = useQuery({ queryKey: ["admin", "staff"], queryFn: opsApi.listStaff, enabled: canList && !options });
+  const people = options ?? (staff.data ?? []).filter((s) => s.status === "active").map((s) => ({ id: s.id, name: s.fullName }));
   return (
     <div className="space-y-1.5">
       <Label htmlFor={id}>Technician</Label>
@@ -17,8 +18,8 @@ export function TechnicianSelect({ id, value, onChange }: { id: string; value: s
         <SelectTrigger id={id}><SelectValue /></SelectTrigger>
         <SelectContent>
           <SelectItem value="none">Nobody yet</SelectItem>
-          {(staff.data ?? []).filter((s) => s.status === "active").map((s) => (
-            <SelectItem key={s.id} value={s.id}>{s.fullName}</SelectItem>
+          {people.map((s) => (
+            <SelectItem key={s.id} value={s.id}>{s.name}</SelectItem>
           ))}
         </SelectContent>
       </Select>

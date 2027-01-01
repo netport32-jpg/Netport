@@ -24,6 +24,7 @@ import { QUEUES, QueueService } from '../queues/queue.service';
 import { DarajaClient, DarajaError } from './mpesa/daraja.client';
 import { CredentialsUnavailableError, DarajaCredentialResolver } from './mpesa/credentials';
 import { PaymentLedger, noNotices, type ConfirmOutcome } from './payment-ledger.service';
+import { PaymentMatching } from './payment-matching.service';
 import { toPaymentDto, type PaymentDto } from './payment.dto';
 import { heldBy, paymentHolder } from './income';
 import { AlertsService } from '../alerts/alerts.service';
@@ -47,7 +48,7 @@ export interface InitiateInput {
   idempotencyKey: string;
   planId?: string;
   invoiceId?: string;
-  /** Top-up amount when paying without an invoice (becomes credit). */
+  /** Alone: a top-up. With a package or invoice: what the customer chose to pay instead of all that is left. */
   amount?: number;
   phone?: string;
   voucherCode?: string;
@@ -112,6 +113,7 @@ export class PaymentsService {
     private readonly catalog: PackageCatalogService,
     private readonly paystackSettlement: PaystackSettlement,
     private readonly gateways: GatewaysService,
+    private readonly matching: PaymentMatching,
   ) {}
 
   async assertTenantCanCollect(tx: Tx, tenantId: string) {
@@ -206,6 +208,8 @@ export class PaymentsService {
           }
           return { kind: 'settled' as const, payment: p };
         }
+        // Part of it may be paid now: it waits as credit until the full price is there.
+        amount = input.amount ?? amount;
       } else {
         amount = input.amount!;
       }
@@ -675,8 +679,17 @@ export class PaymentsService {
     return toPaymentDto(result.p);
   }
 
-  async approve(staff: StaffPrincipal, paymentId: string, input: { amount?: number; customerId?: string; note?: string }): Promise<PaymentDto> {
-    const result: ConfirmOutcome = await this.db.tx(async (tx) => {
+  /**
+   * Gives a waiting payment to its customer. When the customer already has an equal credit without a
+   * code, it is refused until staff say: the same money (`sameAs`, nothing is credited), or separate.
+   */
+  async approve(staff: StaffPrincipal, paymentId: string, input: { amount?: number; customerId?: string; note?: string; sameAs?: string; separateFrom?: string[] }): Promise<PaymentDto> {
+    const notices = noNotices();
+    const result = await this.db.tx(async (tx): Promise<ConfirmOutcome | { outcome: 'same'; payment: typeof payments.$inferSelect }> => {
+      // Earlier payments are locked before the waiting one, as when a code arrives.
+      const named = new Map<string, typeof payments.$inferSelect | undefined>();
+      for (const id of [...new Set([...(input.sameAs ? [input.sameAs] : []), ...(input.separateFrom ?? [])])].sort()) named.set(id, await this.ledger.lock(tx, id));
+      const first = input.sameAs ? named.get(input.sameAs) : undefined;
       const p = await this.ledger.lock(tx, paymentId);
       if (!p) throw notFound('Payment', 'PAYMENT_NOT_FOUND');
       if (p.status !== 'pending_approval') throw conflict('PAYMENT_NOT_PENDING', `Payment is ${p.status}`);
@@ -690,6 +703,23 @@ export class PaymentsService {
       const [c] = await tx.select({ id: customers.id }).from(customers).where(and(eq(customers.id, customerId), isNull(customers.deletedAt)));
       if (!c) throw notFound('Customer', 'CUSTOMER_NOT_FOUND');
       const amount = input.amount ?? p.amountReceived ?? p.amount;
+      const code = p.providerReceipt ? null : p.claimedReference;
+      // A typed code that is on a credited payment answers the question by itself.
+      if (!code || !(await this.ledger.byCode(tx, p.tenantId, p.provider, code, p.id))?.creditedAt) {
+        await this.ledger.lockCustomer(tx, customerId);
+        const before = await this.matching.saidSeparate(tx, p.id);
+        const equals = await this.matching.codelessEquals(tx, customerId, { ...p, amount, at: p.paidAt ?? p.createdAt }, before);
+        if (input.sameAs) {
+          if (!first || !equals.some((e) => e.id === first.id)) throw conflict('REPEAT_CHANGED', 'The earlier payment has changed. Look at it again.');
+          return { outcome: 'same', payment: await this.matching.sameMoney(tx, first, p, staff.id, input.note ?? null, notices) };
+        }
+        const open = equals.find((e) => !input.separateFrom?.includes(e.id));
+        if (open) this.matching.askStaff(open);
+        if (equals.length) {
+          if (!before.length) await this.matching.decide(tx, p, 'held_separate', equals[0].id, staff.id, input.note ?? null);
+          await this.ledger.event(tx, p, 'not_a_repeat', p.status, { of: equals.map((e) => e.id), by: staff.id });
+        }
+      } else if (input.sameAs) throw conflict('PAYMENT_ALREADY_RECORDED', 'This code is already on a credited payment. Nothing was credited again');
       const r = await this.ledger.confirm(tx, p.id, {
         amountReceived: amount,
         customerId,
@@ -699,6 +729,8 @@ export class PaymentsService {
       if (r.outcome === 'not_creditable') throw conflict('PAYMENT_NOT_CREDITABLE', r.reason);
       return r;
     });
+    await this.ledger.deliver(staff.tenantId, notices);
+    if (result.outcome === 'same') return toPaymentDto(result.payment);
     // After saving: a claim whose payment was already credited stays closed.
     if (result.outcome !== 'credited') throw conflict('PAYMENT_ALREADY_RECORDED', 'This code is already on a credited payment. Nothing was credited again');
     await this.ledger.notifyCredited(result);

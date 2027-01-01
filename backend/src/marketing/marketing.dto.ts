@@ -169,8 +169,17 @@ export function toProgramDto(p: ReferralProgramRow) {
   };
 }
 
+/** Where a friend reward stands. 'not_given' is one that should have been given but could not be. */
+export function rewardState(r: ReferralRewardRow, now = new Date()): { state: 'waiting' | 'given' | 'not_given' | 'cancelled'; waitingUntil: string | null } {
+  if (r.takenBackAt || r.status === 'revoked') return { state: 'cancelled', waitingUntil: null };
+  if (r.givenAt) return { state: 'given', waitingUntil: null };
+  // The job runs every hour: for a day after the date it is simply about to be given.
+  const waiting = !!r.giveAfter && r.giveAfter.getTime() > now.getTime() - 86_400_000;
+  return { state: waiting ? 'waiting' : 'not_given', waitingUntil: waiting ? iso(r.giveAfter) : null };
+}
+
 /** Staff wire shape (matches frontend `Referral`). */
-export function toReferralDto(r: ReferralRow, j: { referrerName: string | null; refereeCustomerName: string | null; shareUrl: string; request?: { id: string; number: number; status: RequestStatus } | null }) {
+export function toReferralDto(r: ReferralRow, j: { reward?: ReferralRewardRow | null; referrerName: string | null; refereeCustomerName: string | null; shareUrl: string; request?: { id: string; number: number; status: RequestStatus } | null }) {
   return {
     id: r.id,
     programId: r.programId,
@@ -183,6 +192,7 @@ export function toReferralDto(r: ReferralRow, j: { referrerName: string | null; 
     refereeEmail: r.refereeEmail,
     refereePhone: r.refereePhone,
     status: r.status,
+    reward: j.reward ? { ...rewardState(j.reward), description: describeReward(j.reward), givenAt: iso(j.reward.givenAt), reason: j.reward.takenBackReason, toRecover: j.reward.recoverCents / 100 } : null,
     qualifyingPaymentId: r.qualifyingPaymentId,
     /** Their request to be connected, when they made one. */
     request: j.request ? { id: j.request.id, ref: requestRef(j.request.number), status: j.request.status } : null,
@@ -195,7 +205,7 @@ export function toReferralDto(r: ReferralRow, j: { referrerName: string | null; 
 export const firstName = (name: string | null | undefined) => (name ? name.trim().split(/\s+/)[0] : null);
 
 /** Referrer's view of their own referrals: the referee is identified by first name only. */
-export function toMyReferralDto(r: ReferralRow, j: { refereeCustomerName: string | null; shareUrl: string }) {
+export function toMyReferralDto(r: ReferralRow, j: { reward?: ReferralRewardRow | null; refereeCustomerName: string | null; shareUrl: string }) {
   return {
     id: r.id,
     programId: r.programId,
@@ -203,6 +213,7 @@ export function toMyReferralDto(r: ReferralRow, j: { refereeCustomerName: string
     shareUrl: j.shareUrl,
     refereeName: firstName(j.refereeCustomerName ?? r.refereeName),
     status: r.status,
+    reward: j.reward ? rewardState(j.reward) : null,
     createdAt: r.createdAt.toISOString(),
     qualifiedAt: iso(r.qualifiedAt),
     rewardedAt: iso(r.rewardedAt),
@@ -219,11 +230,12 @@ export function toRewardDto(r: ReferralRewardRow, voucher?: { code: string | nul
     rewardType: r.rewardType,
     rewardValue: r.rewardValue,
     rewardDescription: describeReward(r),
-    voucherId: r.voucherId,
+    voucherId: r.givenAt ? r.voucherId : null,
     voucherCode: code,
     status: code && voucher?.used ? ('consumed' as const) : r.status,
     /** Null = promised but not given yet. */
     givenAt: iso(r.givenAt),
+    ...rewardState(r),
     expiresAt: iso(code ? (voucher?.validUntil ?? null) : r.expiresAt),
     createdAt: r.createdAt.toISOString(),
   };

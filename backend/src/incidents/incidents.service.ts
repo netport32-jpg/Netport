@@ -1,6 +1,5 @@
-import { createHash } from 'node:crypto';
 import { Injectable, Logger } from '@nestjs/common';
-import { and, arrayOverlaps, count, desc, eq, gt, inArray, isNull, ne, sql } from 'drizzle-orm';
+import { and, arrayOverlaps, count, desc, eq, gt, gte, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm';
 import { badRequest, notFound } from '../common/errors';
 import { nextTenantNumber } from '../common/numbering';
 import { offsetOf, paged, type PageQuery } from '../common/pagination';
@@ -33,6 +32,7 @@ import {
   type IncidentStatus,
 } from '../database/schema';
 import { MessagingService } from '../messaging/messaging.service';
+import { estimateSmsSegments } from '../messaging/sms-segments';
 import { chunk } from '../marketing/segments';
 import { ispName } from '../tenancy/isp-name';
 import { tenantUrl } from '../tenancy/portal-url';
@@ -42,6 +42,7 @@ import {
   CONFIRM_AFTER_MS,
   defaultPublicMessage,
   incidentRef,
+  newTimeWords,
   REOPEN_WITHIN_MS,
   resolvedMessage,
   severityFor,
@@ -87,7 +88,6 @@ export interface IncidentPatch {
 const NOTIFY_BATCH = 1000;
 const PAGE_FALLBACK_LIMIT = 3;
 
-const hash = (s: string) => createHash('sha256').update(s).digest('hex').slice(0, 12);
 
 export function toIncidentDto(i: IncidentRow, extra: { siteName?: string | null } = {}) {
   return {
@@ -379,7 +379,7 @@ export class IncidentsService {
       return i;
     });
     if (!resolved) return;
-    if (resolved.notifiedAt) await this.notifyResolved(resolved).catch((err) => this.logger.error({ err, incident: id }, 'Resolved notice failed'));
+    if (resolved.customerImpact) await this.notifyResolved(resolved).catch((err) => this.logger.error({ err, incident: id }, 'Resolved notice failed'));
     if (resolved.pagedAt) await this.page(tenantId, id, SYSTEM, true).catch((err) => this.logger.error({ err, incident: id }, 'Resolved page failed'));
     await this.emit('onResolved', resolved);
   }
@@ -428,94 +428,205 @@ export class IncidentsService {
     return null;
   }
 
+  /** One at a time per ISP, so two outages confirmed together never both message the same customer. */
+  private async noticeLock(tx: Tx, tenantId: string) {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`outage-notices:${tenantId}`}, 0))`);
+  }
+
+  /** Messages sent before this was recorded per customer: read back from the notices themselves. */
+  private async recordOldNotices(tx: Tx, i: IncidentRow) {
+    if (!i.notifiedAt) return;
+    await tx.execute(sql`
+      update ${incidentAffected} ia set told_at = n.created_at,
+        told_sms = exists (select 1 from ${incidentEvents} e where e.incident_id = ${i.id} and e.type = 'notified' and e.data ->> 'sms' = 'true')
+      from ${notifications} n
+      where ia.incident_id = ${i.id} and ia.told_at is null and n.customer_id = ia.customer_id and n.dedupe_key like ${`inc:${i.id}:open:%`}`);
+  }
+
+  /**
+   * Who a message sent now would reach. New people hear that there is an outage, unless they already
+   * know from another one that covers them too. Those who know hear again only when staff send a
+   * changed expected time; who was told in the app alone, perhaps without internet to read it, can
+   * still get the SMS once.
+   */
+  private async audience(tx: Tx, i: IncidentRow, actor: Actor) {
+    const rows = await tx
+      .select({
+        id: customers.id,
+        phone: customers.phone,
+        toldAt: incidentAffected.toldAt,
+        toldSms: incidentAffected.toldSms,
+        // By another outage, also one that ended meanwhile ("restored" waits until this one is over
+        // as well): null when not, else whether that was by SMS.
+        elsewhere: sql<boolean | null>`(select bool_or(o.told_sms) from incident_affected o join incidents oi on oi.id = o.incident_id
+          where o.customer_id = ${incidentAffected.customerId} and o.incident_id <> ${i.id} and o.told_at is not null and o.restored_at is null
+            and (oi.status <> 'resolved' or oi.resolved_at >= ${i.startedAt}))`,
+      })
+      .from(incidentAffected)
+      .innerJoin(customers, eq(customers.id, incidentAffected.customerId))
+      .where(and(eq(incidentAffected.incidentId, i.id), isNull(customers.deletedAt)));
+    const newTime = actor.type === 'staff' && !!i.eta && !!i.notifiedAt && i.eta.getTime() !== i.notifiedEta?.getTime();
+    const fresh = rows.filter((r) => !r.toldAt && r.elsewhere === null);
+    const again = newTime ? rows.filter((r) => r.toldAt) : [];
+    const smsOnly = actor.type === 'staff' && !newTime ? rows.filter((r) => (r.toldAt ? !r.toldSms && !r.elsewhere : r.elsewhere === false)) : [];
+    return { total: rows.length, fresh, again, smsOnly, elsewhere: rows.filter((r) => !r.toldAt && r.elsewhere !== null), alreadyTold: rows.filter((r) => r.toldAt).length };
+  }
+
+  private async openMessages(tx: Tx, i: IncidentRow) {
+    const message = i.publicMessage ?? defaultPublicMessage({ place: await this.place(tx, i), startedAt: i.startedAt, eta: i.eta });
+    return { message, update: i.publicMessage && i.eta ? `${message}${newTimeWords(i.eta)}` : message };
+  }
+
   /** How many would be messaged, and the text, before staff send it. */
   async notifyEstimate(tenantId: string, id: string) {
     return this.db.withTenant(tenantId, async (tx) => {
       const i = await this.load(tx, id);
-      const message = i.publicMessage ?? defaultPublicMessage({ place: await this.place(tx, i), startedAt: i.startedAt, eta: i.eta });
-      const sms = `${await ispName(tx, tenantId)}: ${message}`;
-      const { estimateSmsSegments } = await import('../messaging/sms-segments');
+      await this.recordOldNotices(tx, i);
+      const who = await this.audience(tx, i, { type: 'staff', id: '' });
+      const texts = await this.openMessages(tx, i);
+      const isp = await ispName(tx, tenantId);
+      const message = who.again.length ? texts.update : texts.message;
+      const sms = `${isp}: ${message}`;
       const per = estimateSmsSegments(sms).segments;
-      return { recipients: i.affectedCount, message, sms, segmentsPerMessage: per, totalSegments: per * i.affectedCount };
+      const recipients = who.fresh.length + who.again.length;
+      const bySms = recipients + who.smsOnly.length;
+      return {
+        recipients,
+        smsOnly: who.smsOnly.length,
+        update: who.again.length > 0,
+        alreadyTold: who.alreadyTold - who.again.length,
+        knowElsewhere: who.elsewhere.length,
+        message,
+        sms,
+        segmentsPerMessage: per,
+        totalSegments: per * bySms,
+        ...(await this.messaging.smsCost(tenantId, 'lifecycle', per, bySms)),
+      };
     });
   }
 
   /**
-   * Tells affected subscribers (in-app and/or SMS). One message per subscriber per distinct text:
-   * re-sending the same update is a no-op, a changed message goes out once more.
+   * Tells affected subscribers (in-app and/or SMS): one message when the outage starts, another only
+   * when staff send a changed expected time. Sending again reaches the people added since.
    */
   async notifyAffected(tenantId: string, id: string, channels: { inApp: boolean; sms: boolean }, actor: Actor) {
-    const { i, message, isp, recipients } = await this.db.withTenant(tenantId, async (tx) => {
+    const done = await this.db.withTenant(tenantId, async (tx) => {
+      await this.noticeLock(tx, tenantId);
       const i = await this.load(tx, id);
       if (i.status === 'resolved') throw badRequest('INCIDENT_RESOLVED', 'This incident is resolved');
       if (!i.customerImpact) throw badRequest('INCIDENT_NO_IMPACT', 'No subscribers are affected by this incident');
-      const message = i.publicMessage ?? defaultPublicMessage({ place: await this.place(tx, i), startedAt: i.startedAt, eta: i.eta });
-      const recipients = await tx
-        .select({ id: customers.id, phone: customers.phone })
-        .from(incidentAffected)
-        .innerJoin(customers, eq(customers.id, incidentAffected.customerId))
-        .where(and(eq(incidentAffected.incidentId, id), isNull(customers.deletedAt)));
-      return { i, message, isp: await ispName(tx, tenantId), recipients };
+      await this.recordOldNotices(tx, i);
+      const who = await this.audience(tx, i, actor);
+      const texts = await this.openMessages(tx, i);
+      if (channels.sms && actor.type === 'staff') {
+        // All of them or nobody; an automatic notice still reaches as many as the balance pays for.
+        const text = who.again.length ? texts.update : texts.message;
+        await this.messaging.mustAfford(tenantId, 'lifecycle', estimateSmsSegments(`${await ispName(tx, tenantId)}: ${text}`).segments, who.fresh.length + who.again.length + who.smsOnly.length);
+      }
+      const now = new Date();
+      const start = who.fresh.map((c) => ({ ...c, body: texts.message }));
+      const again = who.again.map((c) => ({ ...c, body: texts.update }));
+      const sms = channels.sms ? who.smsOnly.map((c) => ({ ...c, body: texts.message, key: `${i.id}:open:sms:${c.id}` })) : [];
+      const sent = [
+        ...sms,
+        ...(await this.deliver(tx, i, start, { title: 'Service interruption', tag: 'open:start' }, channels)),
+        ...(await this.deliver(tx, i, again, { title: 'Service interruption: new time', tag: `open:${now.getTime()}` }, channels)),
+      ];
+      // Those who know from another outage count as told: they hear once that it is over.
+      await this.markTold(tx, i, who.elsewhere.filter((c) => c.elsewhere).map((c) => c.id), { toldAt: now, toldSms: true });
+      await this.markTold(tx, i, who.elsewhere.filter((c) => !c.elsewhere).map((c) => c.id), { toldAt: now });
+      await this.markTold(tx, i, sms.map((c) => c.id), { toldSms: true });
+      await this.markTold(tx, i, start.map((c) => c.id), { toldAt: now, toldSms: channels.sms });
+      await this.markTold(tx, i, again.map((c) => c.id), { restoredAt: null, ...(channels.sms ? { toldSms: true } : {}) });
+      await tx.update(incidents).set({ notifiedAt: now, notifiedEta: i.eta }).where(eq(incidents.id, id));
+      await this.event(tx, i, 'notified', actor, again.length ? texts.update : texts.message, { recipients: sent.length, affected: who.total, newRecipients: start.length, inApp: channels.inApp, sms: channels.sms });
+      return { i, sent, total: who.total, isp: await ispName(tx, tenantId) };
     });
-    const tag = `open:${hash(message)}`;
-    const sent = await this.deliver(i, recipients, { title: 'Service interruption', body: message, sms: `${isp}: ${message}`, tag }, channels);
-    await this.db.withTenant(tenantId, async (tx) => {
-      await tx.update(incidents).set({ notifiedAt: new Date() }).where(eq(incidents.id, id));
-      await this.event(tx, i, 'notified', actor, message, { recipients: recipients.length, newRecipients: sent, inApp: channels.inApp, sms: channels.sms });
-    });
-    return { recipients: recipients.length, sent };
+    if (channels.sms) await this.queueNotices(done.i, done.isp, done.sent);
+    return { recipients: done.total, sent: done.sent.length };
   }
 
+  private async markTold(tx: Tx, i: IncidentRow, ids: string[], set: Partial<typeof incidentAffected.$inferInsert>) {
+    for (const part of chunk(ids, NOTIFY_BATCH)) await tx.update(incidentAffected).set(set).where(and(eq(incidentAffected.incidentId, i.id), inArray(incidentAffected.customerId, part)));
+  }
+
+  /**
+   * "It is fixed", once, to those who were told and are not caught in another outage that is still
+   * open. They hear it when that one ends, also if nobody was messaged about that one.
+   */
   private async notifyResolved(i: IncidentRow) {
     const prefs = await this.db.withTenant(i.tenantId, (tx) => this.prefs(tx, i.tenantId));
-    const { isp, recipients } = await this.db.withTenant(i.tenantId, async (tx) => ({
-      isp: await ispName(tx, i.tenantId),
-      // Only those told about the outage hear it's over.
-      recipients: await tx
-        .selectDistinct({ id: customers.id, phone: customers.phone })
-        .from(notifications)
-        .innerJoin(customers, eq(customers.id, notifications.customerId))
-        .where(sql`${notifications.dedupeKey} like ${`inc:${i.id}:open:%`}`),
-    }));
-    const body = resolvedMessage({ startedAt: i.startedAt, resolvedAt: i.resolvedAt ?? new Date() });
-    await this.deliver(i, recipients, { title: 'Service restored', body, sms: `${isp}: ${body}`, tag: 'resolved' }, { inApp: true, sms: prefs.notifySms });
-    await this.db.withTenant(i.tenantId, async (tx) => {
-      await tx.update(incidents).set({ resolvedNotifiedAt: new Date() }).where(eq(incidents.id, i.id));
-      await this.event(tx, i, 'notified', SYSTEM, body, { recipients: recipients.length, resolved: true });
-    });
-  }
-
-  /** Bulk insert (deduped per subscriber), then queue SMS for those newly told. Returns how many were new. */
-  private async deliver(i: IncidentRow, recipients: { id: string; phone: string }[], m: { title: string; body: string; sms: string; tag: string }, channels: { inApp: boolean; sms: boolean }) {
-    let fresh = 0;
-    for (const part of chunk(recipients, NOTIFY_BATCH)) {
-      // The in-app row doubles as the "already told" marker, even when only SMS is on.
-      const inserted = await this.db.withTenant(i.tenantId, (tx) =>
-        tx
-          .insert(notifications)
-          .values(part.map((c) => ({ tenantId: i.tenantId, customerId: c.id, type: 'outage' as const, title: m.title, body: m.body, href: '/app', dedupeKey: `inc:${i.id}:${m.tag}:${c.id}` })))
-          .onConflictDoNothing()
-          .returning({ customerId: notifications.customerId }),
-      );
-      fresh += inserted.length;
-      if (!channels.inApp && inserted.length) {
-        await this.db.withTenant(i.tenantId, (tx) =>
-          tx
-            .update(notifications)
-            .set({ readAt: new Date() })
-            .where(and(inArray(notifications.customerId, inserted.map((r) => r.customerId)), sql`${notifications.dedupeKey} like ${`inc:${i.id}:${m.tag}:%`}`)),
-        );
-      }
-      if (channels.sms) {
-        const phones = new Map(part.map((c) => [c.id, c.phone]));
-        for (const r of inserted) {
-          await this.messaging
-            .queueSms(phones.get(r.customerId)!, m.sms, { jobId: `incsms:${i.id}:${m.tag}:${r.customerId}`, tenantId: i.tenantId, messageClass: 'lifecycle', relatedType: 'incident', relatedId: i.id })
-            .catch((err) => this.logger.error({ err, incident: i.id }, 'Failed to queue outage SMS'));
+    const done = await this.db.withTenant(i.tenantId, async (tx) => {
+      await this.noticeLock(tx, i.tenantId);
+      await this.recordOldNotices(tx, i);
+      const { rows } = await tx.execute(sql`
+        select ia.customer_id as id, c.phone, min(oi.started_at) as since, bool_or(ia.told_sms) as by_sms
+        from ${incidentAffected} ia
+        join ${incidents} oi on oi.id = ia.incident_id
+        join ${customers} c on c.id = ia.customer_id
+        where ia.customer_id in (select m.customer_id from incident_affected m where m.incident_id = ${i.id})
+          and ia.told_at is not null and ia.restored_at is null and c.deleted_at is null
+          and oi.status = 'resolved' and oi.resolved_at >= ${i.startedAt}
+          and not exists (select 1 from incident_affected s join incidents si on si.id = s.incident_id
+            where s.customer_id = ia.customer_id and si.customer_impact and si.status <> 'resolved')
+        group by ia.customer_id, c.phone`);
+      const at = i.resolvedAt ?? new Date();
+      const people = (rows as { id: string; phone: string; since: string | Date; by_sms: boolean }[]).map((r) => ({
+        id: r.id,
+        phone: r.phone,
+        bySms: r.by_sms,
+        body: resolvedMessage({ startedAt: new Date(r.since), resolvedAt: at }),
+      }));
+      if (people.length) {
+        for (const part of chunk(people.map((p) => p.id), NOTIFY_BATCH)) {
+          await tx
+            .update(incidentAffected)
+            .set({ restoredAt: at })
+            .where(
+              and(
+                inArray(incidentAffected.customerId, part),
+                isNotNull(incidentAffected.toldAt),
+                isNull(incidentAffected.restoredAt),
+                inArray(incidentAffected.incidentId, tx.select({ id: incidents.id }).from(incidents).where(and(eq(incidents.status, 'resolved'), gte(incidents.resolvedAt, i.startedAt)))),
+              ),
+            );
         }
       }
+      const sent = await this.deliver(tx, i, people, { title: 'Service restored', tag: `resolved:${at.getTime()}` }, { inApp: true });
+      await tx.update(incidents).set({ resolvedNotifiedAt: new Date() }).where(eq(incidents.id, i.id));
+      if (sent.length) await this.event(tx, i, 'notified', SYSTEM, resolvedMessage({ startedAt: i.startedAt, resolvedAt: at }), { recipients: sent.length, resolved: true });
+      return { sent, isp: await ispName(tx, i.tenantId) };
+    });
+    // Whoever heard about it by SMS has no internet to read the app with: the good news goes the same way.
+    await this.queueNotices(i, done.isp, done.sent.filter((c) => prefs.notifySms || c.bySms));
+  }
+
+  /** Writes the notices in the app, each once. Returns the new ones: only those get an SMS. */
+  private async deliver<T extends { id: string; phone: string; body: string }>(tx: Tx, i: IncidentRow, people: T[], m: { title: string; tag: string }, channels: { inApp: boolean }): Promise<(T & { key: string })[]> {
+    const out: (T & { key: string })[] = [];
+    for (const part of chunk(people, NOTIFY_BATCH)) {
+      // The in-app row doubles as the "already told" marker, even when only SMS is on.
+      const now = new Date();
+      const inserted = await tx
+        .insert(notifications)
+        .values(
+          part.map((c) => ({ tenantId: i.tenantId, customerId: c.id, type: 'outage' as const, title: m.title, body: c.body, href: '/app', dedupeKey: `inc:${i.id}:${m.tag}:${c.id}`, ...(channels.inApp ? {} : { inApp: false, readAt: now, pushedAt: now }) })),
+        )
+        .onConflictDoNothing()
+        .returning({ customerId: notifications.customerId });
+      const fresh = new Set(inserted.map((r) => r.customerId));
+      for (const c of part) if (fresh.has(c.id)) out.push({ ...c, key: `${i.id}:${m.tag}:${c.id}` });
     }
-    return fresh;
+    return out;
+  }
+
+  /** After the notices are saved. Outage news is never held back by quiet hours. */
+  private async queueNotices(i: IncidentRow, isp: string, people: { id: string; phone: string; body: string; key: string }[]) {
+    for (const c of people) {
+      await this.messaging
+        .queueSms(c.phone, `${isp}: ${c.body}`, { jobId: `incsms:${c.key}`, tenantId: i.tenantId, messageClass: 'lifecycle', relatedType: 'incident', relatedId: i.id, customerId: c.id })
+        .catch((err) => this.logger.error({ err, incident: i.id }, 'Failed to queue outage SMS'));
+    }
   }
 
   // ---------------------------------------------------------------- paging

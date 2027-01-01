@@ -23,6 +23,7 @@ export const ticketSchema = z.object({
 export type TicketInput = z.infer<typeof ticketSchema>;
 
 export const broadcastSchema = z.object({
+  kind: z.enum(["offer", "notice"], { error: "Choose Offer or Service notice." }),
   type: z.enum(["promo", "outage", "system", "expiry"]),
   title: z.string().trim().min(4).max(100),
   body: z.string().trim().min(8).max(500),

@@ -41,7 +41,7 @@ describe("help & guides", () => {
     );
     expect(screen.getByRole("heading", { name: "Payments and money" })).toBeInTheDocument();
     expect(screen.queryByText("Onboarding a new ISP")).toBeNull();
-    fireEvent.change(screen.getByLabelText("Search the guides"), { target: { value: "suspense" } });
+    fireEvent.change(screen.getByLabelText("Search the guides"), { target: { value: "unmatched payments" } });
     expect(screen.getByText("M-Pesa: Paybill or Till")).toBeInTheDocument();
     expect(screen.queryByText("Referrals")).toBeNull();
   });

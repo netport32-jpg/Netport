@@ -157,7 +157,9 @@ describe('Incident engine (e2e)', () => {
     expect(back.body.error).toBe('INVALID_TRANSITION');
 
     const est = await ctx.http().get(`/incidents/${declared.body.id}/notify-estimate`).set(auth(tech.token)).expect(200);
-    expect(est.body).toMatchObject({ recipients: 1, segmentsPerMessage: 1, message: 'A fibre cable was cut near Roysambu. The crew is splicing it now.' });
+    expect(est.body).toMatchObject({ recipients: 1, segmentsPerMessage: 1, update: true });
+    // They were told in the app when it was declared: this is the update with the time.
+    expect(est.body.message).toMatch(/^A fibre cable was cut near Roysambu\. The crew is splicing it now\. We now expect it fixed by \d\d:\d\d/);
     const sent = await ctx.http().post(`/incidents/${declared.body.id}/notify`).set(auth(tech.token)).send({ inApp: true, sms: true }).expect(201);
     expect(sent.body).toEqual({ recipients: 1, sent: 1 });
     // Sending the same update twice tells nobody twice.

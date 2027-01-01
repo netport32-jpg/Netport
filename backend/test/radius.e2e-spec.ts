@@ -19,6 +19,8 @@ describe('RADIUS decision service (FreeRADIUS rlm_rest contract)', () => {
   beforeAll(async () => {
     ctx = await createTestContext();
     a = await setupTenant(ctx);
+    // Many customers get credit in one day here; the daily staff limit has its own tests.
+    await ctx.http().put('/approvals/credit-limit').set(auth(a.ownerToken)).send({ limitKes: 1_000_000 }).expect(200);
     b = await setupTenant(ctx);
     jest.spyOn(ctx.app.get(HubClient), 'addPeer').mockResolvedValue(undefined);
     disconnect = jest.spyOn(ctx.app.get(HubClient), 'disconnect').mockResolvedValue({ acked: true });

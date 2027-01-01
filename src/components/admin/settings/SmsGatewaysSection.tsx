@@ -13,8 +13,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch";
 import { CopyButton } from "@/components/admin/network/CopyButton";
 import { StatusBadge } from "@/components/ui/status-badge";
-import { adminApi } from "@/lib/admin-api";
 import { errorMessage } from "@/lib/api";
+import { MESSAGES_KEY, messagesApi } from "@/lib/messages-api";
 import { toast } from "@/hooks/use-toast";
 import {
   SENDER_STATUS_LABEL,
@@ -53,8 +53,9 @@ function gatewayState(g: SmsGateway): { label: string; tone: "success" | "warnin
  * The ISP's own SMS providers (§18): tried in order for the message types they carry, with
  * NetPort's provider as the safety net when allowed. Every attempt shows in the delivery log.
  */
-export function SmsGatewaysSection({ platformFallback }: { platformFallback: boolean }) {
+export function SmsGatewaysSection() {
   const qc = useQueryClient();
+  const settings = useQuery({ queryKey: [...MESSAGES_KEY, "settings"], queryFn: messagesApi.settings });
   const { data: gateways, isLoading } = useQuery({ queryKey: KEY, queryFn: smsGatewaysApi.list });
   const [editing, setEditing] = useState<SmsGateway | null | "new">(null);
   const [settingsFor, setSettingsFor] = useState<SmsGateway | null>(null);
@@ -77,8 +78,11 @@ export function SmsGatewaysSection({ platformFallback }: { platformFallback: boo
     onError: (e) => toast({ title: "Couldn't remove the gateway", description: errorMessage(e), variant: "destructive" }),
   });
   const fallback = useMutation({
-    mutationFn: (v: boolean) => adminApi.updateSettings({ sms: { platformFallback: v } }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["admin", "settings"] }),
+    mutationFn: (v: boolean) => messagesApi.saveSettings({ platformFallback: v }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: MESSAGES_KEY });
+      void qc.invalidateQueries({ queryKey: ["admin", "settings"] });
+    },
     onError: (e) => toast({ title: "Couldn't save", description: errorMessage(e), variant: "destructive" }),
   });
 
@@ -106,7 +110,7 @@ export function SmsGatewaysSection({ platformFallback }: { platformFallback: boo
         {isLoading && <p className="text-sm text-muted-foreground">Loading…</p>}
         {!isLoading && gateways?.length === 0 && (
           <p className="rounded-lg border border-dashed border-border px-4 py-6 text-center text-sm text-muted-foreground">
-            No gateway yet: all SMS go through NetPort and are paid from your SMS credits. Add your own provider to use your own rates and sender ID.
+            No gateway yet: all SMS go through NetPort and are paid from your message balance. Add your own provider to use your own rates and sender ID.
           </p>
         )}
         {gateways?.map((g, i) => {
@@ -185,10 +189,10 @@ export function SmsGatewaysSection({ platformFallback }: { platformFallback: boo
           <div>
             <p className="font-semibold">Fall back to NetPort when your gateways fail</p>
             <p className="text-xs text-muted-foreground">
-              Sign-in codes and receipts still arrive if your provider is down. Messages sent this way use your SMS credits.
+              Sign-in codes and receipts still arrive if your provider is down. Messages sent this way are paid from your message balance.
             </p>
           </div>
-          <Switch checked={platformFallback} disabled={fallback.isPending} onCheckedChange={(v) => fallback.mutate(v)} aria-label="Fall back to NetPort" />
+          <Switch checked={settings.data?.platformFallback ?? true} disabled={!settings.data || fallback.isPending} onCheckedChange={(v) => fallback.mutate(v)} aria-label="Fall back to NetPort" />
         </div>
 
         <InboundList />

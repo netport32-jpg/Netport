@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { strToU8 as nodeStrToU8, zipSync } from "fflate";
-import { parseCsvText, parseXlsx, pickColumns, readSpreadsheet, SpreadsheetError, toSheet } from "./spreadsheet";
+import { parseCsvText, parseXlsx, pickColumns, readSpreadsheet, readStatement, SpreadsheetError, toSheet } from "./spreadsheet";
 
 // jsdom quirks (browsers have neither): TextEncoder bytes come from another realm, and File has no arrayBuffer().
 const strToU8 = (s: string) => Uint8Array.from(nodeStrToU8(s));
@@ -86,5 +86,29 @@ describe("readSpreadsheet + pickColumns", () => {
 
   it("refuses old .xls files with a way forward", async () => {
     await expect(readSpreadsheet(new File(["x"], "old.xls"))).rejects.toThrow(/Save As/);
+  });
+});
+
+describe("readStatement", () => {
+  const file = (body: BlobPart, name: string) => new File([body], name);
+  it("keeps every line of an Excel statement in its place, and quotes what needs it", async () => {
+    const bytes = xlsx(
+      '<row r="1"><c r="A1" t="inlineStr"><is><t>MY ISP</t></is></c></row><row r="3"><c r="A3" t="inlineStr"><is><t>Receipt No.</t></is></c><c r="B3" t="inlineStr"><is><t>Paid In</t></is></c></row><row r="4"><c r="A4" t="inlineStr"><is><t>T1</t></is></c><c r="B4" t="inlineStr"><is><t>1,500.00</t></is></c></row>',
+    );
+    expect(await readStatement(file(bytes as BlobPart, "s.xlsx"))).toBe('MY ISP\n\nReceipt No.,Paid In\nT1,"1,500.00"');
+  });
+  it("says what to do with a PDF, a password, an old .xls, a picture, an empty and a huge file", async () => {
+    const ole = Uint8Array.from([0xd0, 0xcf, 0x11, 0xe0, 1]);
+    await expect(readStatement(file("%PDF-1.7", "s.pdf"))).rejects.toThrow(/PDF/);
+    await expect(readStatement(file(ole, "s.xlsx"))).rejects.toThrow(/password/);
+    await expect(readStatement(file(ole, "s.xls"))).rejects.toThrow(/Old \.xls/);
+    await expect(readStatement(file(Uint8Array.from([0x89, 0x50, 0, 0, 1]), "s.csv"))).rejects.toThrow(/not a statement/);
+    await expect(readStatement(file("", "s.csv"))).rejects.toThrow(/empty/);
+    await expect(readStatement(file("a".repeat(5_000_001), "s.csv"))).rejects.toThrow(/5 MB/);
+  });
+  it("reads text that Excel saved as Unicode", async () => {
+    const text = "\uFEFFReceipt No.\tPaid In";
+    const bytes = Uint8Array.from([...text].flatMap((c) => [c.charCodeAt(0) & 255, c.charCodeAt(0) >> 8]));
+    expect(await readStatement(file(bytes, "s.txt"))).toBe("Receipt No.\tPaid In");
   });
 });

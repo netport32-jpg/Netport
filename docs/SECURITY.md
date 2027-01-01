@@ -31,6 +31,40 @@ Optional **Cloudflare Turnstile** on staff/platform password login (`CAPTCHA_PRO
 - **Subscriber temporary passwords** (sent by SMS, never shown to staff) set `must_change_password`; until changed, the API only serves `/auth/*` (`403 PASSWORD_CHANGE_REQUIRED`).
 - **Service passwords** are shown only with `credentials.reveal` + a reason + step-up, and each view is audited (`credentials.reveal`, reason in metadata, never the secret).
 
+### Automatic sign-out
+
+| Who | Without activity | At most |
+|---|---|---|
+| NetPort platform team | 15 minutes | 12 hours |
+| ISP staff, technicians included | 30 minutes | 24 hours |
+| Customers | no limit | 90 days |
+| Resellers | no limit | `REFRESH_TOKEN_TTL_DAYS` since the last use |
+
+- The limits are in `backend/src/config/session-limits.ts`; a value that makes no sense stops the API from starting. The server checks them on every request and every renewal, with the database's clock.
+- **Activity is a person using the page** (mouse, keys, touch). The web app reports it at most once a minute with `POST /auth/activity`, and says how long ago it was. Requests, renewals and live updates do not count, so an untouched open tab is signed out.
+- A minute ahead a question appears in every open tab; using one tab keeps all of them signed in. Five minutes before the longest sign-in ends there is a warning to save work. After signing in again people return to the page they were on. A computer that slept past the limit is signed out on waking, so a form open at that moment is lost.
+- Without a connection the page warns, then clears the screen when the time is up.
+- Support visits keep their own shorter limit, and keep the platform tab that opened them signed in.
+- **Sign-ins from before this release** go on. Their longest time counts from the release, and the time without activity from when the new page first loads. A tab still running the old page cannot report activity: someone who signs in on it is signed out after the time without activity, and gets the new page on the next load.
+
+- Live updates stop within about a minute of a sign-in ending (`LiveService.endSignedOut`).
+
+### Suspended customers
+
+- **Suspended for not paying**: may sign in, only to see what they owe, pay and contact the ISP. The list of open routes is `backend/src/auth/pay-only.rules.ts`, checked by the global guard; everything else answers 403 `PAY_ONLY`. A new customer route is closed to them until it is added there and in `test/route-policies.e2e-spec.ts`.
+- **Suspended for abuse, another reason, or with no recorded reason**: cannot sign in by password, code, reset link or set-password link, and open sessions end at the next request. The answer `ACCOUNT_SUSPENDED` is given only after a correct password, code or link, so a stranger learns nothing. A payment does not lift abuse or another reason.
+
+### Continue with Google (ISP staff)
+
+- Off unless `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are set; see `docs/GOOGLE_SIGN_IN.md`. Authorization code with PKCE, state and nonce; only `openid email profile`; one return address, on the API.
+- Each trip is a row in `google_sign_ins`, one use, ten minutes. It is tied to the browser by an httpOnly cookie and to the page by a secret only that page has; the address bar carries one-time codes, never a token. People return only to an address the API already trusts, checked again on the way back.
+- The ID token must be RS256, signed with Google's published key, for our client, from Google, in date, with our nonce. Google's permanent account id is stored in `external_identities`, never Google's tokens.
+- Never joined by email. Connecting needs a fresh check of identity; two-step sign-in, lockout, suspension and the ISP choice still apply.
+
+### Private notes on tickets
+
+Notes between staff are in their own table, `ticket_notes`. Only the staff view of a ticket reads it, so customer screens, messages, webhooks, the public API and the assistant have nothing to leak. A note does not change the ticket: it does not count as a reply and the customer is not told. Comments from before are not notes and stay visible to the customer.
+
 ### Outbound calls and SMS gateways (S7)
 
 - **SSRF guard** (`src/common/outbound.ts`). ISP-configured connectors may only call `https://` hosts with no credentials in the URL. Private, loopback, link-local, CGNAT, multicast, reserved, documentation and IPv6 ULA ranges are refused, including IPv4-mapped IPv6. The check runs again on the address actually connected to (a DNS lookup hook), so DNS rebinding can't reach the internal network. No redirects, no proxy, 10 s timeout, 64 KB reply cap. `OUTBOUND_ALLOW_PRIVATE` relaxes this for tests only and is refused in production.
@@ -81,6 +115,19 @@ Staff routes use **AND** of `@RequirePermissions(...)`. Privilege escalation (gr
 - **AAD:** `encryptSecret(plain, tenantId)` calls `setAAD(tenantId)`. When tenant is unavailable, AAD is the documented global string `netport:global` (`GLOBAL_ENCRYPTION_AAD`).
 - **Migration:** `decryptSecret(payload, tenantId)` tries tenant AAD → global AAD → no AAD (legacy pre-AAD ciphertext), then the previous key if `DATA_ENCRYPTION_KEY_PREVIOUS` is set. Re-saving a secret upgrades it to tenant-bound AAD.
 - One OAuth token per shortcode, Redis lock (new token invalidates old).
+
+## Records that are never changed
+
+Migration `0058_money_records.sql`. The database refuses these, also for the server's own user:
+
+- **Change or delete**: `customer_credits`, `payment_events`, `audit_logs`, `tenant_message_ledger`, `assistant_ledger`, `service_extensions` (and, from earlier, `payment_decisions`, `reseller_wallet_ledger`, `equipment_collection_events`).
+- **Delete**: `payments`, `invoices`, `reversal_requests`, `mpesa_callbacks`, `platform_invoices`, `platform_payments`.
+
+Correct a mistake with a new line. Exceptions: erasing a whole ISP (the erase job names it in `app.erase_isp`; logged as `isp.removed`), and undoing an import within a day for lines without a payment (logged). A person signed in as the database owner can change one line after `select set_config('app.records_unlock', 'why', true)` in the same transaction; write down why in the audit log.
+
+**Emergency switch-off**: the two commands at the top of the migration file. It stays off, also after a release, until someone runs the two commands that switch it on.
+
+A payment, bill, credit or package also cannot point at a customer or payment of another ISP (`same_isp_links`).
 
 ## HTTP hardening
 

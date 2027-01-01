@@ -14,24 +14,27 @@ interface AuthState {
   status: SessionStatus;
   /** Phone/email typed on the subscriber login screen, carried to the OTP screen. */
   pendingIdentifier: string | null;
+  /** Why the server ended the last session by itself, for the sign-in page. */
+  ended: "idle" | "max" | "suspended" | null;
   /** Signed out on this device, but the server could not be told yet. */
   signOutPending: boolean;
   setPendingIdentifier: (v: string | null) => void;
   setStatus: (s: SessionStatus) => void;
   login: (s: Session) => void;
   /** Forgets the session in this tab only. To sign someone out, use `logout()` from src/lib/api.ts. */
-  clear: () => void;
+  clear: (ended?: "idle" | "max" | "suspended") => void;
 }
 
 export const useAuth = create<AuthState>()((set) => ({
   session: null,
   status: "unknown",
   pendingIdentifier: null,
+  ended: null,
   signOutPending: false,
   setPendingIdentifier: (v) => set({ pendingIdentifier: v }),
   setStatus: (status) => set({ status }),
-  login: (session) => set({ session, status: "authenticated", pendingIdentifier: null }),
-  clear: () => set({ session: null, status: "anonymous", pendingIdentifier: null }),
+  login: (session) => set({ session, status: "authenticated", pendingIdentifier: null, ended: null }),
+  clear: (ended) => set({ session: null, status: "anonymous", pendingIdentifier: null, ended: ended ?? null }),
 }));
 
 /** Who is signed in, for telling one person (or one support visit) from another. */

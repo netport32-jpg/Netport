@@ -15,9 +15,11 @@ import { StatusBadge, type StatusTone } from "@/components/ui/status-badge";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { TechnicianSelect, VisitWindowFields } from "@/components/admin/jobs/VisitFields";
+import { VisitCalendar } from "@/components/admin/jobs/VisitCalendar";
+import { AskedTimeBox, MissedVisitDialog, MoveVisitDialog } from "@/components/admin/jobs/VisitDialogs";
 import { useAdminPermissions } from "@/components/admin/useAdminPermissions";
 import { errorMessage, isApiError } from "@/lib/api";
-import { formatDate, relativeTime } from "@/lib/format";
+import { relativeTime } from "@/lib/format";
 import { infraApi } from "@/lib/infra-api";
 import {
   JOB_STATUS_LABEL,
@@ -32,10 +34,11 @@ import {
   type JobType,
 } from "@/lib/operations-api";
 import { cn } from "@/lib/utils";
+import { fromLocalInput, windowText } from "@/lib/visit-times";
 
 const STATUS_TONE: Record<JobStatus, StatusTone> = { open: "neutral", scheduled: "info", en_route: "primary", on_site: "warning", done: "success", cancelled: "neutral" };
 const PRIORITY_TONE: Record<JobPriority, StatusTone> = { normal: "neutral", high: "warning", urgent: "danger" };
-type Filter = "mine" | "open" | "unassigned" | "done";
+type Filter = "calendar" | "mine" | "open" | "unassigned" | "done";
 
 /** Where the phone is, if it will say within 10 s. Never blocks the action. */
 function locate(): Promise<GeoInput | null> {
@@ -71,6 +74,7 @@ function JobList() {
       jobsApi.list(
         filter === "mine" ? { mine: true } : filter === "unassigned" ? { unassigned: true } : filter === "done" ? { status: "done" } : { status: "open" },
       ),
+    enabled: filter !== "calendar",
     refetchInterval: 30_000,
   });
   const rows = list.data?.data ?? [];
@@ -89,14 +93,17 @@ function JobList() {
         )}
       </header>
       <Tabs value={filter} onValueChange={(v) => setFilter(v as Filter)}>
-        <TabsList>
+        <TabsList className="h-auto flex-wrap justify-start">
+          <TabsTrigger value="calendar">Calendar</TabsTrigger>
           <TabsTrigger value="mine">Mine</TabsTrigger>
           {seesAll && <TabsTrigger value="open">All open</TabsTrigger>}
           {seesAll && <TabsTrigger value="unassigned">Unassigned</TabsTrigger>}
           {seesAll && <TabsTrigger value="done">Done</TabsTrigger>}
         </TabsList>
       </Tabs>
-      {list.isLoading ? (
+      {filter === "calendar" ? (
+        <VisitCalendar />
+      ) : list.isLoading ? (
         <Skeleton className="h-48 rounded-xl" />
       ) : list.isError ? (
         <p className="text-sm text-danger">{errorMessage(list.error)}</p>
@@ -112,6 +119,8 @@ function JobList() {
                   <StatusBadge status={j.status} label={JOB_STATUS_LABEL[j.status]} tone={STATUS_TONE[j.status]} />
                   {j.priority !== "normal" && <StatusBadge status={j.priority} label={j.priority === "urgent" ? "Urgent" : "High"} tone={PRIORITY_TONE[j.priority]} />}
                   {j.overdue && <StatusBadge status="overdue" label="Overdue" tone="danger" />}
+                  {j.missedCount > 0 && <StatusBadge status="missed" label={j.missedCount > 1 ? `Missed ${j.missedCount}x` : "Missed"} tone="warning" />}
+                  {j.askedWaiting && <StatusBadge status="asked" label="Asked for another time" tone="warning" />}
                 </div>
                 <p className="mt-2 font-medium">{j.title}</p>
                 <p className="text-sm text-muted-foreground">{[JOB_TYPE_LABEL[j.type], j.customerName, j.siteName].filter(Boolean).join(" · ")}</p>
@@ -123,7 +132,7 @@ function JobList() {
                 <div className="mt-2 flex items-center justify-between text-xs text-muted-foreground">
                   <span>{j.assigneeName ?? "Unassigned"}</span>
                   <span>
-                    {j.scheduledStart ? formatDate(j.scheduledStart, { weekday: "short", hour: "2-digit", minute: "2-digit" }) : j.dueAt ? `Due ${relativeTime(j.dueAt)}` : ""}
+                    {j.scheduledStart ? windowText(j.scheduledStart, null) : j.dueAt ? `Due ${relativeTime(j.dueAt)}` : ""}
                     {j.checklistTotal ? ` · ${j.checklistDone}/${j.checklistTotal}` : ""}
                   </span>
                 </div>
@@ -148,8 +157,6 @@ function JobList() {
   );
 }
 
-const toIso = (local: string) => (local ? new Date(local).toISOString() : null);
-
 export function NewJobDialog({ open, onOpenChange, preset }: { open: boolean; onOpenChange: (o: boolean) => void; preset: Partial<JobInput> }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
@@ -170,8 +177,8 @@ export function NewJobDialog({ open, onOpenChange, preset }: { open: boolean; on
         assigneeId: assignee === "none" ? null : assignee,
         address: address.trim() || null,
         description: description.trim() || null,
-        scheduledStart: toIso(start),
-        scheduledEnd: toIso(end),
+        scheduledStart: fromLocalInput(start),
+        scheduledEnd: fromLocalInput(end),
         customerId: preset.customerId ?? null,
         ticketId: preset.ticketId ?? null,
         incidentId: preset.incidentId ?? null,
@@ -268,6 +275,7 @@ function JobView({ id }: { id: string }) {
   const { can, session } = useAdminPermissions();
   const job = useQuery({ queryKey: ["admin", "job", id], queryFn: () => jobsApi.get(id), refetchInterval: 30_000 });
   const [finishing, setFinishing] = useState(false);
+  const [dialog, setDialog] = useState<"move" | "missed" | null>(null);
   const set = (j: JobDetail) => {
     qc.setQueryData(["admin", "job", id], j);
     void qc.invalidateQueries({ queryKey: ["admin", "jobs"] });
@@ -290,6 +298,9 @@ function JobView({ id }: { id: string }) {
   const mine = j.assignee?.id === session?.user?.id;
   const canWork = (mine && can("jobs.work")) || can("jobs.manage");
   const open = j.status !== "done" && j.status !== "cancelled";
+  const planned = j.status === "open" || j.status === "scheduled";
+  const visit = { ...j, assigneeId: j.assignee?.id ?? null, assigneeName: j.assignee?.fullName ?? null };
+  const mayBeMissed = planned && !!j.scheduledStart && new Date(j.scheduledStart).getTime() < Date.now();
 
   return (
     <div className="mx-auto max-w-3xl space-y-5 pb-24">
@@ -306,9 +317,35 @@ function JobView({ id }: { id: string }) {
         <p className="text-sm text-muted-foreground">
           {j.typeLabel}
           {j.assignee ? ` · ${j.assignee.fullName}` : " · Unassigned"}
-          {j.scheduledStart ? ` · ${formatDate(j.scheduledStart, { dateStyle: "medium", timeStyle: "short" })}` : j.dueAt ? ` · due ${relativeTime(j.dueAt)}` : ""}
+          {j.scheduledStart ? ` · ${windowText(j.scheduledStart, j.scheduledEnd)}` : j.dueAt ? ` · due ${relativeTime(j.dueAt)}` : ""}
         </p>
+        {planned && (can("jobs.manage") || (canWork && mayBeMissed)) && (
+          <div className="flex flex-wrap gap-2 pt-1">
+            {can("jobs.manage") && <Button size="sm" variant="outline" onClick={() => setDialog("move")}>{j.scheduledStart ? "Move or give to someone else" : "Choose a time and technician"}</Button>}
+            {canWork && mayBeMissed && <Button size="sm" variant="outline" onClick={() => setDialog("missed")}>The visit was missed</Button>}
+          </div>
+        )}
       </header>
+
+      {open && j.customerBack && (
+        <p role="alert" className="rounded-xl border border-warning/40 bg-warning-soft p-4 text-sm">This customer is active again. Check before you take the equipment away.</p>
+      )}
+      {open && j.clashes.length > 0 && (
+        <div role="alert" className="rounded-xl border border-danger/40 bg-danger-soft p-4 text-sm">
+          <p className="font-medium">{j.assignee?.fullName ?? "The technician"} has another visit at this time</p>
+          <ul>
+            {j.clashes.map((c) => (
+              <li key={c.id}><Link to={`/admin/jobs/${c.id}`} className="underline">{c.ref} {c.title}</Link>, {c.when}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {planned && j.asked?.status === "waiting" && (
+        <section aria-label="Another time" className="rounded-xl border border-warning/40 bg-card p-4"><AskedTimeBox visit={visit} canAnswer={can("jobs.manage")} /></section>
+      )}
+      {open && j.missedCount > 0 && (
+        <p className="text-sm text-warning">Missed {j.missedCount === 1 ? "once" : `${j.missedCount} times`}{j.missedReason ? `. Last reason: ${j.missedReason}` : ""}</p>
+      )}
 
       <section className="grid gap-3 sm:grid-cols-2" aria-label="Where and who">
         {j.customer && (
@@ -434,6 +471,8 @@ function JobView({ id }: { id: string }) {
           </div>
         </div>
       )}
+      {dialog === "move" && <MoveVisitDialog visit={visit} onClose={() => setDialog(null)} />}
+      {dialog === "missed" && <MissedVisitDialog visit={visit} canRebook={can("jobs.manage")} onClose={() => setDialog(null)} />}
       <FinishDialog job={j} open={finishing} onOpenChange={setFinishing} onDone={set} canSkip={can("jobs.manage")} />
     </div>
   );

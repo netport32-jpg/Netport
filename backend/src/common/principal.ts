@@ -26,6 +26,8 @@ export interface StaffPrincipal {
   stepUpAt: Date | null;
   /** SaaS lifecycle status of the ISP workspace. */
   tenantStatus: import('../database/schema').TenantStatus;
+  /** The owner closed the account: everything can be read, nothing changed. */
+  tenantClosed?: boolean;
   /**
    * Set when this is NetPort support on a time-boxed grant, not a member of staff. `id` is then a
    * platform user, so it must never be stored as a staff id: AuthGuard allows only listed writes.
@@ -42,6 +44,8 @@ export interface SubscriberPrincipal {
   accountNumber: string;
   /** Signed in with a temporary password from staff: only /auth is open until they change it. */
   mustChangePassword: boolean;
+  /** Suspended for not paying: only the routes in auth/pay-only.rules.ts are open. */
+  payOnly?: boolean;
   tenantStatus: import('../database/schema').TenantStatus;
 }
 

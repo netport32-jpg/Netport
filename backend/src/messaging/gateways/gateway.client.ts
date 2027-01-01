@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import axios, { AxiosError } from 'axios';
 import { assertSafeUrl, guardedHttpAgent, guardedHttpsAgent, OutboundBlockedError } from '../../common/outbound';
-import { judge, renderRequest, type HttpSmsSpec, type SendVars } from './gateway-spec';
+import { judge, renderRequest, type HttpSmsSpec, type LookupSpec, type SendVars } from './gateway-spec';
 
 export interface GatewayAttempt {
   ok: boolean;
@@ -10,7 +10,7 @@ export interface GatewayAttempt {
   reason: string | null;
   httpStatus: number | null;
   latencyMs: number;
-  /** The request may have reached the provider (timeout): failing over can duplicate. */
+  /** The request may have reached the provider (no answer): failing over can duplicate. */
   ambiguous: boolean;
   /** First 300 characters of the response, for the test screen only (never logged). */
   snippet: string | null;
@@ -18,6 +18,17 @@ export interface GatewayAttempt {
 
 const TIMEOUT_MS = 10_000;
 const MAX_RESPONSE_BYTES = 64 * 1024;
+/** A proxy gave up waiting for the provider, which may still have sent it. */
+const NO_ANSWER_STATUS = new Set([504, 520, 524]);
+/** Nothing was sent: the connection was never made. */
+const NOT_REACHED = new Set(['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'EHOSTUNREACH', 'ENETUNREACH', 'CERT_HAS_EXPIRED', 'DEPTH_ZERO_SELF_SIGNED_CERT', 'SELF_SIGNED_CERT_IN_CHAIN', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'ERR_TLS_CERT_ALTNAME_INVALID', 'ERR_INVALID_URL', 'ERR_BAD_OPTION']);
+
+/** For a failed request: whether the provider may have taken it all the same. */
+export function maybeReached(err: unknown): boolean {
+  const ax = err as AxiosError;
+  if (ax?.response) return NO_ANSWER_STATUS.has(ax.response.status);
+  return !!ax?.isAxiosError && !!ax.request && !NOT_REACHED.has(ax.code ?? '');
+}
 
 function parseBody(raw: unknown): unknown {
   if (typeof raw !== 'string') return raw;
@@ -79,7 +90,7 @@ export class SmsGatewayClient {
         reason: verdict.reason,
         httpStatus: res.status,
         latencyMs: Date.now() - started,
-        ambiguous: false,
+        ambiguous: !verdict.ok && NO_ANSWER_STATUS.has(res.status),
         snippet: typeof res.data === 'string' ? res.data.slice(0, 300) : null,
       };
     } catch (err) {
@@ -90,8 +101,37 @@ export class SmsGatewayClient {
       if (ax.code === 'ECONNABORTED' || ax.code === 'ETIMEDOUT') return fail('Timed out waiting for the provider', { ambiguous: true });
       if (ax.code === 'ENOTFOUND' || ax.code === 'EAI_AGAIN') return fail('Provider hostname not found');
       if (ax.code === 'ECONNREFUSED') return fail('Provider refused the connection');
-      if (ax.code === 'ERR_FR_MAX_BODY_LENGTH_EXCEEDED' || /maxContentLength/.test(ax.message)) return fail('Provider response too large');
-      return fail(`Could not reach the provider (${ax.code ?? 'network error'})`);
+      const ambiguous = maybeReached(ax);
+      if (ax.code === 'ERR_FR_MAX_BODY_LENGTH_EXCEEDED' || /maxContentLength/.test(ax.message)) return fail('Provider response too large', { ambiguous });
+      return fail(`Could not reach the provider (${ax.code ?? 'network error'})`, { ambiguous });
     }
+  }
+
+  /** Asks a provider something (a result, what is left). Returns its parsed answer; throws a short, safe reason. */
+  async ask(spec: LookupSpec, vars: SendVars): Promise<unknown> {
+    const req = renderRequest(spec, vars);
+    assertSafeUrl(req.url);
+    const res = await axios
+      .request<string>({
+        method: req.method,
+        url: req.url,
+        headers: req.headers,
+        data: req.body,
+        timeout: TIMEOUT_MS,
+        maxRedirects: 0,
+        maxContentLength: MAX_RESPONSE_BYTES,
+        responseType: 'text',
+        transformResponse: (d: string) => d,
+        validateStatus: () => true,
+        httpsAgent: guardedHttpsAgent,
+        httpAgent: guardedHttpAgent,
+        proxy: false,
+      })
+      .catch((err: AxiosError) => {
+        // The error carries the request, and so the key: only its code leaves here.
+        throw new Error(`Could not reach the provider (${err.code ?? 'network error'})`);
+      });
+    if (res.status < 200 || res.status >= 300) throw new Error(`HTTP ${res.status}`);
+    return parseBody(res.data);
   }
 }

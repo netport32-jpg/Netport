@@ -54,9 +54,21 @@ async function ensure() {
     ]) {
       await client.query(sql);
     }
-    // Decisions about payments are facts: the app may only add them (a trigger refuses changes too).
-    if ((await client.query(`select to_regclass('public.payment_decisions') as t`)).rows[0].t) {
-      await client.query(`REVOKE UPDATE, DELETE ON payment_decisions FROM ${ROLE}`);
+    // Money records are facts: the app may only add them, and may not remove payments or bills.
+    // Triggers refuse it too (migrations 0047 and 0058); the GRANT above gives the rights back each time.
+    const only = {
+      'UPDATE, DELETE': ['payment_decisions', 'customer_credits', 'payment_events', 'audit_logs', 'tenant_message_ledger', 'assistant_ledger', 'service_extensions'],
+      DELETE: ['payments', 'invoices', 'reversal_requests', 'mpesa_callbacks', 'platform_invoices', 'platform_payments'],
+    };
+    // Before migration 0058 has run, the old rights stay as they were.
+    const fixed = (await client.query(`select to_regprocedure('public.money_record_fixed()') as f`)).rows[0].f;
+    for (const [rights, tables] of Object.entries(only)) {
+      for (const t of fixed ? tables : ['payment_decisions'].filter((x) => tables.includes(x))) {
+        if (!(await client.query('select to_regclass($1) as t', [`public.${t}`])).rows[0].t) continue;
+        // Somebody switched the protection of this table off in an emergency: a release leaves it off.
+        const off = await client.query(`select 1 from pg_trigger where tgrelid = to_regclass($1) and tgname in ('money_record_fixed', 'money_record_kept') and tgenabled = 'D'`, [`public.${t}`]);
+        if (!off.rows.length) await client.query(`REVOKE ${rights} ON ${t} FROM ${ROLE}`);
+      }
     }
     console.log(`${verb === 'CREATE' ? 'Created' : 'Refreshed'} role ${ROLE}.`);
   } finally {

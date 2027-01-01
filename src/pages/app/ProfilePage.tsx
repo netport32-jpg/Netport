@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { ThemePreferenceControl } from "@/components/theme/ThemeToggle";
+import { SignedInDevices } from "@/components/security/SignedInDevices";
 import { useAuth } from "@/stores/auth";
 import { useBranding } from "@/hooks/use-branding";
 import { changePassword, errorMessage, getMe, logout, updateMe } from "@/lib/api";
@@ -226,6 +227,8 @@ export default function ProfilePage() {
           </Button>
         </form>
       </section>
+
+      <SignedInDevices />
 
       <section className="rounded-xl border border-border bg-card p-5 shadow-xs">
         <h2 className="text-lg font-semibold">Your data</h2>

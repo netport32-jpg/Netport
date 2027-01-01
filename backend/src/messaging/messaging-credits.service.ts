@@ -1,32 +1,29 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
-import { and, count, desc, eq, gte, lte, sql } from 'drizzle-orm';
-import { env } from '../config/env';
-import { badRequest } from '../common/errors';
+import { and, count, desc, eq, getTableColumns, gte, lte, ne, sql } from 'drizzle-orm';
+import { encryptSecret } from '../common/crypto';
+import { badRequest, notFound } from '../common/errors';
 import { offsetOf, paged, type PageQuery } from '../common/pagination';
 import { DatabaseService, type Tx } from '../database/database.service';
 import {
+  customers,
   messageDeliveryLogs,
   tenantMessageBalances,
   tenantMessageLedger,
-  tenants,
   type DeliveryChannel,
   type DeliveryMessageClass,
   type DeliveryStatus,
   type MessageLedgerReason,
 } from '../database/schema';
-import { EmailSender } from './senders';
 import { countSmsSegments, estimateSmsSegments, maskDestination } from './sms-segments';
+import { AUTH_OVERDRAFT_CENTS, centsToSms, DEFAULT_PRICE_KES, drift, kes, kesText, mirror, priceCents, smsToCents, stageOf, urgentBelow } from './wallet-rules';
 
 export { countSmsSegments, estimateSmsSegments, maskDestination };
 
-/** What ISPs pay per SMS segment unless the platform owner sets their own price. */
-const DEFAULT_PRICE_KES = 0.6;
-const DEFAULT_LOW_THRESHOLD = 100;
-/** Debounce low-balance emails (6 hours). */
-const LOW_ALERT_COOLDOWN_MS = 6 * 60 * 60 * 1000;
+/** First question to a provider about the result of an SMS. */
+const FIRST_CHECK_MS = 2 * 60_000;
 
-/** Classes that debit the ISP prepaid wallet when using platform AT. */
+/** Classes the ISP pays for when NetPort's provider carries them. */
 const BILLABLE_CLASSES = new Set<DeliveryMessageClass>([
   'otp',
   'password_reset',
@@ -35,24 +32,25 @@ const BILLABLE_CLASSES = new Set<DeliveryMessageClass>([
   'marketing',
 ]);
 
-/** Soft-fail (no throw) when unpaid — OTP / password reset. */
-const SOFT_FAIL_CLASSES = new Set<DeliveryMessageClass>(['otp', 'password_reset']);
+/** Somebody is locked out without these: they may go a little below zero, and never throw. */
+const AUTH_CLASSES = new Set<DeliveryMessageClass>(['otp', 'password_reset']);
 
 export type ReserveFailMode = 'soft' | 'hard';
 
 export interface ReserveResult {
   ok: true;
-  segments: number;
   ledgerId: string;
-  balanceAfter: number;
+  /** Taken from the balance, in cents. */
+  chargedCents: number;
+  balanceCents: number;
   billed: boolean;
 }
 
 export interface ReserveDenied {
   ok: false;
-  segments: number;
   reason: 'insufficient_credits';
-  balance: number;
+  neededCents: number;
+  balanceCents: number;
 }
 
 export type ReserveOutcome = ReserveResult | ReserveDenied;
@@ -71,17 +69,37 @@ export interface DeliveryLogInput {
   relatedId?: string | null;
   ledgerId?: string | null;
   gatewayId?: string | null;
+  /** NetPort's own provider (platform_sms_gateways) that carried it. */
+  platformGatewayId?: string | null;
   messageKey?: string | null;
   attempt?: number;
   /** What NetPort paid the provider for this message, KES. */
   costKes?: number | null;
+  /** Left out: looked up by the address, within this ISP. */
+  customerId?: string | null;
+  /** Kept (encrypted) so it can be sent again. Only what {@link keepsText} allows. */
+  text?: string | null;
+  /** The text was left out on purpose: a code, a password or a private link. */
+  textHidden?: boolean;
+  chargedCents?: number | null;
+  resendOfId?: string | null;
+  /** The provider can be asked later whether it arrived. */
+  canAsk?: boolean;
 }
 
+interface EntryOpts {
+  reason: MessageLedgerReason;
+  relatedType?: string | null;
+  relatedId?: string | null;
+  note?: string | null;
+  createdById?: string | null;
+}
+
+type BalanceRow = typeof tenantMessageBalances.$inferSelect;
+
 /**
- * Prepaid ISP SMS credits: reserve/debit before send, credit on top-up, delivery audit log.
- *
- * Password-auth / OTP callers: use {@link tryDebitForAuthSms} — returns false when unpaid
- * so the auth path can soft-fail with a generic response.
+ * The ISP's prepaid message balance, in money: charge before a send, give it back when no provider
+ * took the message, add what was paid. Every change locks the balance row and writes one ledger row.
  */
 @Injectable()
 export class MessagingCreditsService {
@@ -89,8 +107,7 @@ export class MessagingCreditsService {
 
   constructor(
     private readonly db: DatabaseService,
-    private readonly email: EmailSender,
-    /** Lazy resolve AlertsService to avoid Alerts ↔ Messaging circular DI. */
+    /** The warnings service needs this one: looked up when used. */
     private readonly moduleRef: ModuleRef,
   ) {}
 
@@ -98,18 +115,10 @@ export class MessagingCreditsService {
     return BILLABLE_CLASSES.has(messageClass);
   }
 
-  /** Ensure a balance row exists (zero segments). Idempotent. */
+  /** Ensure a balance row exists (empty). Idempotent. */
   async ensureBalance(tenantId: string, tx?: Tx) {
     const run = async (t: Tx) => {
-      await t
-        .insert(tenantMessageBalances)
-        .values({
-          tenantId,
-          balanceSegments: 0,
-          lowThreshold: DEFAULT_LOW_THRESHOLD,
-          priceKesPerSegment: DEFAULT_PRICE_KES,
-        })
-        .onConflictDoNothing();
+      await t.insert(tenantMessageBalances).values({ tenantId, priceKesPerSegment: DEFAULT_PRICE_KES }).onConflictDoNothing();
       const [row] = await t.select().from(tenantMessageBalances).where(eq(tenantMessageBalances.tenantId, tenantId)).limit(1);
       return row;
     };
@@ -118,14 +127,44 @@ export class MessagingCreditsService {
 
   async getBalance(tenantId: string) {
     const row = await this.ensureBalance(tenantId);
+    const balanceCents = row.balanceCents + drift(row).cents;
+    const price = priceCents(row.priceKesPerSegment);
     return {
       tenantId: row.tenantId,
-      balanceSegments: row.balanceSegments,
-      lowThreshold: row.lowThreshold,
-      priceKesPerSegment: row.priceKesPerSegment,
-      lowBalance: row.balanceSegments <= row.lowThreshold,
+      balanceCents,
+      balanceKes: kes(balanceCents),
+      priceCents: price,
+      /** For one SMS of up to 160 characters. */
+      priceKes: kes(price),
+      /** About how many short SMS the balance pays for. */
+      messagesLeft: centsToSms(balanceCents, price),
+      lowBalanceKes: kes(row.lowThresholdCents),
+      urgentBalanceKes: row.urgentThresholdCents === null ? null : kes(row.urgentThresholdCents),
+      lowBalance: balanceCents <= row.lowThresholdCents,
       updatedAt: row.updatedAt.toISOString(),
     };
+  }
+
+  /** Spent since the 1st (Nairobi), without what was given back. */
+  async usedThisMonth(tenantId: string): Promise<{ usedKes: number; messages: number }> {
+    return this.db.withTenant(tenantId, async (tx) => {
+      const cents = sql`coalesce(${tenantMessageLedger.amountCents}, round(${tenantMessageLedger.kesAmount}::numeric * 100))`;
+      const sign = sql`case when ${tenantMessageLedger.direction} = 'debit' then 1 else -1 end`;
+      const [r] = await tx
+        .select({
+          cents: sql<number>`coalesce(sum(${sign} * ${cents}), 0)::float8`,
+          messages: sql<number>`coalesce(sum(${sign}), 0)::int`,
+        })
+        .from(tenantMessageLedger)
+        .where(
+          and(
+            eq(tenantMessageLedger.tenantId, tenantId),
+            gte(tenantMessageLedger.createdAt, sql`date_trunc('month', now() at time zone 'Africa/Nairobi') at time zone 'Africa/Nairobi'`),
+            sql`(${tenantMessageLedger.direction} = 'debit' and ${tenantMessageLedger.reason} not in ('adjustment', 'conversion') or ${tenantMessageLedger.reason} = 'refund')`,
+          ),
+        );
+      return { usedKes: kes(r.cents), messages: r.messages };
+    });
   }
 
   estimate(message: string, recipientCount = 1) {
@@ -137,267 +176,232 @@ export class MessagingCreditsService {
     };
   }
 
-  /**
-   * Debit segments for an auth SMS (OTP / password reset).
-   * Returns `{ ok: false }` when unpaid — do not throw; caller soft-fails generically.
-   * Returns `{ ok: true, billed: false }` when BYO (no platform debit).
-   */
-  async tryDebitForAuthSms(
-    tenantId: string,
-    message: string,
-    opts: {
-      messageClass?: 'otp' | 'password_reset';
-      byo?: boolean;
-      relatedType?: string;
-      relatedId?: string;
-    } = {},
-  ): Promise<ReserveOutcome> {
-    const messageClass = opts.messageClass ?? 'otp';
-    if (opts.byo) {
-      return { ok: true, segments: countSmsSegments(message), ledgerId: '', balanceAfter: -1, billed: false };
-    }
-    return this.reserve(tenantId, countSmsSegments(message), {
-      reason: messageClass,
-      messageClass,
-      failMode: 'soft',
-      relatedType: opts.relatedType,
-      relatedId: opts.relatedId,
-    });
+  /** What sending this to so many people costs the ISP, and a sentence when it leaves them low. */
+  async cost(tenantId: string, parts: number, recipients = 1) {
+    const bal = await this.getBalance(tenantId);
+    const eachCents = parts * bal.priceCents;
+    const totalCents = eachCents * recipients;
+    return { eachKes: kes(eachCents), totalCents, totalKes: kes(totalCents), balanceCents: bal.balanceCents, balanceKes: bal.balanceKes, balanceWarning: this.afterSpending(bal, totalCents) };
   }
 
-  /**
-   * Atomic check-and-decrement. Hard-fail throws `INSUFFICIENT_SMS_CREDITS` for marketing/broadcast.
-   * Soft-fail returns `{ ok: false }` for OTP/password reset.
-   */
+  /** Said before a bulk send. Null when the balance stays above the ISP's levels. */
+  afterSpending(bal: { balanceCents: number; lowBalanceKes: number; urgentBalanceKes: number | null }, costCents: number): string | null {
+    if (costCents <= 0) return null;
+    const left = bal.balanceCents - costCents;
+    if (left < 0) return `This costs ${kesText(costCents)} and you have ${kesText(bal.balanceCents)}. Top up first.`;
+    const level = [bal.urgentBalanceKes, bal.lowBalanceKes].find((l) => l !== null && left <= l * 100) ?? null;
+    return level === null ? null : `This leaves ${kesText(left)}, at or below your warning level of ${kesText(level * 100)}. Top up soon so reminders and receipts keep going out.`;
+  }
+
+  /** Locks the balance and first counts what the old server version did to it, in its own ledger row. */
+  private async lock(tx: Tx, tenantId: string): Promise<BalanceRow> {
+    await this.ensureBalance(tenantId, tx);
+    const [row] = await tx.select().from(tenantMessageBalances).where(eq(tenantMessageBalances.tenantId, tenantId)).limit(1).for('update');
+    const d = drift(row);
+    if (!d.sms) return row;
+    return this.change(tx, row, d.cents, Math.abs(d.sms), { reason: 'conversion', note: 'SMS used or added while NetPort was being updated, in shillings' }).then((r) => r.row);
+  }
+
+  /** The only place that changes a balance: new balance and ledger row together. The row must be locked. */
+  private async change(tx: Tx, row: BalanceRow, cents: number, parts: number, opts: EntryOpts & { paidKes?: number }) {
+    const balanceCents = row.balanceCents + cents;
+    const patch = {
+      balanceCents,
+      ...mirror(balanceCents, row),
+      // Topped up above a level: falling through it again warns again. A charge given back does not
+      // count, or one refused SMS after another would warn each time.
+      warnedStage: cents > 0 && opts.reason !== 'refund' ? Math.min(row.warnedStage, stageOf(balanceCents, row)) : row.warnedStage,
+      updatedAt: new Date(),
+    };
+    await tx.update(tenantMessageBalances).set(patch).where(eq(tenantMessageBalances.tenantId, row.tenantId));
+    const [entry] = await tx
+      .insert(tenantMessageLedger)
+      .values({
+        tenantId: row.tenantId,
+        direction: cents < 0 || (cents === 0 && opts.reason !== 'conversion') ? 'debit' : 'credit',
+        reason: opts.reason,
+        segments: parts,
+        kesAmount: opts.paidKes ?? kes(Math.abs(cents)),
+        balanceAfter: patch.balanceSegments,
+        amountCents: Math.abs(cents),
+        balanceAfterCents: balanceCents,
+        priceCents: priceCents(row.priceKesPerSegment),
+        refType: opts.relatedType ?? null,
+        refId: opts.relatedId ?? null,
+        note: opts.note ?? null,
+        createdById: opts.createdById ?? null,
+        // The clock, not the start of the transaction: rows then sort in the order the lock was held.
+        createdAt: sql`clock_timestamp()`,
+      })
+      .returning({ id: tenantMessageLedger.id });
+    return { row: { ...row, ...patch }, ledgerId: entry.id };
+  }
+
+  private async take(
+    tenantId: string,
+    costOf: (row: BalanceRow) => { cents: number; parts: number },
+    opts: EntryOpts & { failMode: ReserveFailMode; overdraftCents: number },
+  ): Promise<ReserveOutcome> {
+    const r = await this.db.asSystem(async (tx) => {
+      const row = await this.lock(tx, tenantId);
+      const { cents, parts } = costOf(row);
+      if (cents > 0 && row.balanceCents - cents < -opts.overdraftCents) return { ok: false as const, cents, balanceCents: row.balanceCents };
+      const done = await this.change(tx, row, -cents, parts, opts);
+      return { ok: true as const, cents, ledgerId: done.ledgerId, row: done.row };
+    });
+    if (!r.ok) {
+      if (opts.failMode === 'hard') throw this.notEnough(r.cents, r.balanceCents);
+      return { ok: false, reason: 'insufficient_credits', neededCents: r.cents, balanceCents: r.balanceCents };
+    }
+    void this.warnIfLower(r.row).catch((err: Error) => this.logger.warn({ tenantId, err: err.message }, 'Low balance warning failed'));
+    return { ok: true, ledgerId: r.ledgerId, chargedCents: r.cents, balanceCents: r.row.balanceCents, billed: true };
+  }
+
+  notEnough(neededCents: number, balanceCents: number) {
+    return badRequest(
+      'INSUFFICIENT_SMS_CREDITS',
+      `Your message balance is too low: this costs ${kesText(neededCents)} and you have ${kesText(balanceCents)}. Top up, then send again.`,
+      { neededKes: kes(neededCents), balanceKes: kes(balanceCents) },
+    );
+  }
+
+  /** Charges SMS parts at the ISP's price now. Codes and password links may go below zero, up to the limit. */
   async reserve(
     tenantId: string,
-    segments: number,
-    opts: {
-      reason: MessageLedgerReason;
-      messageClass: DeliveryMessageClass;
-      failMode?: ReserveFailMode;
-      relatedType?: string | null;
-      relatedId?: string | null;
-      note?: string | null;
-      createdById?: string | null;
-      /** Skip debit (BYO AT). Still returns ok with billed=false. */
-      skipDebit?: boolean;
-    },
+    parts: number,
+    opts: EntryOpts & { messageClass: DeliveryMessageClass; failMode?: ReserveFailMode },
   ): Promise<ReserveOutcome> {
-    const segs = Math.max(0, Math.floor(segments));
-    if (opts.skipDebit || segs === 0) {
-      return { ok: true, segments: segs, ledgerId: '', balanceAfter: -1, billed: false };
-    }
-
-    const failMode: ReserveFailMode =
-      opts.failMode ?? (SOFT_FAIL_CLASSES.has(opts.messageClass) ? 'soft' : 'hard');
-
-    const outcome = await this.db.asSystem(async (tx) => {
-      await this.ensureBalance(tenantId, tx);
-      const [locked] = await tx
-        .select()
-        .from(tenantMessageBalances)
-        .where(eq(tenantMessageBalances.tenantId, tenantId))
-        .limit(1)
-        .for('update');
-
-      if (!locked) {
-        return { kind: 'denied' as const, balance: 0, segments: segs };
-      }
-      if (locked.balanceSegments < segs) {
-        return { kind: 'denied' as const, balance: locked.balanceSegments, segments: segs };
-      }
-
-      const balanceAfter = locked.balanceSegments - segs;
-      const kesAmount = segs * locked.priceKesPerSegment;
-      await tx
-        .update(tenantMessageBalances)
-        .set({ balanceSegments: balanceAfter, updatedAt: new Date() })
-        .where(eq(tenantMessageBalances.tenantId, tenantId));
-
-      const [entry] = await tx
-        .insert(tenantMessageLedger)
-        .values({
-          tenantId,
-          direction: 'debit',
-          reason: opts.reason,
-          segments: segs,
-          kesAmount,
-          balanceAfter,
-          refType: opts.relatedType ?? null,
-          refId: opts.relatedId ?? null,
-          note: opts.note ?? null,
-          createdById: opts.createdById ?? null,
-        })
-        .returning({ id: tenantMessageLedger.id });
-
-      return {
-        kind: 'ok' as const,
-        segments: segs,
-        ledgerId: entry.id,
-        balanceAfter,
-        lowThreshold: locked.lowThreshold,
-        lowAlertSentAt: locked.lowAlertSentAt,
-      };
+    const auth = AUTH_CLASSES.has(opts.messageClass);
+    return this.take(tenantId, (row) => ({ parts, cents: parts * priceCents(row.priceKesPerSegment) }), {
+      ...opts,
+      failMode: opts.failMode ?? (auth ? 'soft' : 'hard'),
+      overdraftCents: auth ? AUTH_OVERDRAFT_CENTS : 0,
     });
-
-    if (outcome.kind === 'denied') {
-      if (failMode === 'hard') {
-        throw badRequest(
-          'INSUFFICIENT_SMS_CREDITS',
-          `Not enough SMS credits (need ${outcome.segments}, have ${outcome.balance}). Recharge to send.`,
-          { needed: outcome.segments, balance: outcome.balance },
-        );
-      }
-      return { ok: false, segments: outcome.segments, reason: 'insufficient_credits', balance: outcome.balance };
-    }
-
-    void this.maybeLowBalanceAlert(tenantId, outcome.balanceAfter, outcome.lowThreshold, outcome.lowAlertSentAt);
-    return {
-      ok: true,
-      segments: outcome.segments,
-      ledgerId: outcome.ledgerId,
-      balanceAfter: outcome.balanceAfter,
-      billed: true,
-    };
   }
 
-  /** Credit segments (platform top-up or refund). */
+  /** NetPort takes money back (a correction). Refused when the balance is too low. */
+  async debitAdjustment(tenantId: string, cents: number, opts: { note?: string; createdById?: string | null } = {}) {
+    if (!Number.isSafeInteger(cents) || cents <= 0) throw badRequest('INVALID_AMOUNT', 'The amount must be more than zero');
+    const r = await this.take(tenantId, (row) => ({ cents, parts: centsToSms(cents, priceCents(row.priceKesPerSegment)) }), {
+      reason: 'adjustment',
+      note: opts.note ?? 'Correction by NetPort',
+      createdById: opts.createdById,
+      failMode: 'hard',
+      overdraftCents: 0,
+    });
+    if (!r.ok) throw this.notEnough(r.neededCents, r.balanceCents);
+    return { tenantId, balanceKes: kes(r.balanceCents), amountKes: kes(cents), ledgerId: r.ledgerId };
+  }
+
+  /** Adds money in cents. `{ sms }`: bought as a number of SMS before the balance was money. */
   async credit(
     tenantId: string,
-    segments: number,
-    opts: {
-      reason?: MessageLedgerReason;
-      kesAmount?: number;
-      note?: string | null;
-      createdById?: string | null;
-      relatedType?: string | null;
-      relatedId?: string | null;
-    } = {},
+    amount: number | { sms: number },
+    opts: Partial<EntryOpts> & { paidKes?: number } = {},
     /** The payment's transaction, so credits and payment are saved together or not at all. */
     within?: Tx,
   ) {
-    const segs = Math.floor(segments);
-    if (segs <= 0) throw badRequest('INVALID_SEGMENTS', 'Segments must be a positive integer');
-
+    const given = typeof amount === 'number' ? amount : amount.sms;
+    if (!Number.isSafeInteger(given) || given <= 0) throw badRequest('INVALID_AMOUNT', 'The amount must be more than zero');
     const add = async (tx: Tx) => {
-      await this.ensureBalance(tenantId, tx);
-      const [locked] = await tx
-        .select()
-        .from(tenantMessageBalances)
-        .where(eq(tenantMessageBalances.tenantId, tenantId))
-        .limit(1)
-        .for('update');
-      const price = locked?.priceKesPerSegment ?? DEFAULT_PRICE_KES;
-      const balanceAfter = (locked?.balanceSegments ?? 0) + segs;
-      const kesAmount = opts.kesAmount ?? segs * price;
-      await tx
-        .update(tenantMessageBalances)
-        .set({
-          balanceSegments: balanceAfter,
-          // Clear alert latch when recharged above threshold so next dip can notify again.
-          lowAlertSentAt:
-            balanceAfter > (locked?.lowThreshold ?? DEFAULT_LOW_THRESHOLD) ? null : locked?.lowAlertSentAt ?? null,
-          updatedAt: new Date(),
-        })
-        .where(eq(tenantMessageBalances.tenantId, tenantId));
-      const [entry] = await tx
-        .insert(tenantMessageLedger)
-        .values({
-          tenantId,
-          direction: 'credit',
-          reason: opts.reason ?? 'topup',
-          segments: segs,
-          kesAmount,
-          balanceAfter,
-          refType: opts.relatedType ?? null,
-          refId: opts.relatedId ?? null,
-          note: opts.note ?? null,
-          createdById: opts.createdById ?? null,
-        })
-        .returning();
-      return {
-        tenantId,
-        balanceSegments: balanceAfter,
-        ledgerId: entry.id,
-        segments: segs,
-        kesAmount,
-      };
+      const row = await this.lock(tx, tenantId);
+      const cents = typeof amount === 'number' ? amount : smsToCents(amount.sms, row.priceKesPerSegment);
+      const parts = typeof amount === 'number' ? centsToSms(cents, priceCents(row.priceKesPerSegment)) : amount.sms;
+      const r = await this.change(tx, row, cents, parts, { ...opts, reason: opts.reason ?? 'topup' });
+      return { tenantId, balanceKes: kes(r.row.balanceCents), balanceCents: r.row.balanceCents, ledgerId: r.ledgerId, amountKes: kes(cents), amountCents: cents };
     };
     return within ? add(within) : this.db.asSystem(add);
   }
 
-  /** Platform adjustment debit (clawback). Hard-fails if balance too low. */
-  async debitAdjustment(
-    tenantId: string,
-    segments: number,
-    opts: { note?: string; createdById?: string | null } = {},
-  ) {
-    return this.reserve(tenantId, segments, {
-      reason: 'adjustment',
-      messageClass: 'other',
-      failMode: 'hard',
-      note: opts.note ?? 'Platform adjustment',
-      createdById: opts.createdById,
-    });
-  }
-
-  async setPricing(
-    tenantId: string,
-    patch: { priceKesPerSegment?: number; lowThreshold?: number },
-  ) {
-    await this.ensureBalance(tenantId);
-    await this.db.asSystem((tx) =>
-      tx
+  async setPricing(tenantId: string, patch: { priceKes?: number; lowBalanceKes?: number }) {
+    await this.db.asSystem(async (tx) => {
+      // Locked first, so SMS the old version moved are counted at the old price.
+      const row = await this.lock(tx, tenantId);
+      const priceKesPerSegment = patch.priceKes ?? row.priceKesPerSegment;
+      const lowThresholdCents = patch.lowBalanceKes === undefined ? row.lowThresholdCents : Math.round(patch.lowBalanceKes * 100);
+      const levels = { lowThresholdCents, urgentThresholdCents: urgentBelow(lowThresholdCents, row.urgentThresholdCents) };
+      await tx
         .update(tenantMessageBalances)
         .set({
-          ...(patch.priceKesPerSegment !== undefined ? { priceKesPerSegment: patch.priceKesPerSegment } : {}),
-          ...(patch.lowThreshold !== undefined ? { lowThreshold: patch.lowThreshold } : {}),
+          priceKesPerSegment,
+          ...mirror(row.balanceCents, { ...row, priceKesPerSegment }),
+          ...levels,
+          warnedStage: Math.min(row.warnedStage, stageOf(row.balanceCents, { ...levels, priceKesPerSegment })),
           updatedAt: new Date(),
         })
-        .where(eq(tenantMessageBalances.tenantId, tenantId)),
-    );
+        .where(eq(tenantMessageBalances.tenantId, tenantId));
+    });
+    await this.checkWarnings(tenantId);
     return this.getBalance(tenantId);
   }
 
-  async refund(
-    tenantId: string,
-    segments: number,
-    opts: { note?: string; relatedType?: string; relatedId?: string; createdById?: string } = {},
-  ) {
-    return this.credit(tenantId, segments, {
-      reason: 'refund',
-      note: opts.note ?? 'Refund after failed delivery',
-      relatedType: opts.relatedType,
-      relatedId: opts.relatedId,
-      createdById: opts.createdById,
+  /** Gives one charge back in full. A second call for the same charge does nothing. */
+  async refund(tenantId: string, ledgerId: string): Promise<boolean> {
+    return this.db.asSystem(async (tx) => {
+      const row = await this.lock(tx, tenantId);
+      const [charge] = await tx
+        .select()
+        .from(tenantMessageLedger)
+        .where(and(eq(tenantMessageLedger.id, ledgerId), eq(tenantMessageLedger.tenantId, tenantId), eq(tenantMessageLedger.direction, 'debit')));
+      if (!charge) throw notFound('Charge', 'CHARGE_NOT_FOUND');
+      // Under the lock, so two calls cannot both see "not yet"; a unique index guards it as well.
+      const [given] = await tx
+        .select({ id: tenantMessageLedger.id })
+        .from(tenantMessageLedger)
+        .where(and(eq(tenantMessageLedger.refId, ledgerId), eq(tenantMessageLedger.refType, 'sms_charge'), eq(tenantMessageLedger.reason, 'refund')));
+      if (given || !charge.amountCents) return false;
+      await this.change(tx, row, charge.amountCents, charge.segments, { reason: 'refund', relatedType: 'sms_charge', relatedId: ledgerId, note: 'No provider took the message' });
+      return true;
     });
   }
 
   async logDelivery(input: DeliveryLogInput) {
     try {
-      await this.db.asSystem((tx) =>
-        tx.insert(messageDeliveryLogs).values({
-          tenantId: input.tenantId ?? null,
-          channel: input.channel,
-          messageClass: input.messageClass ?? 'other',
-          toMasked: maskDestination(input.to, input.channel),
-          segments: input.segments ?? 0,
-          status: input.status,
-          provider: input.provider ?? null,
-          providerMessageId: input.providerMessageId ?? null,
-          error: input.error ?? null,
-          relatedType: input.relatedType ?? null,
-          relatedId: input.relatedId ?? null,
-          ledgerId: input.ledgerId || null,
-          gatewayId: input.gatewayId ?? null,
-          messageKey: input.messageKey ?? null,
-          attempt: input.attempt ?? 1,
-          costKes: input.costKes ?? null,
-        })
-        // A second 'sent' row for the same message key loses the race: the first one stands.
-        .onConflictDoNothing(),
-      );
+      await this.db.asSystem(async (tx) => {
+        const tenantId = input.tenantId ?? null;
+        // Only a customer of this ISP, whatever the caller passed.
+        const [customer] = tenantId
+          ? await tx
+              .select({ id: customers.id })
+              .from(customers)
+              .where(
+                and(
+                  eq(customers.tenantId, tenantId),
+                  input.customerId ? eq(customers.id, input.customerId) : input.channel === 'sms' ? eq(customers.phone, input.to) : sql`lower(${customers.email}) = ${input.to.trim().toLowerCase()}`,
+                ),
+              )
+              .limit(1)
+          : [];
+        await tx
+          .insert(messageDeliveryLogs)
+          .values({
+            tenantId,
+            channel: input.channel,
+            messageClass: input.messageClass ?? 'other',
+            toMasked: maskDestination(input.to, input.channel),
+            segments: input.segments ?? 0,
+            status: input.status,
+            provider: input.provider ?? null,
+            providerMessageId: input.providerMessageId ?? null,
+            error: input.error ?? null,
+            relatedType: input.relatedType ?? null,
+            relatedId: input.relatedId ?? null,
+            ledgerId: input.ledgerId || null,
+            gatewayId: input.gatewayId ?? null,
+            platformGatewayId: input.platformGatewayId ?? null,
+            messageKey: input.messageKey ?? null,
+            attempt: input.attempt ?? 1,
+            costKes: input.costKes ?? null,
+            customerId: customer?.id ?? null,
+            bodyEnc: tenantId && input.text ? encryptSecret(input.text, tenantId) : null,
+            bodyHidden: input.textHidden ?? false,
+            chargedCents: input.chargedCents ?? null,
+            resendOfId: input.resendOfId ?? null,
+            checkAt: input.canAsk && input.status === 'sent' && input.providerMessageId ? new Date(Date.now() + FIRST_CHECK_MS) : null,
+          })
+          // A second 'sent' row for the same message key loses the race: the first one stands.
+          .onConflictDoNothing();
+      });
     } catch (err) {
       this.logger.error({ err }, 'Failed to write message delivery log');
     }
@@ -405,15 +409,17 @@ export class MessagingCreditsService {
 
   listLedger(tenantId: string, q: PageQuery) {
     return this.db.withTenant(tenantId, async (tx) => {
-      const [{ total }] = await tx
-        .select({ total: count() })
-        .from(tenantMessageLedger)
-        .where(eq(tenantMessageLedger.tenantId, tenantId));
+      const where = eq(tenantMessageLedger.tenantId, tenantId);
+      const [{ total }] = await tx.select({ total: count() }).from(tenantMessageLedger).where(where);
       const rows = await tx
-        .select()
+        .select({
+          ...getTableColumns(tenantMessageLedger),
+          // Read from the delivery log: a line in this list is never changed afterwards.
+          unsure: sql<boolean>`exists (select 1 from message_delivery_logs d where d.ledger_id = "tenant_message_ledger"."id" and d.status = 'unknown')`,
+        })
         .from(tenantMessageLedger)
-        .where(eq(tenantMessageLedger.tenantId, tenantId))
-        .orderBy(desc(tenantMessageLedger.createdAt))
+        .where(where)
+        .orderBy(desc(tenantMessageLedger.createdAt), desc(tenantMessageLedger.id))
         .limit(q.limit)
         .offset(offsetOf(q));
       return paged(
@@ -421,12 +427,12 @@ export class MessagingCreditsService {
           id: r.id,
           direction: r.direction,
           reason: r.reason,
-          segments: r.segments,
-          kesAmount: r.kesAmount,
-          balanceAfter: r.balanceAfter,
-          refType: r.refType,
-          refId: r.refId,
-          note: r.note,
+          amountKes: kes(r.amountCents ?? Math.round(r.kesAmount * 100)),
+          /** Not known for rows from before the balance was money. */
+          balanceAfterKes: r.balanceAfterCents === null ? null : kes(r.balanceAfterCents),
+          /** SMS parts, for charges. */
+          parts: r.segments,
+          note: r.unsure ? 'The SMS company did not answer. The message may have arrived, so it is charged.' : r.note,
           createdAt: r.createdAt.toISOString(),
         })),
         total,
@@ -435,51 +441,10 @@ export class MessagingCreditsService {
     });
   }
 
-  listDeliveryLogs(
-    tenantId: string,
-    q: PageQuery & { channel?: DeliveryChannel; status?: DeliveryStatus },
-  ) {
-    return this.db.withTenant(tenantId, async (tx) => {
-      const filters = [eq(messageDeliveryLogs.tenantId, tenantId)];
-      if (q.channel) filters.push(eq(messageDeliveryLogs.channel, q.channel));
-      if (q.status) filters.push(eq(messageDeliveryLogs.status, q.status));
-      const where = and(...filters);
-      const [{ total }] = await tx.select({ total: count() }).from(messageDeliveryLogs).where(where);
-      const rows = await tx
-        .select()
-        .from(messageDeliveryLogs)
-        .where(where)
-        .orderBy(desc(messageDeliveryLogs.createdAt))
-        .limit(q.limit)
-        .offset(offsetOf(q));
-      return paged(
-        rows.map((r) => ({
-          id: r.id,
-          channel: r.channel,
-          messageClass: r.messageClass,
-          toMasked: r.toMasked,
-          segments: r.segments,
-          status: r.status,
-          provider: r.provider,
-          providerMessageId: r.providerMessageId,
-          error: r.error,
-          relatedType: r.relatedType,
-          relatedId: r.relatedId,
-          gatewayId: r.gatewayId,
-          attempt: r.attempt,
-          dlrStatus: r.dlrStatus,
-          createdAt: r.createdAt.toISOString(),
-        })),
-        total,
-        q,
-      );
-    });
-  }
-
-  /** Usage summary for platform (segments debited in a window). */
+  /** What ISPs spent on SMS in a window, for the platform. */
   async usageSummary(opts: { tenantId?: string; from?: Date; to?: Date } = {}) {
     return this.db.asSystem(async (tx) => {
-      const filters = [eq(tenantMessageLedger.direction, 'debit')];
+      const filters = [eq(tenantMessageLedger.direction, 'debit'), ne(tenantMessageLedger.reason, 'conversion')];
       if (opts.tenantId) filters.push(eq(tenantMessageLedger.tenantId, opts.tenantId));
       if (opts.from) filters.push(gte(tenantMessageLedger.createdAt, opts.from));
       if (opts.to) filters.push(lte(tenantMessageLedger.createdAt, opts.to));
@@ -497,91 +462,13 @@ export class MessagingCreditsService {
     });
   }
 
-  async requestRecharge(
-    tenantId: string,
-    input: { segmentsRequested?: number; note?: string; staffName?: string },
-  ) {
-    const bal = await this.getBalance(tenantId);
-    const [tenant] = await this.db.asSystem((tx) =>
-      tx.select({ name: tenants.name, ownerEmail: tenants.ownerEmail, ownerName: tenants.ownerName }).from(tenants).where(eq(tenants.id, tenantId)).limit(1),
-    );
-    const segs = input.segmentsRequested ?? Math.max(bal.lowThreshold * 2, 500);
-    const kes = segs * bal.priceKesPerSegment;
-    const subject = `[NetPort] SMS credit recharge request — ${tenant?.name ?? tenantId}`;
-    const text = [
-      `ISP: ${tenant?.name ?? tenantId}`,
-      `Requested by: ${input.staffName ?? 'admin'}`,
-      `Current balance: ${bal.balanceSegments} segments`,
-      `Requested: ${segs} segments (~KES ${kes})`,
-      input.note ? `Note: ${input.note}` : null,
-      '',
-      'Pay from Admin → Billing (platform Till/bank claim or STK), or ask NetPort to grant credits.',
-    ]
-      .filter(Boolean)
-      .join('\n');
-
-    const recipients = [...env.ALERT_EMAIL_TO, tenant?.ownerEmail].filter(Boolean);
-    // Prefer platform ops inbox; always keep owner in the loop via copy.
-    for (const to of recipients.length ? [...new Set(recipients)] : tenant?.ownerEmail ? [tenant.ownerEmail] : []) {
-      await this.email.send({ to, subject, text }).catch((err) => this.logger.error({ err, to }, 'Recharge request email failed'));
-    }
-    return {
-      ok: true,
-      balanceSegments: bal.balanceSegments,
-      segmentsRequested: segs,
-      estimatedKes: kes,
-      priceKesPerSegment: bal.priceKesPerSegment,
-      message: 'Recharge request recorded. Prefer Admin → Billing to pay the platform Till, or wait for a manual credit.',
-    };
+  /** Only when this charge took the balance into a stage they were not told about yet. */
+  private async warnIfLower(row: BalanceRow) {
+    if (stageOf(row.balanceCents, row) > row.warnedStage) await this.checkWarnings(row.tenantId);
   }
 
-  /** @deprecated Prefer /saas-billing/sms-credits/stk — kept for older platform UI stubs. */
-  async mpesaTopupStub(tenantId: string, segments: number) {
-    const bal = await this.getBalance(tenantId);
-    const kes = segments * bal.priceKesPerSegment;
-    return {
-      status: 'use_saas_billing' as const,
-      message: 'Use Admin → Billing → Buy SMS credits (claim or STK to the platform Till).',
-      tenantId,
-      segments,
-      estimatedKes: kes,
-      priceKesPerSegment: bal.priceKesPerSegment,
-    };
-  }
-
-  private async maybeLowBalanceAlert(
-    tenantId: string,
-    balanceAfter: number,
-    lowThreshold: number,
-    lowAlertSentAt: Date | null,
-  ) {
-    if (balanceAfter > lowThreshold) return;
-    if (lowAlertSentAt && Date.now() - lowAlertSentAt.getTime() < LOW_ALERT_COOLDOWN_MS) return;
-
-    await this.db.asSystem((tx) =>
-      tx
-        .update(tenantMessageBalances)
-        .set({ lowAlertSentAt: new Date() })
-        .where(eq(tenantMessageBalances.tenantId, tenantId)),
-    );
-
-    try {
-      const { AlertsService } = await import('../alerts/alerts.service');
-      const alerts = this.moduleRef.get(AlertsService, { strict: false });
-      await alerts.notifyLowSmsBalance(tenantId, balanceAfter, lowThreshold);
-    } catch (err) {
-      this.logger.warn({ err }, 'Alerts module low-SMS notify failed');
-    }
-
-    // Always notify the ISP owner (alerts module targets ALERT_EMAIL_TO / ops).
-    const [tenant] = await this.db.asSystem((tx) =>
-      tx.select({ name: tenants.name, ownerEmail: tenants.ownerEmail }).from(tenants).where(eq(tenants.id, tenantId)).limit(1),
-    );
-    if (!tenant?.ownerEmail) return;
-    const subject = `[NetPort] Low SMS credits — ${tenant.name}`;
-    const text = `Your SMS credit balance is ${balanceAfter} segments (threshold ${lowThreshold}).\n\nTop up from Settings → Business settings → Messages, or ask NetPort support to credit your wallet.\n\n${env.PUBLIC_APP_URL}/admin/settings?tab=messages`;
-    await this.email.send({ to: tenant.ownerEmail, subject, text }).catch((err) =>
-      this.logger.error({ err, to: tenant.ownerEmail }, 'Low-balance owner email failed'),
-    );
+  private async checkWarnings(tenantId: string) {
+    const { WalletWarningsService } = await import('./wallet-warnings.service');
+    await this.moduleRef.get(WalletWarningsService, { strict: false }).check(tenantId);
   }
 }

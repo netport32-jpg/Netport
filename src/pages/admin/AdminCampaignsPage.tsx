@@ -434,7 +434,7 @@ function CreateCampaignDialog({
             <div className="flex items-center justify-between gap-3">
               <div>
                 <p className="text-sm font-semibold">Conditional offer</p>
-                <p className="text-xs text-muted-foreground">e.g. pay before due → +5 days or KES 400 off</p>
+                <p className="text-xs text-muted-foreground">e.g. pay before due → +5 days or KES 400 off. Customers who agreed to offers are told once, and get at most one offer a day.</p>
               </div>
               <Switch checked={enableOffer} onCheckedChange={(v) => form.setValue("enableOffer", v, { shouldDirty: true })} />
             </div>

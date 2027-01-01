@@ -5,8 +5,10 @@ import { customers, platformUsers, resellers, sessions, staffRoleAssignments, st
 import type { Principal } from '../common/principal';
 import { unauthorized, forbidden } from '../common/errors';
 import { supportPermissions } from '../support-access/support-access.rules';
+import { signInAccess } from './pay-only.rules';
 import type { AccessClaims } from './tokens';
 import { withImpliedPermissions } from '../common/permissions';
+import { whyOver } from '../config/session-limits';
 
 /** Resolves a verified access token into a live principal, re-checking status and revocation in the DB. */
 @Injectable()
@@ -42,11 +44,12 @@ export class PrincipalLoader {
 
   private async liveSession(tx: Tx, claims: AccessClaims) {
     const [s] = await tx
-      .select({ id: sessions.id, revokedAt: sessions.revokedAt, expiresAt: sessions.expiresAt, stepUpAt: sessions.stepUpAt, supportGrantId: sessions.supportGrantId, lastUsedAt: sessions.lastUsedAt })
+      .select({ id: sessions.id, revokedAt: sessions.revokedAt, expiresAt: sessions.expiresAt, stepUpAt: sessions.stepUpAt, supportGrantId: sessions.supportGrantId, lastUsedAt: sessions.lastUsedAt, principalType: sessions.principalType, signedInAt: sessions.signedInAt, lastActivityAt: sessions.lastActivityAt, at: sql<Date>`now()`.mapWith((v: string | Date) => new Date(v)) })
       .from(sessions)
       .where(and(eq(sessions.id, claims.sid), eq(sessions.principalId, claims.sub)))
       .limit(1);
-    if (!s || s.revokedAt || s.expiresAt < new Date()) throw unauthorized('Session revoked', 'SESSION_REVOKED');
+    // The same answer for a sign-in that ran out: the browser then asks to renew, and hears why it may not.
+    if (!s || s.revokedAt || s.expiresAt < new Date() || whyOver(s, s.at)) throw unauthorized('Session revoked', 'SESSION_REVOKED');
     return s;
   }
 
@@ -78,7 +81,7 @@ export class PrincipalLoader {
       const s = await this.liveSession(tx, claims);
       firstUse.yes = !s.lastUsedAt;
       const [tenant] = await tx
-        .select({ status: tenants.status, deletedAt: tenants.deletedAt })
+        .select({ status: tenants.status, deletedAt: tenants.deletedAt, closedAt: tenants.closedAt })
         .from(tenants)
         .where(eq(tenants.id, tenantId))
         .limit(1);
@@ -115,11 +118,13 @@ export class PrincipalLoader {
           permissions: withImpliedPermissions(rows.map((r) => r.code)),
           stepUpAt: s.stepUpAt,
           tenantStatus: tenant.status,
+          tenantClosed: !!tenant.closedAt,
         };
       }
 
       // Subscribers and resellers hard-blocked when ISP SaaS is suspended / purge scheduled.
       if (tenant.status === 'suspended' || tenant.status === 'purge_scheduled') {
+        if (tenant.closedAt) throw forbidden('This provider no longer uses NetPort. Contact your provider about your internet and payments.', 'TENANT_CLOSED');
         throw forbidden(
           'This ISP has paused service. Contact your provider — their NetPort workspace is suspended for unpaid platform fees.',
           'TENANT_SUSPENDED',
@@ -142,6 +147,9 @@ export class PrincipalLoader {
         .where(and(eq(customers.id, claims.sub), eq(customers.tenantId, tenantId), isNull(customers.deletedAt)))
         .limit(1);
       if (!c) throw unauthorized('Account not found', 'ACCOUNT_DISABLED');
+      const access = signInAccess(c);
+      // The browser then asks to renew, which ends the sign-in and says why.
+      if (access === 'blocked') throw unauthorized('Session revoked', 'SESSION_REVOKED');
       return {
         type: 'subscriber',
         id: c.id,
@@ -150,6 +158,7 @@ export class PrincipalLoader {
         name: c.fullName,
         accountNumber: c.accountNumber,
         mustChangePassword: c.mustChangePassword,
+        payOnly: access === 'pay_only',
         tenantStatus: tenant.status,
       };
     });

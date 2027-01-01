@@ -16,6 +16,8 @@ describe('Plan changes (upgrade now, downgrade at period end)', () => {
   beforeAll(async () => {
     ctx = await createTestContext();
     t = await setupTenant(ctx, { planPrice: 1500 });
+    // Many customers get credit in one day here; the daily staff limit has its own tests.
+    await ctx.http().put('/approvals/credit-limit').set(auth(t.ownerToken)).send({ limitKes: 1_000_000 }).expect(200);
     basicId = t.planId;
     await ctx.http().patch(`/plans/${basicId}`).set(auth(t.ownerToken)).send({ serviceProfile: 'basic-10m' }).expect(200);
     const pro = await ctx

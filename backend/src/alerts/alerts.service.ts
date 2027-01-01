@@ -208,11 +208,11 @@ export class AlertsService {
     });
   }
 
-  /** Call when Africa's Talking balance or prepaid SMS credits are low. The caller limits how often. */
+  /** Call when an ISP's message balance, or what NetPort has left at its SMS providers, is low. The caller limits how often. */
   async noteSmsCreditLow(detail: string, tenantId?: string | null): Promise<void> {
     await this.notify({
       kind: 'sms.credit_low',
-      title: 'SMS credit / AT balance low',
+      title: 'Message balance low',
       body: detail,
       severity: 'warning',
       tenantId,
@@ -221,9 +221,9 @@ export class AlertsService {
   }
 
   /** Hook used by MessagingCreditsService when prepaid balance crosses the low threshold. */
-  async notifyLowSmsBalance(tenantId: string, balanceAfter: number, lowThreshold: number): Promise<void> {
+  async notifyLowSmsBalance(tenantId: string, balance: string, level: string): Promise<void> {
     await this.noteSmsCreditLow(
-      `Tenant ${tenantId} SMS credit balance is ${balanceAfter} segments (threshold ${lowThreshold}).`,
+      `The message balance of ISP ${tenantId} is ${balance} (warning level ${level}).`,
       tenantId,
     );
   }

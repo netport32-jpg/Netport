@@ -53,6 +53,12 @@ export function defaultPublicMessage(i: { place: string | null; startedAt: Date;
   return `We know about a problem affecting internet${where} since ${time(i.startedAt)}. Our technicians are working on it.${eta} We'll message you when it's fixed.`;
 }
 
+/** Words for a new expected time, added to the ISP's own text (the standard text already has it). */
+export function newTimeWords(eta: Date, now = new Date()): string {
+  const day = (d: Date) => d.toLocaleDateString('en-KE', { timeZone: 'Africa/Nairobi', day: 'numeric', month: 'short' });
+  return ` We now expect it fixed by ${time(eta)}${day(eta) === day(now) ? '' : ` on ${day(eta)}`}.`;
+}
+
 export function resolvedMessage(i: { startedAt: Date; resolvedAt: Date }): string {
   const mins = Math.max(1, Math.round((i.resolvedAt.getTime() - i.startedAt.getTime()) / 60_000));
   const took = mins >= 90 ? `${Math.round(mins / 60)} hours` : `${mins} minutes`;

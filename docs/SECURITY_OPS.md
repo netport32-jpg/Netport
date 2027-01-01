@@ -27,7 +27,7 @@ Set `ALERT_EMAIL_TO` (comma-separated) to your ops inbox. Uses platform SMTP (`E
 | --- | --- |
 | `noteSecurityEvent` | Signs of an attack among the `security.*` audit writes; emails on burst (`ALERT_SECURITY_BURST_THRESHOLD` in `ALERT_SECURITY_BURST_WINDOW_SECONDS`) |
 | `noteStkFailure` | STK push/query failures; emails on spike (`ALERT_STK_FAILURE_*`) |
-| `noteSmsCreditLow` | Call when AT balance / prepaid SMS credits are low (billing agent hook) |
+| `noteSmsCreditLow` | Call when AT balance / an ISP's message balance is low (billing agent hook) |
 | `notify` | Generic alert for anything else |
 
 One fault is told once, then once more when it is over; an urgent one goes to a second person when nobody confirms it. Without `ALERT_EMAIL_TO` and `ALERT_SMS_TO`, alerts are only logged. Who is told, the full list and how to test it: [ALERTS.md](./ALERTS.md).

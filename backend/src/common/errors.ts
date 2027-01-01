@@ -19,7 +19,7 @@ export const forbidden = (message = 'You do not have access to this resource', c
   new AppError(HttpStatus.FORBIDDEN, code, message);
 export const notFound = (what = 'Resource', code = 'NOT_FOUND') =>
   new AppError(HttpStatus.NOT_FOUND, code, `${what} not found`);
-export const conflict = (code: string, message: string) => new AppError(HttpStatus.CONFLICT, code, message);
+export const conflict = (code: string, message: string, details?: Record<string, unknown>) => new AppError(HttpStatus.CONFLICT, code, message, details);
 /** A single-use or time-limited link that can no longer be used. */
 export const gone = (message: string, code = 'GONE') => new AppError(HttpStatus.GONE, code, message);
 export const tooMany = (message: string, retryAfterSeconds?: number) =>

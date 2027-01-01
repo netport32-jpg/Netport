@@ -1,10 +1,11 @@
-import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Put, Query } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { z } from 'zod';
-import { CurrentStaff, RequirePermissions, RequireStepUp } from '../../common/decorators';
+import { CurrentStaff, RequireAnyPermission, RequirePermissions, RequireStepUp } from '../../common/decorators';
 import type { StaffPrincipal } from '../../common/principal';
 import { zBody } from '../../common/zod.pipe';
 import { CustomerControlService } from './customer-control.service';
+import { CreditService } from './credit.service';
 import { MAX_EXTEND_DAYS } from './extensions';
 
 const reason = z.enum(['goodwill', 'outage', 'promo', 'correction']);
@@ -46,12 +47,16 @@ const timelineQuery = z
       .optional(),
   })
   .strict();
+const creditLimitSchema = z.object({ limitKes: z.number().int().min(0).max(1_000_000) }).strict();
 const approvalsQuery = z.object({ status: z.enum(['requested', 'all']).default('requested') }).strict();
 
 /** Customer control (MASTER_PLAN §23). */
 @Controller()
 export class CustomerControlController {
-  constructor(private readonly control: CustomerControlService) {}
+  constructor(
+    private readonly control: CustomerControlService,
+    private readonly credits: CreditService,
+  ) {}
 
   @RequirePermissions('customers.extend')
   @Throttle({ default: { limit: 30, ttl: 60_000 } })
@@ -62,27 +67,43 @@ export class CustomerControlController {
     return this.control.extend(s, id, { input, reason: b.reason, note: b.note });
   }
 
-  @RequirePermissions('customers.extend')
+  /** Extra time (customers.extend) and credit (payments.approve): each person sees what they may decide. */
+  @RequireAnyPermission('customers.extend', 'payments.approve')
   @Get('approvals')
-  async approvals(@Query(zBody(approvalsQuery)) q: z.infer<typeof approvalsQuery>) {
-    return { data: await this.control.listApprovals(q.status) };
+  async approvals(@CurrentStaff() s: StaffPrincipal, @Query(zBody(approvalsQuery)) q: z.infer<typeof approvalsQuery>) {
+    return { data: await this.control.listApprovals(s, q.status) };
   }
 
-  @RequirePermissions('customers.extend')
+  /** How much credit one person may give or take by hand per day, and how much I did today. */
+  @RequirePermissions('payments.approve')
+  @Get('approvals/credit-limit')
+  creditLimit(@CurrentStaff() s: StaffPrincipal) {
+    return this.credits.limits(s);
+  }
+
+  /** Owner only, after confirming it is them. */
+  @RequirePermissions('payments.approve')
+  @RequireStepUp()
+  @Put('approvals/credit-limit')
+  setCreditLimit(@CurrentStaff() s: StaffPrincipal, @Body(zBody(creditLimitSchema)) b: z.infer<typeof creditLimitSchema>) {
+    return this.credits.setLimit(s, b.limitKes);
+  }
+
+  @RequireAnyPermission('customers.extend', 'payments.approve')
   @Post('approvals/:id/approve')
   @HttpCode(200)
   approve(@CurrentStaff() s: StaffPrincipal, @Param('id', ParseUUIDPipe) id: string, @Body(zBody(decisionSchema)) b: z.infer<typeof decisionSchema>) {
     return this.control.decide(s, id, true, b.note);
   }
 
-  @RequirePermissions('customers.extend')
+  @RequireAnyPermission('customers.extend', 'payments.approve')
   @Post('approvals/:id/reject')
   @HttpCode(200)
   reject(@CurrentStaff() s: StaffPrincipal, @Param('id', ParseUUIDPipe) id: string, @Body(zBody(decisionSchema)) b: z.infer<typeof decisionSchema>) {
     return this.control.decide(s, id, false, b.note);
   }
 
-  @RequirePermissions('customers.extend')
+  @RequireAnyPermission('customers.extend', 'payments.approve')
   @Post('approvals/:id/cancel')
   @HttpCode(200)
   cancel(@CurrentStaff() s: StaffPrincipal, @Param('id', ParseUUIDPipe) id: string) {

@@ -45,14 +45,39 @@ export interface SettlementResult {
   balanceAfter: number;
 }
 
+/** What a customer still has to pay, after their credit. The one figure every screen and message uses. */
+export interface LeftToPay {
+  amount: number;
+  /** Full price of what it is for: the package, plus debts that are settled before it. */
+  price: number;
+  /** Credit already put towards it; below zero when they owe. */
+  credit: number;
+  /** The package it buys; null when only an older debt is left. */
+  planId: string | null;
+  planName: string | null;
+  /** False while the service they have is still running and nothing is asked for yet. */
+  dueNow: boolean;
+}
+
 const DAY = 86_400_000;
+
+/** These prices hold only while the period they were worked out for is still running. */
+export const PRICED_FOR_TIME_LEFT: (string | null)[] = ['upgrade_now', 'restart_now'];
+
+/** Paid time left, counting the frozen days of a pause. */
+function hasTimeLeft(sub: SubscriptionRow, now: Date): boolean {
+  if (!sub.expiresAt) return false;
+  if (sub.status === 'paused') return !sub.pausedAt || resumedExpiry(sub.expiresAt, sub.pausedAt, now) > now;
+  return (sub.status === 'active' || sub.status === 'suspended') && sub.expiresAt > now;
+}
 
 /**
  * Money rules (owner decision 3):
  *  - every confirmed payment is posted to the customer's credit ledger;
  *  - money goes to debts without a package first, then the oldest invoice, then the next period
  *    of a customer who is offline; the rest stays as credit;
- *  - an open invoice is settled only when the balance covers it in full;
+ *  - an open invoice is settled only when the balance covers it in full: less than the price never
+ *    buys less time, and a price worked out for time that is over is replaced by the full price;
  *  - settling an invoice is the only thing that extends service;
  *  - partial payments and overpayments remain as credit.
  * All methods take the caller's transaction so ledger writes are atomic with payment state.
@@ -106,18 +131,81 @@ export class BillingService {
   }
 
   /**
+   * What is left to pay, after credit, for the customer to have their package: what `settle` needs
+   * before it starts or renews the service. Reads only. Null when they have no package and owe nothing.
+   */
+  async leftToPay(tx: Tx, customerId: string, now = new Date()): Promise<LeftToPay | null> {
+    const [open, credit, [row]] = await Promise.all([
+      this.openInvoices(tx, customerId),
+      this.balance(tx, customerId),
+      tx.select({ sub: subscriptions, plan: plans }).from(subscriptions).innerJoin(plans, eq(plans.id, subscriptions.planId)).where(eq(subscriptions.customerId, customerId)),
+    ]);
+    const debts = open.filter((i) => !i.planId).reduce((s, i) => s + i.amount, 0);
+    const figure = (plan: { id: string; name: string } | null, price: number, dueNow: boolean): LeftToPay => ({
+      amount: Math.max(0, price - credit),
+      price,
+      credit,
+      planId: plan?.id ?? null,
+      planName: plan?.name ?? null,
+      dueNow,
+    });
+
+    const inv = open.find((i) => i.planId);
+    if (inv) {
+      const [plan] = await tx.select().from(plans).where(eq(plans.id, inv.planId!));
+      if (!row || !(await this.isLapsedPrice(tx, inv, row.sub, now))) return figure(plan, debts + inv.amount, true);
+      const fresh = await this.stillSold(tx, row.sub, inv.planId!);
+      if (fresh) return figure(fresh, debts + (await this.priceFor(tx, { tenantId: inv.tenantId, customerId, sub: row.sub, plan: fresh })).amount, true);
+      // That package is gone, so the invoice asks for nothing any more: their usual one is next.
+    }
+    if (!row) return debts > 0 ? figure(null, debts, true) : null;
+    const running = hasTimeLeft(row.sub, now);
+    if (running && credit < debts) return figure(null, debts, true);
+    const booked = await this.bookedChange(tx, row.sub.id);
+    const [next] = booked ? await tx.select().from(plans).where(eq(plans.id, booked.toPlanId)) : [row.plan];
+    return figure(next, debts + next.price, !running);
+  }
+
+  /** What is left to pay for the package the customer is choosing: what the payment prompt asks for. */
+  async leftForPlan(tx: Tx, input: { tenantId: string; customerId: string; plan: PlanRow; voucherCode?: string }): Promise<LeftToPay & { discount: number; amountOutside: number }> {
+    const [[sub], open, credit] = await Promise.all([
+      tx.select().from(subscriptions).where(eq(subscriptions.customerId, input.customerId)),
+      this.openInvoices(tx, input.customerId),
+      this.balance(tx, input.customerId),
+    ]);
+    const p = await this.priceFor(tx, { ...input, sub: sub ?? null });
+    const same = input.voucherCode ? undefined : this.sameInvoice(open, input.plan.id, p.change);
+    const packagePrice = same?.amount ?? p.amount;
+    const debts = open.filter((i) => !i.planId).reduce((s, i) => s + i.amount, 0);
+    const price = packagePrice + debts;
+    // Paid at the Paybill or bank, no invoice carries a new voucher or offer: that takes the usual price.
+    const outside = (this.sameInvoice(open, input.plan.id, p.change)?.amount ?? p.change.amount) + debts;
+    return { amount: Math.max(0, price - credit), price, credit, planId: input.plan.id, planName: input.plan.name, dueNow: true, discount: p.change.amount - packagePrice, amountOutside: Math.max(0, outside - credit) };
+  }
+
+  /** Priced for time left that has since run out, so the price no longer holds. */
+  private async isLapsedPrice(tx: Tx, inv: InvoiceRow, known: SubscriptionRow | null, now: Date): Promise<boolean> {
+    if (!PRICED_FOR_TIME_LEFT.includes(inv.changeMode) || inv.status !== 'open' || !inv.planId || !inv.subscriptionId) return false;
+    const sub = known ?? (await tx.select().from(subscriptions).where(eq(subscriptions.id, inv.subscriptionId)))[0];
+    return !!sub && !hasTimeLeft(sub, now);
+  }
+
+  /** The package, unless it can no longer be bought or another one is booked. */
+  private async stillSold(tx: Tx, sub: Pick<SubscriptionRow, 'id'>, planId: string): Promise<PlanRow | null> {
+    const [plan] = await tx.select().from(plans).where(and(eq(plans.id, planId), isNull(plans.deletedAt), eq(plans.isActive, true)));
+    const booked = await this.bookedChange(tx, sub.id);
+    return !plan || (booked && booked.toPlanId !== plan.id) ? null : plan;
+  }
+
+  /**
    * An upgrade invoice asks only for the price difference until the period ends. Once that period
    * is over there is nothing left to upgrade, so it is replaced by the package at its full price.
    * Null when it still holds, or when the package can no longer be bought.
    */
   async repriceLapsedUpgrade(tx: Tx, inv: InvoiceRow, now = new Date()): Promise<InvoiceRow | null> {
-    if (inv.changeMode !== 'upgrade_now' || inv.status !== 'open' || !inv.planId || !inv.subscriptionId) return null;
-    const [sub] = await tx.select().from(subscriptions).where(eq(subscriptions.id, inv.subscriptionId));
-    if (!sub || sub.status === 'paused' || (sub.expiresAt && sub.expiresAt > now)) return null;
-    const [plan] = await tx.select({ id: plans.id }).from(plans).where(and(eq(plans.id, inv.planId), isNull(plans.deletedAt), eq(plans.isActive, true)));
-    const booked = await this.bookedChange(tx, sub.id);
-    if (!plan || (booked && booked.toPlanId !== plan.id)) return null;
-    return this.ensureInvoiceForPlan(tx, { tenantId: inv.tenantId, customerId: inv.customerId, planId: plan.id });
+    if (!(await this.isLapsedPrice(tx, inv, null, now))) return null;
+    const plan = await this.stillSold(tx, { id: inv.subscriptionId! }, inv.planId!);
+    return plan && this.ensureInvoiceForPlan(tx, { tenantId: inv.tenantId, customerId: inv.customerId, planId: plan.id });
   }
 
   async nextInvoiceNumber(tx: Tx, tenantId: string): Promise<string> {
@@ -219,34 +307,10 @@ export class BillingService {
       .where(and(eq(plans.id, input.planId), isNull(plans.deletedAt), eq(plans.isActive, true)));
     if (!plan) throw notFound('Plan', 'PLAN_NOT_FOUND');
     const sub = await this.ensureSubscription(tx, input.tenantId, input.customerId, plan.id);
-    const change = await this.quoteChange(tx, sub, plan);
     const open = await this.openInvoices(tx, input.customerId);
-    // Reuse the open invoice only while its price still holds (proration changes with time).
-    const samePlan = open.find(
-      (i) => i.planId === plan.id && i.kind !== 'manual' && i.changeMode === change.mode && i.subtotal === change.subtotal && i.prorationCredit === change.credit,
-    );
+    const { change, quote, offer, merged, amount: finalAmount } = await this.priceFor(tx, { ...input, sub, plan, lock: true });
+    const samePlan = this.sameInvoice(open, plan.id, change);
     if (samePlan && !input.voucherCode) return samePlan;
-
-    // Vouchers and offers apply to what is actually owed after any unused-value credit.
-    const subtotal = change.amount;
-    let quote: VoucherQuote = { original: subtotal, discount: 0, final: subtotal, voucherId: null };
-    if (input.voucherCode) {
-      const q = await this.quoteVoucherFor(tx, {
-        tenantId: input.tenantId,
-        customerId: input.customerId,
-        planId: plan.id,
-        price: subtotal,
-        code: input.voucherCode,
-        lock: true,
-      });
-      if (!q.ok) throw badRequest('VOUCHER_INVALID', q.error);
-      quote = q.quote;
-    }
-
-    // Campaign offers (money off / bonus days) apply to whole periods, never to a prorated top-up.
-    const offer = change.mode === 'upgrade_now' ? null : await this.eligibleOffer(tx, input.tenantId, input.customerId, subtotal);
-    const merged = mergeOfferWithVoucher(subtotal, quote.discount, offer);
-    const finalAmount = Math.max(0, subtotal - merged.discount);
 
     for (const inv of open.filter((i) => i.planId && i.kind !== 'manual')) {
       await this.voidInvoice(tx, inv.id);
@@ -307,6 +371,29 @@ export class BillingService {
       inv.voucherRedemptionId = red.id;
     }
     return inv;
+  }
+
+  /** Reuse the open invoice only while its price still holds (proration changes with time). */
+  private sameInvoice(open: InvoiceRow[], planId: string, change: PlanChangeQuote): InvoiceRow | undefined {
+    return open.find((i) => i.planId === planId && i.kind !== 'manual' && i.changeMode === change.mode && i.subtotal === change.subtotal && i.prorationCredit === change.credit);
+  }
+
+  /** The price of `plan` for this customer now, after any voucher and offer. */
+  private async priceFor(tx: Tx, input: { tenantId: string; customerId: string; sub: SubscriptionRow | null; plan: PlanRow; voucherCode?: string; lock?: boolean }) {
+    const { sub, plan } = input;
+    const change = sub ? await this.quoteChange(tx, sub, plan) : quotePlanChange({ current: null, target: pricedPlan(plan), expiresAt: null, live: false });
+    // Vouchers and offers apply to what is actually owed after any unused-value credit.
+    const subtotal = change.amount;
+    let quote: VoucherQuote = { original: subtotal, discount: 0, final: subtotal, voucherId: null };
+    if (input.voucherCode) {
+      const q = await this.quoteVoucherFor(tx, { tenantId: input.tenantId, customerId: input.customerId, planId: plan.id, price: subtotal, code: input.voucherCode, lock: input.lock });
+      if (!q.ok) throw badRequest('VOUCHER_INVALID', q.error);
+      quote = q.quote;
+    }
+    // Campaign offers (money off / bonus days) apply to whole periods, never to a prorated top-up.
+    const offer = change.mode === 'upgrade_now' ? null : await this.eligibleOffer(tx, input.tenantId, input.customerId, subtotal);
+    const merged = mergeOfferWithVoucher(subtotal, quote.discount, offer);
+    return { change, quote, offer, merged, amount: Math.max(0, subtotal - merged.discount) };
   }
 
   /**
@@ -461,10 +548,19 @@ export class BillingService {
   /** Pays one invoice from the balance and applies what it buys. False when the balance is too low. */
   private async payInvoice(tx: Tx, open: InvoiceRow, result: SettlementResult): Promise<boolean> {
     let inv = open;
-    if (inv.changeMode === 'upgrade_now') {
-      // Enough for the whole package: buy that. Otherwise the difference still buys what it is worth.
-      const [plan] = await tx.select({ price: plans.price }).from(plans).where(eq(plans.id, inv.planId!));
-      if (plan && result.balanceAfter >= plan.price) inv = (await this.repriceLapsedUpgrade(tx, inv)) ?? inv;
+    const now = new Date();
+    if (PRICED_FOR_TIME_LEFT.includes(inv.changeMode)) {
+      // Locked, and judged by one clock, so the time cannot run out between this check and the change.
+      await tx.select({ id: subscriptions.id }).from(subscriptions).where(eq(subscriptions.id, inv.subscriptionId!)).for('update');
+      if (await this.isLapsedPrice(tx, inv, null, now)) {
+        // The difference alone never buys a period: the money waits as credit towards the full price.
+        const full = await this.repriceLapsedUpgrade(tx, inv, now);
+        if (!full) {
+          await this.voidInvoice(tx, inv.id);
+          return true;
+        }
+        inv = full;
+      }
     }
     if (result.balanceAfter < inv.amount) return false;
     const [paid] = await tx
@@ -489,7 +585,7 @@ export class BillingService {
       await tx.update(voucherRedemptions).set({ status: 'applied' }).where(eq(voucherRedemptions.id, inv.voucherRedemptionId));
     }
     if (inv.planId && inv.subscriptionId) {
-      const restored = await this.extendSubscription(tx, paid);
+      const restored = await this.extendSubscription(tx, paid, now);
       result.extended = true;
       result.restoredAccess ||= restored;
     }
@@ -535,10 +631,9 @@ export class BillingService {
    * Modes (billing/plan-change.ts). Legacy invoices (no change_mode) behave as start_now when
    * lapsed and renewal when live. Every plan switch is recorded in subscription_changes.
    */
-  private async extendSubscription(tx: Tx, inv: InvoiceRow): Promise<boolean> {
+  private async extendSubscription(tx: Tx, inv: InvoiceRow, now: Date): Promise<boolean> {
     const [locked] = await tx.select().from(subscriptions).where(eq(subscriptions.id, inv.subscriptionId!)).for('update');
     if (!locked) return false;
-    const now = new Date();
     // Paying during a pause ends it: the frozen days come back first, then the renewal adds on.
     let sub = locked;
     if (locked.status === 'paused' && locked.pausedAt && locked.expiresAt) {
@@ -598,8 +693,7 @@ export class BillingService {
         .update(subscriptionChanges)
         .set({ status: 'cancelled', cancelledAt: now, note: 'Superseded: service restarted on a new purchase' })
         .where(and(eq(subscriptionChanges.subscriptionId, sub.id), eq(subscriptionChanges.status, 'scheduled')));
-      const expiresAt = mode === 'upgrade_now' ? await this.timeWorth(tx, targetPlanId, inv.subtotal, now) : addInvoicePeriod(now, inv);
-      await tx.update(subscriptions).set({ ...base, planId: targetPlanId, expiresAt }).where(eq(subscriptions.id, sub.id));
+      await tx.update(subscriptions).set({ ...base, planId: targetPlanId, expiresAt: addInvoicePeriod(now, inv) }).where(eq(subscriptions.id, sub.id));
       profileChanged = targetPlanId !== sub.planId;
     }
     if (profileChanged && sub.expiresAt) await record(mode, 'applied', now);
@@ -614,13 +708,6 @@ export class BillingService {
       return true;
     }
     return false;
-  }
-
-  /** End of the part of a period that `amount` pays for at the package's price, from `from`. */
-  private async timeWorth(tx: Tx, planId: string, amount: number, from: Date): Promise<Date> {
-    const [plan] = await tx.select().from(plans).where(eq(plans.id, planId));
-    const full = addValidity(from, validityOf(plan)).getTime() - from.getTime();
-    return new Date(from.getTime() + (plan.price > 0 ? Math.floor(full * Math.min(1, amount / plan.price)) : full));
   }
 
   /** Switches a booked change whose period has started. Idempotent; safe to run every tick. */

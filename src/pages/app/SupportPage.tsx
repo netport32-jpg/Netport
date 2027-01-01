@@ -1,5 +1,5 @@
 import { RateStaffCard } from "@/components/customer/RateStaffCard";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -27,6 +27,7 @@ import {
 import { relativeTime } from "@/lib/format";
 import { toast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
+import { useAuth } from "@/stores/auth";
 import type { TicketTemplateField } from "@/lib/advanced-types";
 import type { Ticket } from "@/lib/types";
 
@@ -35,7 +36,10 @@ type Step = "list" | "categories" | "form" | "detail";
 export default function SupportPage() {
   const qc = useQueryClient();
   const { branding } = useBranding();
-  const [step, setStep] = useState<Step>("list");
+  const payOnly = useAuth((s) => s.session?.payOnly);
+  // From "Why am I offline?": what the check found goes along with the request.
+  const finding = (useLocation().state as { finding?: string } | null)?.finding ?? "";
+  const [step, setStep] = useState<Step>(finding ? "categories" : "list");
   const [category, setCategory] = useState<PortalTicketCategory | null>(null);
   const [data, setData] = useState<Record<string, string>>({});
   const [extraDesc, setExtraDesc] = useState("");
@@ -195,7 +199,7 @@ export default function SupportPage() {
             </div>
           </section>
 
-          <RateStaffCard />
+          {!payOnly && <RateStaffCard />}
 
           <section className="rounded-xl border border-border bg-card shadow-xs">
             <div className="border-b border-border px-5 py-4">
@@ -280,7 +284,7 @@ export default function SupportPage() {
                   <button
                     key={c.id}
                     type="button"
-                    onClick={() => { setCategory(c); setData({}); setExtraDesc(""); setStep("form"); }}
+                    onClick={() => { setCategory(c); setData(finding && !c.template?.fields?.length ? { description: finding } : {}); setExtraDesc(c.template?.fields?.length ? finding : ""); setStep("form"); }}
                     className="flex min-h-[72px] items-start gap-3 rounded-xl border border-border bg-card p-4 text-left transition-colors hover:border-primary/40 hover:bg-primary-soft/30"
                   >
                     <span

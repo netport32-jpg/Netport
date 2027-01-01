@@ -4,7 +4,7 @@ import { notFound, unprocessable } from '../common/errors';
 import { offsetOf, paged, type PageQuery } from '../common/pagination';
 import { env } from '../config/env';
 import { DatabaseService, type Tx } from '../database/database.service';
-import { customers, customerUsageMonthly, nasDevices, payments, plans, radiusSessions, sites, subscriptions, tenantBranding, tenants } from '../database/schema';
+import { customerCredits, customers, customerUsageMonthly, invoices, nasDevices, payments, plans, radiusSessions, sites, subscriptions, tenantBranding, tenants, type CreditKind } from '../database/schema';
 import { incomeAmount, paymentHolder } from '../payments/income';
 import { disconnectReason } from './disconnect-reasons';
 import { renderReceiptPdf, renderStatementPdf, type StatementData } from './documents';
@@ -277,8 +277,23 @@ export class UsageService {
           ),
         )
         .orderBy(asc(sql`coalesce(${payments.paidAt}, ${payments.createdAt})`));
+      // Everything that changed the account: money in, packages paid, refunds, credit. It adds up to the balance.
+      const [[before], lines] = [
+        await tx.select({ n: sql<number>`coalesce(sum(${customerCredits.amount}), 0)::int` }).from(customerCredits).where(and(eq(customerCredits.customerId, customerId), lt(customerCredits.createdAt, from))),
+        await tx
+          .select({ at: customerCredits.createdAt, amount: customerCredits.amount, kind: customerCredits.kind, invoice: invoices.number, what: invoices.description, code: payments.providerReceipt, holder: sql<string | null>`${paymentHolder('payments')}` })
+          .from(customerCredits)
+          .leftJoin(invoices, eq(invoices.id, customerCredits.invoiceId))
+          .leftJoin(payments, eq(payments.id, customerCredits.paymentId))
+          .where(and(eq(customerCredits.customerId, customerId), gte(customerCredits.createdAt, from), lt(customerCredits.createdAt, to)))
+          // A payment and the package it paid for are saved at the same moment: money in comes first.
+          .orderBy(asc(customerCredits.createdAt), desc(customerCredits.amount), asc(customerCredits.id)),
+      ];
+      let balance = before.n;
       return {
         ...(await this.header(tx, tenantId)),
+        openingBalance: before.n,
+        account: lines.map((l) => ({ at: l.at.toISOString(), what: accountLine(l, customerId), amount: l.amount, balance: (balance += l.amount) })),
         customerName: c.name,
         accountNumber: c.account,
         from,
@@ -309,6 +324,10 @@ export class UsageService {
       rows.push(['session', s.startedAt, s.endedAt ?? '', s.durationSeconds, s.downloadBytes, s.uploadBytes, s.device ?? '', s.router, s.site ?? '', s.disconnectReason ?? (s.live ? 'Still connected' : ''), '', '', '', '']);
     }
     for (const p of d.payments) rows.push(['payment', p.at, '', '', '', '', '', '', '', '', p.amount, p.method, p.reference, p.status]);
+    // What changed the balance, with the balance after it in the last column.
+    rows[0].push('Balance after (KES)');
+    rows.push(['opening balance', d.from.toISOString(), '', '', '', '', '', '', '', '', '', '', '', '', d.openingBalance]);
+    for (const l of d.account) rows.push(['account', l.at, '', '', '', '', '', '', '', '', l.amount, l.what, '', '', l.balance]);
     return rows.map((r) => r.map(csvCell).join(',')).join('\r\n') + '\r\n';
   }
 
@@ -322,8 +341,8 @@ export class UsageService {
       const [row] = await tx
         .select({ p: payments, name: customers.fullName, account: customers.accountNumber })
         .from(payments)
-        .leftJoin(customers, eq(customers.id, payments.customerId))
-        .where(and(eq(payments.id, paymentId), customerId ? eq(payments.customerId, customerId) : undefined));
+        .leftJoin(customers, sql`${customers.id} = ${paymentHolder('payments')}`)
+        .where(and(eq(payments.id, paymentId), customerId ? sql`${paymentHolder('payments')} = ${customerId}` : undefined));
       if (!row || !['success', 'reversed'].includes(row.p.status)) throw notFound('Receipt', 'RECEIPT_NOT_FOUND');
       return renderReceiptPdf({
         ...(await this.header(tx, tenantId)),
@@ -391,6 +410,29 @@ export function paymentMethodLabel(provider: string, method: string): string {
   if (provider === 'voucher') return 'Voucher';
   if (provider === 'credit') return 'Account credit';
   return 'Cash / manual';
+}
+
+/** One change of the account in the customer's words. Staff notes are left out: they are internal. */
+function accountLine(l: { amount: number; kind: CreditKind; invoice: string | null; what: string | null; code: string | null; holder: string | null }, customerId: string): string {
+  // Staff moved it: it is somebody else's payment, so its code is not for this customer to see.
+  if (l.code && l.holder !== customerId && (l.kind === 'payment' || l.kind === 'reversal')) return 'Payment moved: recorded on this account by mistake';
+  const named = (text: string, name: string | null) => (name ? `${text} ${name}` : text);
+  switch (l.kind) {
+    case 'payment':
+      return named('Payment', l.code);
+    case 'invoice_settlement':
+      return [l.what ?? 'Package', l.invoice].filter(Boolean).join(', ');
+    case 'reversal':
+      return named('Refund of payment', l.code);
+    case 'transfer':
+      return l.amount > 0 ? 'Payment moved to this account' : 'Payment moved: recorded on this account by mistake';
+    case 'referral_reward':
+      return 'Reward for inviting a friend';
+    case 'compensation':
+      return 'Credit for an outage';
+    default:
+      return l.amount > 0 ? 'Credit added by your provider' : 'Correction by your provider';
+  }
 }
 
 function csvCell(v: string | number): string {

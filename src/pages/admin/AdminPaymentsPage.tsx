@@ -4,7 +4,7 @@ import { useSearchParams } from "react-router-dom";
 import { urlEnum } from "@/lib/format";
 import { useMutation, useQuery, useQueryClient, keepPreviousData } from "@tanstack/react-query";
 import {
-  CheckCircle2, Download, Scale, AlertTriangle, FileSearch, ChevronLeft, ChevronRight,
+  CheckCircle2, Download, Scale, AlertTriangle, ChevronLeft, ChevronRight,
   RefreshCcw, Search, X, Ban, Banknote, ArrowRightLeft,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -32,7 +32,11 @@ import {
 import { CollectionsReport } from "@/components/admin/payments/CollectionsReport";
 import { DuplicatesReport } from "@/components/admin/payments/DuplicatesReport";
 import { HeldPayments } from "@/components/admin/payments/HeldPayments";
+import { PaymentStepsButton } from "@/components/payments/PaymentSteps";
 import { MovePaymentDialog } from "@/components/admin/payments/MovePaymentDialog";
+import { PossibleRepeatDialog, repeatQuestion, type RepeatAnswer, type RepeatQuestion } from "@/components/admin/payments/PossibleRepeatDialog";
+import { PastImports, UndoRequests } from "@/components/admin/payments/PastImports";
+import { StatementImportDialog } from "@/components/admin/payments/StatementImportDialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { adminApi, type AdminPayment, type ReversalRequest } from "@/lib/admin-api";
 import { errorMessage } from "@/lib/api";
@@ -42,12 +46,14 @@ import { useAdminPermissions } from "@/components/admin/useAdminPermissions";
 import type { PaymentMethod, PaymentProvider, PaymentStatus } from "@/lib/types";
 
 const PAGE_SIZE = 50;
+const TABS = ["all", "unmatched", "repeats", "refunds", "statements", "collections"];
 
 export default function AdminPaymentsPage() {
   const qc = useQueryClient();
   const { can } = useAdminPermissions();
   const canApprove = can("payments.approve");
   const canRefund = can("payments.refund");
+  const canImport = can("payments.import");
 
   const [params] = useSearchParams();
   const [status, setStatus] = useState<PaymentStatus | "all">(urlEnum(params.get("status"), "all"));
@@ -55,7 +61,13 @@ export default function AdminPaymentsPage() {
   const [search, setSearch] = useState(params.get("q") ?? "");
   const [q, setQ] = useState(params.get("q") ?? "");
   const [page, setPage] = useState(1);
-  const [reconcileOpen, setReconcileOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [tab, setTab] = useState(TABS.find((t) => t === params.get("tab")) ?? "all");
+  const [statementId, setStatementId] = useState<string | null>(null);
+  const showStatement = (id: string) => {
+    setStatementId(id);
+    setTab("statements");
+  };
   const [manualOpen, setManualOpen] = useState(false);
   const [manualCustomerId, setManualCustomerId] = useState("");
   const [manualCustomerQ, setManualCustomerQ] = useState("");
@@ -65,6 +77,7 @@ export default function AdminPaymentsPage() {
   const [manualNote, setManualNote] = useState("");
   const [approveTarget, setApproveTarget] = useState<AdminPayment | null>(null);
   const [approveNote, setApproveNote] = useState("");
+  const [approveAsk, setApproveAsk] = useState<{ id: string; question: RepeatQuestion } | null>(null);
   const [refundTarget, setRefundTarget] = useState<AdminPayment | null>(null);
   const [refundReason, setRefundReason] = useState("");
   const [moveTarget, setMoveTarget] = useState<AdminPayment | null>(null);
@@ -93,7 +106,11 @@ export default function AdminPaymentsPage() {
 
   const { data: reversalsPage } = useQuery({
     queryKey: ["admin", "reversals", "pending"],
-    queryFn: () => adminApi.pageReversals({ status: "requested", limit: 50 }),
+    // Approved ones stay until someone marks the money as sent back.
+    queryFn: async () => {
+      const [asked, approved] = await Promise.all([adminApi.pageReversals({ status: "requested", limit: 50 }), adminApi.pageReversals({ status: "approved", limit: 50 })]);
+      return { data: [...asked.data, ...approved.data] };
+    },
     enabled: canRefund || canApprove,
   });
 
@@ -112,26 +129,29 @@ export default function AdminPaymentsPage() {
   );
 
   const approve = useMutation({
-    mutationFn: () =>
-      adminApi.approvePayment(approveTarget!.id, {
-        note: approveNote.trim() || undefined,
-      }),
-    onSuccess: () => {
-      toast({
-        title: "Payment approved",
-        description: "Logged in the audit trail. Service will reconnect if due.",
-      });
+    mutationFn: ({ id, answer }: { id: string; answer?: RepeatAnswer }) => adminApi.approvePayment(id, { note: approveNote.trim() || undefined, ...answer }),
+    onSuccess: (p) => {
+      toast(
+        p.status === "duplicate"
+          ? { title: "Closed as the same payment", description: "Nothing more was added to the customer." }
+          : { title: "Payment approved", description: "If this pays for their package, their internet comes back by itself." },
+      );
       qc.invalidateQueries({ queryKey: ["admin", "payments"] });
       setApproveTarget(null);
+      setApproveAsk(null);
       setApproveNote("");
     },
-    onError: (e) => toast({ title: "Couldn't approve", description: errorMessage(e), variant: "destructive" }),
+    onError: (e, v) => {
+      const question = repeatQuestion(e, v.answer);
+      setApproveAsk(question ? { id: v.id, question } : null);
+      if (!question) toast({ title: "Couldn't approve", description: errorMessage(e), variant: "destructive" });
+    },
   });
 
   const reject = useMutation({
     mutationFn: () => adminApi.rejectPayment(rejectTarget!.id, rejectReason.trim()),
     onSuccess: () => {
-      toast({ title: "Payment rejected", description: "Logged in the audit trail." });
+      toast({ title: "Payment rejected" });
       qc.invalidateQueries({ queryKey: ["admin", "payments"] });
       setRejectTarget(null);
       setRejectReason("");
@@ -164,8 +184,8 @@ export default function AdminPaymentsPage() {
         title: v.action === "approve" ? "Refund approved" : "Refund rejected",
         description:
           v.action === "approve"
-            ? "Complete it on the M-Pesa Org portal, then mark complete with the reference."
-            : "Logged in the audit trail.",
+            ? "Send the money back on the M-Pesa portal, then mark it complete with the reference."
+            : "Nothing was changed on the customer's account.",
       });
       qc.invalidateQueries({ queryKey: ["admin", "reversals"] });
     },
@@ -201,7 +221,7 @@ export default function AdminPaymentsPage() {
     onSuccess: () => {
       toast({
         title: "Manual payment recorded",
-        description: "Awaiting a second staff member to approve (maker-checker).",
+        description: "Another staff member must approve it.",
       });
       qc.invalidateQueries({ queryKey: ["admin", "payments"] });
       setManualOpen(false);
@@ -239,7 +259,7 @@ export default function AdminPaymentsPage() {
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Payments</h1>
           <p className="text-sm text-muted-foreground">
-            Approve claims, clear Till suspense, reconcile statements, request maker-checker refunds.
+            Approve payments, find the customer for unmatched ones, import statements and refund.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -248,9 +268,11 @@ export default function AdminPaymentsPage() {
               <Banknote className="mr-1 h-4 w-4" /> Record manual payment
             </Button>
           )}
-          <Button variant="outline" size="sm" onClick={() => setReconcileOpen(true)}>
-            <Scale className="mr-1 h-4 w-4" /> Import statement
-          </Button>
+          {canImport && (
+            <Button variant="outline" size="sm" onClick={() => setImportOpen(true)}>
+              <Scale className="mr-1 h-4 w-4" /> Import statement
+            </Button>
+          )}
           <Button variant="outline" size="sm" onClick={exportCsv}>
             <Download className="mr-1 h-4 w-4" /> Export CSV
           </Button>
@@ -262,7 +284,7 @@ export default function AdminPaymentsPage() {
           <DialogHeader>
             <DialogTitle>Record manual payment</DialogTitle>
             <DialogDescription>
-              Cash / bank / desk payment. A different staff member must approve before credit posts.
+              A payment in cash, by bank or at your desk. A different staff member must approve it before the customer gets it.
             </DialogDescription>
           </DialogHeader>
           <div className="grid gap-3">
@@ -342,12 +364,13 @@ export default function AdminPaymentsPage() {
         </DialogContent>
       </Dialog>
 
-      <Tabs defaultValue="ledger">
-        <TabsList>
-          <TabsTrigger value="ledger">Ledger</TabsTrigger>
-          <TabsTrigger value="suspense">Suspense</TabsTrigger>
+      <Tabs value={tab} onValueChange={setTab}>
+        <TabsList className="h-auto flex-wrap justify-start">
+          <TabsTrigger value="all">All payments</TabsTrigger>
+          <TabsTrigger value="unmatched">Unmatched payments</TabsTrigger>
           <TabsTrigger value="repeats">Possible repeats{heldCount > 0 ? ` (${heldCount})` : ""}</TabsTrigger>
-          <TabsTrigger value="refunds">Refund queue</TabsTrigger>
+          <TabsTrigger value="refunds">Refunds to approve</TabsTrigger>
+          {canImport && <TabsTrigger value="statements">Statements</TabsTrigger>}
           <TabsTrigger value="collections">Collections</TabsTrigger>
         </TabsList>
 
@@ -360,15 +383,21 @@ export default function AdminPaymentsPage() {
           )}
         </TabsContent>
 
+        {canImport && (
+          <TabsContent value="statements" className="mt-4">
+            <PastImports openId={statementId} onOpen={setStatementId} />
+          </TabsContent>
+        )}
+
         <TabsContent value="repeats" className="space-y-4">
           <p className="text-sm text-muted-foreground">
-            The same customer paid the same amount twice within a day, and the first payment has no code yet. Check your M-Pesa
+            A payment that may be the same money as one you already counted, because that one has no code yet. Check your M-Pesa
             statement, then say if it is one payment or two.
           </p>
           <HeldPayments canDecide={canApprove} />
         </TabsContent>
 
-        <TabsContent value="ledger" className="space-y-4">
+        <TabsContent value="all" className="space-y-4">
           <div className="flex flex-col gap-2 md:flex-row md:items-center">
             <div className="relative flex-1">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
@@ -412,9 +441,9 @@ export default function AdminPaymentsPage() {
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">All methods</SelectItem>
-                <SelectItem value="stk">STK</SelectItem>
-                <SelectItem value="c2b">C2B</SelectItem>
-                <SelectItem value="claim">Claim</SelectItem>
+                <SelectItem value="stk">M-Pesa prompt</SelectItem>
+                <SelectItem value="c2b">Paybill or Till</SelectItem>
+                <SelectItem value="claim">Reported by customer</SelectItem>
                 <SelectItem value="statement">Statement</SelectItem>
                 <SelectItem value="manual">Manual</SelectItem>
               </SelectContent>
@@ -440,7 +469,7 @@ export default function AdminPaymentsPage() {
             <div className="rounded-lg border border-warning/40 bg-warning-soft px-4 py-3 text-sm text-warning">
               <AlertTriangle className="mr-1 inline h-4 w-4" />
               {pendingApproval.length} payment{pendingApproval.length === 1 ? "" : "s"} on this page await
-              staff approval. Approvals are audited.
+              staff approval. NetPort keeps a record of who approves.
             </div>
           )}
 
@@ -495,12 +524,12 @@ export default function AdminPaymentsPage() {
           )}
         </TabsContent>
 
-        <TabsContent value="suspense" className="space-y-4">
+        <TabsContent value="unmatched" className="space-y-4">
           <p className="text-sm text-muted-foreground">
-            Till C2B payments have no Bill Ref — they land here until staff allocate them. Prefer Paybill in
-            Settings so matching is automatic.
+            Money that arrived without an account number we know. Choose the customer for each one. Till payments never carry
+            an account number; with a Paybill, customers type it and NetPort finds them by itself.
           </p>
-          <SuspenseQueue
+          <UnmatchedPayments
             canApprove={canApprove}
             onApproved={() => qc.invalidateQueries({ queryKey: ["admin", "payments"] })}
           />
@@ -509,14 +538,15 @@ export default function AdminPaymentsPage() {
         <TabsContent value="refunds" className="space-y-4">
           <p className="text-sm text-muted-foreground">
             A different staff member approves each refund. If you are the only one at your company, you can approve your own
-            after confirming it is you. Complete it after reversing on the M-Pesa Org portal.
+            after confirming it is you. Send the money back on the M-Pesa portal, then mark it complete.
           </p>
+          {canImport && (canApprove || canRefund) && <UndoRequests onOpen={showStatement} />}
           <ReversalsTable
             rows={reversalsPage?.data ?? []}
             canDecide={canApprove || canRefund}
             onApprove={(id) => decideReversal.mutate({ id, action: "approve" })}
             onReject={(id) => {
-              const reason = window.prompt("Rejection reason (audited)");
+              const reason = window.prompt("Why do you reject it?");
               if (reason?.trim()) decideReversal.mutate({ id, action: "reject", note: reason.trim() });
             }}
             onComplete={(id) => {
@@ -532,7 +562,7 @@ export default function AdminPaymentsPage() {
           <AlertDialogHeader>
             <AlertDialogTitle>Approve this payment?</AlertDialogTitle>
             <AlertDialogDescription>
-              Credits the subscriber and may restore service. Written to the audit log.
+              The money is added to the customer and may switch their internet back on. NetPort keeps a record.
               {approveTarget?.providerRef ? (
                 <>
                   {" "}
@@ -558,7 +588,7 @@ export default function AdminPaymentsPage() {
           </div>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={() => approve.mutate()} disabled={approve.isPending}>
+            <AlertDialogAction onClick={() => approve.mutate({ id: approveTarget!.id })} disabled={approve.isPending}>
               {approve.isPending ? "Approving…" : "Approve"}
             </AlertDialogAction>
           </AlertDialogFooter>
@@ -570,7 +600,7 @@ export default function AdminPaymentsPage() {
           <AlertDialogHeader>
             <AlertDialogTitle>Reject this payment?</AlertDialogTitle>
             <AlertDialogDescription>
-              The subscriber will not be credited. Reason is required and audited.
+              The customer gets nothing for it. Please say why.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <div className="space-y-1.5">
@@ -602,8 +632,7 @@ export default function AdminPaymentsPage() {
             <AlertDialogDescription>
               This does <strong>not</strong> move money yet. Another staff member must approve (or you, if you are the only one), then you
               complete the reversal on M-Pesa. Amount{" "}
-              {refundTarget && <Money amount={refundTarget.amountReceived ?? refundTarget.amount} />} ·
-              audited.
+              {refundTarget && <Money amount={refundTarget.amountReceived ?? refundTarget.amount} />}.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <div className="space-y-1.5">
@@ -629,8 +658,14 @@ export default function AdminPaymentsPage() {
         </AlertDialogContent>
       </AlertDialog>
 
+      <PossibleRepeatDialog
+        ask={approveAsk?.question ?? null}
+        pending={approve.isPending}
+        onAnswer={(answer) => approve.mutate({ id: approveAsk!.id, answer })}
+        onClose={() => setApproveAsk(null)}
+      />
       <MovePaymentDialog payment={moveTarget} onClose={() => setMoveTarget(null)} />
-      <ReconcileDialog open={reconcileOpen} onOpenChange={setReconcileOpen} />
+      {canImport && <StatementImportDialog open={importOpen} onOpenChange={setImportOpen} onShowDetails={showStatement} />}
     </div>
   );
 }
@@ -666,7 +701,7 @@ function PaymentsTable({
         <TableHeader>
           <TableRow className="hover:bg-transparent">
             <TableHead className="h-9 bg-surface-sunken text-xs font-medium">Time</TableHead>
-            <TableHead className="h-9 bg-surface-sunken text-xs font-medium">Subscriber</TableHead>
+            <TableHead className="h-9 bg-surface-sunken text-xs font-medium">Customer</TableHead>
             <TableHead className="hidden h-9 bg-surface-sunken text-xs font-medium md:table-cell">Method</TableHead>
             <TableHead className="h-9 bg-surface-sunken text-xs font-medium">M-Pesa / ref</TableHead>
             <TableHead className="h-9 bg-surface-sunken text-right text-xs font-medium">Amount</TableHead>
@@ -694,7 +729,7 @@ function PaymentsTable({
               <TableCell colSpan={7} className="p-0">
                 <EmptyState
                   title={emptyLabel}
-                  description={onClear ? "Try clearing filters." : "Payments appear when subscribers pay."}
+                  description={onClear ? "Try clearing filters." : "Payments appear when customers pay."}
                   action={
                     onClear ? (
                       <Button variant="outline" size="sm" onClick={onClear}>
@@ -717,7 +752,7 @@ function PaymentsTable({
                     {formatDate(p.createdAt, { dateStyle: "medium", timeStyle: "short" })}
                   </TableCell>
                   <TableCell>
-                    <p className="text-sm font-medium leading-tight">{p.customerName ?? "Unallocated"}</p>
+                    <p className="text-sm font-medium leading-tight">{p.customerName ?? "No customer yet"}</p>
                     <p className="font-mono text-xs text-muted-foreground">
                       {p.customerAccountNumber ?? p.accountReference ?? "—"}
                     </p>
@@ -745,6 +780,7 @@ function PaymentsTable({
                   </TableCell>
                   <TableCell className="text-right">
                     <div className="flex justify-end gap-1">
+                      <PaymentStepsButton paymentId={p.id} asStaff />
                       {canApprove && needsApproval && (
                         <>
                           <Button size="sm" variant="ghost" className="text-success" onClick={() => onApprove(p)}>
@@ -777,11 +813,12 @@ function PaymentsTable({
   );
 }
 
-function SuspenseQueue({ canApprove, onApproved }: { canApprove: boolean; onApproved: () => void }) {
+function UnmatchedPayments({ canApprove, onApproved }: { canApprove: boolean; onApproved: () => void }) {
   const [search, setSearch] = useState("");
   const [allocating, setAllocating] = useState<AdminPayment | null>(null);
   const [customerId, setCustomerId] = useState("");
   const [customerQ, setCustomerQ] = useState("");
+  const [ask, setAsk] = useState<RepeatQuestion | null>(null);
 
   const { data, isLoading } = useQuery({
     queryKey: ["admin", "payments", "suspense"],
@@ -797,14 +834,19 @@ function SuspenseQueue({ canApprove, onApproved }: { canApprove: boolean; onAppr
   });
 
   const allocate = useMutation({
-    mutationFn: () => adminApi.approvePayment(allocating!.id, { customerId }),
-    onSuccess: () => {
-      toast({ title: "Allocated", description: "Payment credited. Audited." });
+    mutationFn: (answer?: RepeatAnswer) => adminApi.approvePayment(allocating!.id, { customerId, ...answer }),
+    onSuccess: (p) => {
+      toast(p.status === "duplicate" ? { title: "Closed as the same payment", description: "Nothing more was added to the customer." } : { title: "Payment added to the customer" });
+      setAsk(null);
       setAllocating(null);
       setCustomerId("");
       onApproved();
     },
-    onError: (e) => toast({ title: "Couldn't allocate", description: errorMessage(e), variant: "destructive" }),
+    onError: (e, answer) => {
+      const question = repeatQuestion(e, answer ?? undefined);
+      setAsk(question);
+      if (!question) toast({ title: "Couldn't add the payment", description: errorMessage(e), variant: "destructive" });
+    },
   });
 
   const filtered = unmatched.filter((p) => {
@@ -844,8 +886,8 @@ function SuspenseQueue({ canApprove, onApproved }: { canApprove: boolean; onAppr
                 <TableCell colSpan={5} className="p-0">
                   <EmptyState
                     icon={Scale}
-                    title="Suspense queue is clear"
-                    description="Unmatched Till C2B payments will appear here for allocation."
+                    title="No unmatched payments"
+                    description="Payments without a customer wait here."
                   />
                 </TableCell>
               </TableRow>
@@ -872,7 +914,7 @@ function SuspenseQueue({ canApprove, onApproved }: { canApprove: boolean; onAppr
                           setCustomerQ("");
                         }}
                       >
-                        Allocate
+                        Choose customer
                       </Button>
                     )}
                   </TableCell>
@@ -886,16 +928,16 @@ function SuspenseQueue({ canApprove, onApproved }: { canApprove: boolean; onAppr
       <Dialog open={!!allocating} onOpenChange={(o) => !o && setAllocating(null)}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Allocate unmatched payment</DialogTitle>
+            <DialogTitle>Whose payment is this?</DialogTitle>
             <DialogDescription>
-              Match receipt <span className="font-mono">{allocating?.providerRef}</span> (
-              {allocating && <Money amount={allocating.amountReceived ?? allocating.amount} />}) to a
-              subscriber. Audited.
+              Payment <span className="font-mono">{allocating?.providerRef}</span> (
+              {allocating && <Money amount={allocating.amountReceived ?? allocating.amount} />}).
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-2">
-            <Label>Search customer</Label>
+            <Label htmlFor="match-customer">Search customer</Label>
             <Input
+              id="match-customer"
               value={customerQ}
               onChange={(e) => setCustomerQ(e.target.value)}
               placeholder="Name, phone or account…"
@@ -920,12 +962,13 @@ function SuspenseQueue({ canApprove, onApproved }: { canApprove: boolean; onAppr
             <Button variant="ghost" onClick={() => setAllocating(null)}>
               Cancel
             </Button>
-            <Button disabled={!customerId || allocate.isPending} onClick={() => allocate.mutate()}>
-              {allocate.isPending ? "Allocating…" : "Allocate & approve"}
+            <Button disabled={!customerId || allocate.isPending} onClick={() => allocate.mutate(undefined)}>
+              {allocate.isPending ? "Adding…" : "Add to this customer"}
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      <PossibleRepeatDialog ask={ask} pending={allocate.isPending} onAnswer={(a) => allocate.mutate(a)} onClose={() => setAsk(null)} />
     </>
   );
 }
@@ -948,7 +991,7 @@ function ReversalsTable({
       <EmptyState
         icon={RefreshCcw}
         title="No open refund requests"
-        description="Staff-initiated refunds appear here for a second pair of eyes."
+        description="Refunds your team asks for wait here until someone else approves them."
       />
     );
   }
@@ -998,118 +1041,6 @@ function ReversalsTable({
           ))}
         </TableBody>
       </Table>
-    </div>
-  );
-}
-
-function ReconcileDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
-  const qc = useQueryClient();
-  const [text, setText] = useState("");
-  const [provider, setProvider] = useState<"mpesa" | "bank">("mpesa");
-  const [summary, setSummary] = useState<Awaited<ReturnType<typeof adminApi.importStatement>> | null>(null);
-
-  const importMut = useMutation({
-    mutationFn: () => adminApi.importStatement(text, provider),
-    onSuccess: (s) => {
-      setSummary(s);
-      qc.invalidateQueries({ queryKey: ["admin", "payments"] });
-      toast({
-        title: "Statement imported",
-        description: `${s.created} created · ${s.matchedClaims} claims matched · ${s.unmatched} unmatched${s.held ? ` · ${s.held} possible repeats to check` : ""}`,
-      });
-    },
-    onError: (e) => toast({ title: "Import failed", description: errorMessage(e), variant: "destructive" }),
-  });
-
-  return (
-    <Dialog
-      open={open}
-      onOpenChange={(o) => {
-        onOpenChange(o);
-        if (!o) {
-          setText("");
-          setSummary(null);
-        }
-      }}
-    >
-      <DialogContent className="max-w-2xl">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <FileSearch className="h-5 w-5" /> Import M-Pesa / bank statement
-          </DialogTitle>
-          <DialogDescription>
-            Paste CSV from your M-Pesa Org portal or bank. Upserts by receipt, matches claims, credits
-            subscribers.
-          </DialogDescription>
-        </DialogHeader>
-
-        {!summary ? (
-          <div className="space-y-3">
-            <div className="space-y-1.5">
-              <Label>Provider</Label>
-              <Select value={provider} onValueChange={(v) => setProvider(v as typeof provider)}>
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="mpesa">M-Pesa statement</SelectItem>
-                  <SelectItem value="bank">Bank statement</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="stmt">CSV contents</Label>
-              <Textarea
-                id="stmt"
-                rows={10}
-                className="font-mono text-xs"
-                placeholder="Receipt,Completion Time,Details,Paid In,…"
-                value={text}
-                onChange={(e) => setText(e.target.value)}
-              />
-            </div>
-            <DialogFooter>
-              <Button variant="outline" onClick={() => onOpenChange(false)}>
-                Cancel
-              </Button>
-              <Button disabled={!text.trim() || importMut.isPending} onClick={() => importMut.mutate()}>
-                {importMut.isPending ? "Importing…" : "Import & reconcile"}
-              </Button>
-            </DialogFooter>
-          </div>
-        ) : (
-          <div className="space-y-3">
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
-              <MiniStat label="Rows" value={summary.rows} />
-              <MiniStat label="Created" value={summary.created} />
-              <MiniStat label="Claims matched" value={summary.matchedClaims} />
-              <MiniStat label="Unmatched" value={summary.unmatched} />
-              <MiniStat label="Possible repeats" value={summary.held} />
-            </div>
-            {summary.errors.length > 0 && (
-              <ul className="max-h-40 overflow-y-auto rounded-lg border border-border bg-surface-sunken p-3 text-xs text-muted-foreground">
-                {summary.errors.map((e) => (
-                  <li key={`${e.line}-${e.message}`}>
-                    Line {e.line}: {e.message}
-                  </li>
-                ))}
-              </ul>
-            )}
-            <DialogFooter>
-              <Button onClick={() => onOpenChange(false)}>Done</Button>
-            </DialogFooter>
-          </div>
-        )}
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-function MiniStat({ label, value }: { label: string; value: number }) {
-  return (
-    <div className="rounded-lg border border-border bg-surface-sunken p-3 text-center">
-      <p className="text-lg font-semibold num">{value}</p>
-      <p className="text-[10px] uppercase tracking-wider text-muted-foreground">{label}</p>
     </div>
   );
 }

@@ -43,7 +43,7 @@ export interface CompensationPreview {
   needsApproval: boolean;
   approvalAbove: number;
   message: string;
-  sms: { recipients: number; segmentsPerMessage: number; totalSegments: number } | null;
+  sms: { recipients: number; segmentsPerMessage: number; totalSegments: number; costKes: number | null; balanceKes: number | null; balanceWarning?: string | null } | null;
   sample: { customerId: UUID; fullName: string; accountNumber: string; value: number }[];
 }
 
@@ -210,7 +210,7 @@ export const complianceApi = {
 
 export const SEE_JOBS: PermissionCode[] = ["jobs.view", "jobs.work", "jobs.manage"];
 
-export type JobType = "install" | "repair" | "survey" | "incident" | "relocation" | "maintenance";
+export type JobType = "install" | "repair" | "survey" | "incident" | "relocation" | "maintenance" | "collection";
 export type JobStatus = "open" | "scheduled" | "en_route" | "on_site" | "done" | "cancelled";
 export type JobPriority = "normal" | "high" | "urgent";
 
@@ -221,15 +221,58 @@ export const JOB_TYPE_LABEL: Record<JobType, string> = {
   incident: "Outage task",
   relocation: "Relocation",
   maintenance: "Maintenance",
+  collection: "Equipment collection",
 };
 export const JOB_STATUS_LABEL: Record<JobStatus, string> = {
-  open: "Not scheduled",
+  open: "No technician yet",
   scheduled: "Scheduled",
   en_route: "On the way",
   on_site: "On site",
   done: "Done",
   cancelled: "Cancelled",
 };
+
+/** Another visit time the customer asked for. Nothing changes until staff answer. */
+export interface AskedTime {
+  status: "waiting" | "accepted" | "declined";
+  start: string;
+  end: string;
+  note: string | null;
+  reply: string | null;
+  at: string;
+}
+
+export interface CalendarVisit {
+  id: UUID;
+  ref: string;
+  type: JobType;
+  status: JobStatus;
+  priority: JobPriority;
+  title: string;
+  address: string | null;
+  customerName: string | null;
+  accountNumber: string | null;
+  assigneeId: UUID | null;
+  assigneeName: string | null;
+  scheduledStart: string | null;
+  scheduledEnd: string | null;
+  missedCount: number;
+  asked: AskedTime | null;
+  /** Other open visits of the same technician at the same time. */
+  clashesWith: string[];
+}
+
+export interface VisitCalendar {
+  /** First Nairobi day shown. */
+  from: string;
+  days: number;
+  ownOnly: boolean;
+  technicians: { id: UUID; name: string }[];
+  visits: CalendarVisit[];
+  needsTime: CalendarVisit[];
+  asks: CalendarVisit[];
+  late: CalendarVisit[];
+}
 
 export interface JobRow {
   id: UUID;
@@ -250,6 +293,8 @@ export interface JobRow {
   overdue: boolean;
   checklistDone: number;
   checklistTotal: number;
+  missedCount: number;
+  askedWaiting: boolean;
   updatedAt: string;
 }
 
@@ -289,6 +334,13 @@ export interface JobDetail {
   customerConfirmedAt: string | null;
   confirmedVia: "code" | "app" | null;
   codeSentAt: string | null;
+  missedAt: string | null;
+  missedReason: string | null;
+  missedCount: number;
+  asked: AskedTime | null;
+  clashes: { id: UUID; ref: string; title: string; when: string }[];
+  /** An equipment collection whose customer is active again. */
+  customerBack: boolean;
   createdAt: string;
   events: { id: UUID; type: string; actorType: string; actorName: string | null; body: string | null; data: unknown; at: string }[];
 }
@@ -330,6 +382,9 @@ export interface CustomerJob {
   completedAt: string | null;
   canConfirm: boolean;
   confirmedAt: string | null;
+  missedAt: string | null;
+  canAskTime: boolean;
+  asked: AskedTime | null;
 }
 
 /** One line per job event, in plain words (status changes carry no text of their own). */
@@ -344,6 +399,12 @@ export function describeJobEvent(e: JobDetail["events"][number]): string {
       return d.to === null ? "unassigned the job" : "assigned the job";
     case "scheduled":
       return "changed the schedule";
+    case "missed":
+      return `marked the visit as missed${extra}`;
+    case "time_asked":
+      return `asked for another time${extra}`;
+    case "time_answered":
+      return `${d.accepted ? "accepted" : "declined"} the other time${extra}`;
     case "check_in":
       return `arrived on site${extra}`;
     case "status":
@@ -383,8 +444,12 @@ export const jobsApi = {
   photo: (id: UUID, index: number) => api.blob(`/jobs/${id}/photos/${index}`),
   sendCode: (id: UUID) => api.post<{ sent: true; expiresInMinutes: number }>(`/jobs/${id}/confirm-code`),
   complete: (id: UUID, body: { code?: string; notes?: string | null; skipSignOffReason?: string | null }) => api.post<JobDetail>(`/jobs/${id}/complete`, body),
+  calendar: (from: string, days: 1 | 7) => api.get<VisitCalendar>("/jobs/calendar", { from, days }),
+  missed: (id: UUID, body: { reason: string; scheduledStart?: string; scheduledEnd?: string | null; assigneeId?: UUID | null }) => api.post<JobDetail>(`/jobs/${id}/missed`, body),
+  answerTime: (id: UUID, accept: boolean, reply?: string) => api.post<JobDetail>(`/jobs/${id}/time-request`, { accept, reply: reply || null }),
   // Customer app
   mine: () => api.get<CustomerJob[]>("/me/jobs"),
+  askTime: (id: UUID, body: { start: string; end: string; note?: string | null }) => api.post(`/me/jobs/${id}/time-request`, body),
   confirm: (id: UUID) => api.post<{ confirmed: true }>(`/me/jobs/${id}/confirm`),
 };
 

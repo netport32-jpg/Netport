@@ -1,3 +1,4 @@
+import { lazy } from "react";
 import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import { OutageBanner } from "./OutageBanner";
 import { TechnicianVisitCard } from "./TechnicianVisitCard";
@@ -14,6 +15,8 @@ import { logout } from "@/lib/api";
 import { useAuth } from "@/stores/auth";
 import { useBranding } from "@/hooks/use-branding";
 import { cn } from "@/lib/utils";
+
+const PayOnlyLayout = lazy(() => import("@/pages/app/PayToReconnectPage").then((m) => ({ default: m.PayOnlyLayout })));
 
 const sideItems = [
   { to: "/app", label: "Home", icon: LayoutDashboard, end: true, flag: null as null | "routerSelfService" | "referrals" },
@@ -39,6 +42,8 @@ export function CustomerLayout() {
     await logout();
     navigate("/auth/login", { replace: true });
   };
+
+  if (session?.payOnly) return <PayOnlyLayout session={session} />;
 
   return (
     <div className="min-h-screen bg-background">

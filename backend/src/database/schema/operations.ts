@@ -128,7 +128,7 @@ export const compensationGrants = pgTable(
 
 // ---------------------------------------------------------------- technician jobs (§8.3)
 
-export type JobType = 'install' | 'repair' | 'survey' | 'incident' | 'relocation' | 'maintenance';
+export type JobType = 'install' | 'repair' | 'survey' | 'incident' | 'relocation' | 'maintenance' | 'collection';
 export type JobStatus = 'open' | 'scheduled' | 'en_route' | 'on_site' | 'done' | 'cancelled';
 export type JobPriority = 'normal' | 'high' | 'urgent';
 export const OPEN_JOB_STATUSES: readonly JobStatus[] = ['open', 'scheduled', 'en_route', 'on_site'];
@@ -194,6 +194,17 @@ export const jobs = pgTable(
     confirmAttempts: integer('confirm_attempts').notNull().default(0),
     customerConfirmedAt: ts('customer_confirmed_at'),
     confirmedVia: text('confirmed_via').$type<'code' | 'app'>(),
+    /** The last visit that did not happen, and how many did not. */
+    missedAt: ts('missed_at'),
+    missedReason: text('missed_reason'),
+    missedCount: integer('missed_count').notNull().default(0),
+    /** Another time the customer asked for; it changes nothing until staff say yes. */
+    askedStart: ts('asked_start'),
+    askedEnd: ts('asked_end'),
+    askedNote: text('asked_note'),
+    askedAt: ts('asked_at'),
+    askedStatus: text('asked_status').$type<'waiting' | 'accepted' | 'declined'>(),
+    askedReply: text('asked_reply'),
     createdById: uuid('created_by_id').references(() => staffUsers.id, { onDelete: 'set null' }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
@@ -207,12 +218,14 @@ export const jobs = pgTable(
     index('jobs_status_idx').on(t.tenantId, t.status, t.scheduledStart),
     index('jobs_assignee_idx').on(t.tenantId, t.assigneeId, t.status),
     index('jobs_customer_idx').on(t.tenantId, t.customerId).where(sql`customer_id is not null`),
+    index('jobs_asked_idx').on(t.tenantId).where(sql`asked_status = 'waiting'`),
+    index('jobs_start_idx').on(t.tenantId, t.scheduledStart).where(sql`scheduled_start is not null`),
     // An outage gets one field task, however many times it is confirmed.
     uniqueIndex('jobs_incident_task_uq').on(t.incidentId).where(sql`type = 'incident' and status <> 'cancelled'`),
   ],
 );
 
-export type JobEventType = 'created' | 'assigned' | 'scheduled' | 'status' | 'checklist' | 'materials' | 'photo' | 'note' | 'code_sent' | 'confirmed' | 'check_in';
+export type JobEventType = 'created' | 'assigned' | 'scheduled' | 'status' | 'checklist' | 'materials' | 'photo' | 'note' | 'code_sent' | 'confirmed' | 'check_in' | 'missed' | 'time_asked' | 'time_answered';
 
 export const jobEvents = pgTable(
   'job_events',

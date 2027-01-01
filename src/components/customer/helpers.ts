@@ -1,3 +1,5 @@
+import type { LeftToPay } from "@/lib/types";
+
 /** Small subscriber-portal helpers — keep strings short for Kiswahili later. */
 
 export function copyText(value: string): Promise<void> {
@@ -65,6 +67,11 @@ export function scoreWifiPassword(p: string): { score: 0 | 1 | 2 | 3 | 4; label:
   return { score: clamped, label: labels[clamped] };
 }
 
+/** The server's "left to pay", when there is something to tell: it is asked for now, or part of it was paid early. */
+export function leftToShow(left: LeftToPay | null | undefined): LeftToPay | null {
+  return left && left.amount > 0 && (left.dueNow || left.credit > 0) ? left : null;
+}
+
 export function buildReceiptText(opts: {
   ispName: string;
   accountNumber: string;
@@ -74,12 +81,15 @@ export function buildReceiptText(opts: {
   planName?: string | null;
   paidAt?: string | null;
   method?: string;
+  /** From the server; above 0 only after a part payment. */
+  leftToPay?: number;
 }): string {
   const lines = [
     `${opts.ispName} — payment receipt`,
     `Account: ${opts.accountNumber}`,
     opts.planName ? `Plan: ${opts.planName}` : null,
     `Amount: ${formatKesPlain(opts.amountReceived ?? opts.amount)}`,
+    opts.leftToPay ? `Left to pay: ${formatKesPlain(opts.leftToPay)}` : null,
     opts.providerRef ? `M-Pesa / ref: ${opts.providerRef}` : null,
     opts.method ? `Method: ${opts.method}` : null,
     opts.paidAt ? `Paid: ${formatAppDate(opts.paidAt, true)}` : null,
@@ -104,7 +114,7 @@ export function buildPayInstructionsText(opts: {
     if (opts.paybill) lines.push(`Paybill: ${opts.paybill}`);
     if (opts.account) lines.push(`Account: ${opts.account}`);
   }
-  lines.push("", "Partial payments become credit — service extends only when fully paid.");
+  lines.push("", "Part payments stay on your account. Your internet renews when the full price is paid.");
   return lines.join("\n");
 }
 

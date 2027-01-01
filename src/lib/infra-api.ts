@@ -148,6 +148,44 @@ export interface AgentSales {
   series: { bucket: string; used: number }[];
 }
 
+export type CollectionStatus = "waiting" | "collected" | "lost" | "written_off" | "came_back" | "moved";
+/** The ISP's equipment at a customer who left. */
+export interface EquipmentCollection {
+  id: string;
+  status: CollectionStatus;
+  kind: EquipmentKind;
+  model: string;
+  serial: string | null;
+  leftReason: "deleted" | "cancelled" | "lapsed";
+  leftAt: string;
+  daysWaiting: number;
+  resolvedAt: string | null;
+  /** Phone and address only for staff who may look customers up. */
+  customer: { id: string; name: string; accountNumber: string; deleted: boolean; phone: string | null; address: string | null } | null;
+  job: { id: string; ref: string; status: string; open: boolean; technician: string | null; scheduledStart: string | null; scheduledEnd: string | null } | null;
+}
+export interface CollectionEvent {
+  id: string;
+  type: string;
+  by: string | null;
+  note: string | null;
+  data: unknown;
+  at: string;
+}
+export const COLLECTION_STATUS_LABELS: Record<CollectionStatus, string> = {
+  waiting: "To collect",
+  collected: "Collected",
+  lost: "Lost",
+  written_off: "Written off",
+  came_back: "Customer came back",
+  moved: "Moved in the equipment list",
+};
+export const LEFT_REASON_LABELS: Record<EquipmentCollection["leftReason"], string> = {
+  deleted: "Customer removed",
+  cancelled: "Plan cancelled",
+  lapsed: "Not paid for a long time",
+};
+
 export const MAP_NODE_LABELS: Record<MapNodeKind, string> = {
   olt: "OLT",
   cabinet: "Street cabinet",
@@ -204,6 +242,12 @@ export const infraApi = {
   createItem: (b: EquipmentInput) => api.post<EquipmentItem>("/network/equipment", b),
   updateItem: (id: string, b: EquipmentInput) => api.patch<EquipmentItem>(`/network/equipment/${id}`, b),
   deleteItem: (id: string) => api.del(`/network/equipment/${id}`),
+  collections: (q: { show: "waiting" | "closed"; page?: number }) => api.page<EquipmentCollection>("/network/equipment/collections", { limit: 50, ...q }),
+  collectionHistory: (id: string) => api.get<CollectionEvent[]>(`/network/equipment/collections/${id}/history`),
+  bookCollection: (id: string, b: { assigneeId?: string | null; scheduledStart?: string | null; scheduledEnd?: string | null; note?: string | null }) =>
+    api.post<{ jobId: string; ref: string }>(`/network/equipment/collections/${id}/job`, b),
+  closeCollection: (id: string, b: { outcome: "collected" | "lost" | "written_off"; condition?: "good" | "faulty"; note?: string | null }) =>
+    api.post(`/network/equipment/collections/${id}/close`, b),
   devices: (q: { page?: number; status?: CustomerDevice["status"]; search?: string }) =>
     api.get<Page<CustomerDevice> & { summary: Partial<Record<CustomerDevice["status"], number>> }>("/network/routers", { limit: 50, ...q }),
   reboot: (customerId: string) => api.post<{ commandId: string }>(`/customers/${customerId}/router/reboot`),

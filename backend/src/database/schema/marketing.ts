@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { boolean, index, integer, jsonb, pgTable, text, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { bigint, boolean, date, index, integer, jsonb, pgTable, text, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { createdAt, pk, ts, updatedAt } from './_common';
 import { tenants } from './platform';
 import { customerCredits, customers, invoices, payments, plans } from './billing';
@@ -123,6 +123,8 @@ export const referrals = pgTable(
   ],
 );
 
+export type RewardTakenBackReason = 'payment_reversed' | 'payment_moved' | 'friend_left' | 'referrer_left';
+
 export const referralRewards = pgTable(
   'referral_rewards',
   {
@@ -143,9 +145,19 @@ export const referralRewards = pgTable(
     givenAt: ts('given_at'),
     /** The line in the customer's credit ledger (credit rewards). */
     creditId: uuid('credit_id').references(() => customerCredits.id, { onDelete: 'set null' }),
+    /** The friend's payment must still stand on this day. Null = made before rewards waited: never touched. */
+    giveAfter: ts('give_after'),
+    takenBackAt: ts('taken_back_at'),
+    takenBackReason: text('taken_back_reason').$type<RewardTakenBackReason>(),
+    /** The minus line that removed the unused part of a credit reward. */
+    takenBackCreditId: uuid('taken_back_credit_id').references(() => customerCredits.id, { onDelete: 'set null' }),
+    /** The part that was already used, in cents: staff decide what to do about it. */
+    recoverCents: bigint('recover_cents', { mode: 'number' }).notNull().default(0),
     createdAt: createdAt(),
   },
   (t) => [
+    index('referral_rewards_taken_back_credit_id_fk_idx').on(t.takenBackCreditId),
+    index('referral_rewards_due_idx').on(t.giveAfter).where(sql`given_at is null and taken_back_at is null and give_after is not null`),
     index('referral_rewards_credit_id_fk_idx').on(t.creditId),
     index('referral_rewards_customer_id_fk_idx').on(t.customerId),
     uniqueIndex('referral_rewards_referral_uq').on(t.referralId),
@@ -202,6 +214,28 @@ export const campaigns = pgTable(
     updatedAt: updatedAt(),
   },
   (t) => [index('campaigns_tenant_idx').on(t.tenantId, t.startsAt)],
+);
+
+/** One offer a day per customer, from any campaign or bulk message: the unique key holds the limit. */
+export const offerSends = pgTable(
+  'offer_sends',
+  {
+    id: pk(),
+    tenantId: tenantRef(),
+    customerId: uuid('customer_id')
+      .notNull()
+      .references(() => customers.id, { onDelete: 'cascade' }),
+    /** Calendar day in Kenya. */
+    day: date('day').notNull(),
+    source: text('source').$type<'campaign' | 'broadcast'>().notNull(),
+    sourceId: uuid('source_id').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex('offer_sends_day_uq').on(t.tenantId, t.customerId, t.day),
+    index('offer_sends_customer_id_fk_idx').on(t.customerId),
+    index('offer_sends_tenant_day_idx').on(t.tenantId, t.day),
+  ],
 );
 
 export type CampaignEventKind = 'impression' | 'click' | 'dismiss' | 'conversion' | 'offer_notified' | 'offer_applied';

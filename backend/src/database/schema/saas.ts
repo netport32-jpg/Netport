@@ -1,7 +1,8 @@
 import { sql } from 'drizzle-orm';
-import { date, index, integer, jsonb, pgTable, primaryKey, text, uuid } from 'drizzle-orm/pg-core';
+import { date, index, integer, jsonb, pgTable, primaryKey, text, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { createdAt, pk, ts, updatedAt } from './_common';
 import { platformUsers, tenants } from './platform';
+import { staffUsers } from './tenancy';
 
 const tenantRef = () =>
   uuid('tenant_id')
@@ -156,4 +157,34 @@ export const platformFeedback = pgTable(
     updatedAt: updatedAt(),
   },
   (t) => [index('platform_feedback_tenant_idx').on(t.tenantId, t.createdAt), index('platform_feedback_status_idx').on(t.status, t.createdAt)],
+);
+
+export type ClosingStatus = 'waiting' | 'cancelled' | 'closed' | 'reopened';
+
+/** An ISP owner asked to close the account (platform/isp-closing.service.ts). At most one is open. */
+export const ispClosingRequests = pgTable(
+  'isp_closing_requests',
+  {
+    id: pk(),
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    status: text('status').$type<ClosingStatus>().notNull().default('waiting'),
+    reason: text('reason'),
+    requestedById: uuid('requested_by_id').references(() => staffUsers.id, { onDelete: 'set null' }),
+    requestedByName: text('requested_by_name').notNull(),
+    /** The end of the current billing month, or of the free trial. */
+    closesAt: ts('closes_at').notNull(),
+    /** The Terms promise the data can be downloaded until at least this day. */
+    exportUntil: ts('export_until').notNull(),
+    endedAt: ts('ended_at'),
+    endedByName: text('ended_by_name'),
+    endedNote: text('ended_note'),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex('isp_closing_requests_one_uq').on(t.tenantId).where(sql`status in ('waiting','closed')`),
+    index('isp_closing_requests_requested_by_id_fk_idx').on(t.requestedById),
+    index('isp_closing_requests_due_idx').on(t.closesAt).where(sql`status = 'waiting'`),
+  ],
 );

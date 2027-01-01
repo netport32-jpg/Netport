@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowDown, ArrowUp, Loader2, Plus, Send, Trash2, TrendingUp } from "lucide-react";
+import { AlertTriangle, ArrowDown, ArrowUp, Loader2, Plus, Send, Trash2, TrendingUp } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -10,8 +10,8 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { errorMessage } from "@/lib/api";
-import { formatCurrency } from "@/lib/format";
-import { resaleApi, type PlatformSmsProvider } from "@/lib/platform-api";
+import { formatCurrency, relativeTime } from "@/lib/format";
+import { resaleApi, type PlatformSmsProvider, type SmsStock } from "@/lib/platform-api";
 import { toast } from "@/hooks/use-toast";
 
 /** Two decimals for small figures (a few shillings of profit is still real money at this scale). */
@@ -103,6 +103,104 @@ export function SmsProvidersCard() {
         />
       )}
     </article>
+  );
+}
+
+/** What NetPort still has at its providers, against what ISPs already paid for. */
+export function SmsStockCard() {
+  const qc = useQueryClient();
+  const q = useQuery({ queryKey: ["platform", "sms-stock"], queryFn: resaleApi.stock });
+  const refresh = useMutation({
+    mutationFn: resaleApi.refreshStock,
+    onSuccess: (d) => qc.setQueryData(["platform", "sms-stock"], d),
+    onError: (e) => toast({ title: "Could not ask the providers", description: errorMessage(e), variant: "destructive" }),
+  });
+  const d = q.data;
+  const n = (v: number) => v.toLocaleString("en-KE", { maximumFractionDigits: 0 });
+  return (
+    <article className="rounded-2xl border border-border/60 bg-card p-5">
+      <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="font-display text-lg font-bold">SMS stock</h2>
+          <p className="text-sm text-muted-foreground">What you have left at your providers, and what ISPs paid for but did not use yet.</p>
+        </div>
+        <Button size="sm" variant="outline" disabled={refresh.isPending} onClick={() => refresh.mutate()}>{refresh.isPending && <Loader2 className="mr-1 h-4 w-4 animate-spin" aria-hidden />}Check now</Button>
+      </div>
+      {q.isLoading ? (
+        <Skeleton className="h-24 w-full" />
+      ) : q.isError || !d ? (
+        <p className="text-sm text-danger">{errorMessage(q.error)} <button type="button" className="underline" onClick={() => q.refetch()}>Try again</button></p>
+      ) : (
+        <div className="space-y-3">
+          {d.short && (
+            <p role="alert" className="flex items-start gap-2 rounded-lg bg-warning-soft px-3 py-2 text-sm text-warning">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+              {d.unknown.length ? `The stock we can see may not cover what ISPs paid for. ${d.unknown.join(", ")} does not say what is left.` : "Your stock does not cover what ISPs already paid for. Buy more SMS."}
+            </p>
+          )}
+          <dl className="grid gap-3 sm:grid-cols-2">
+            <div className="rounded-xl border border-border p-4">
+              <dt className="text-xs text-muted-foreground">Left at your providers</dt>
+              <dd className="mt-1 text-2xl font-semibold tabular-nums">{d.stockSms === null ? "Not known" : `${n(d.stockSms)} SMS`}</dd>
+            </div>
+            <div className="rounded-xl border border-border p-4">
+              <dt className="text-xs text-muted-foreground">Sold to ISPs and not used yet</dt>
+              <dd className="mt-1 text-2xl font-semibold tabular-nums">{kes(d.soldKes)}</dd>
+              <dd className="text-xs text-muted-foreground">about {n(d.soldSms)} SMS</dd>
+            </div>
+          </dl>
+          {d.providers.length > 0 && (
+            <ul className="divide-y divide-border text-sm">
+              {d.providers.map((p) => (
+                <StockRow key={p.id} p={p} />
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </article>
+  );
+}
+
+/** One provider's stock, its own warning level, and what is wrong with the number. */
+function StockRow({ p }: { p: SmsStock["providers"][number] }) {
+  const qc = useQueryClient();
+  const [level, setLevel] = useState(p.lowSms === null ? "" : String(p.lowSms));
+  const n = (v: number) => v.toLocaleString("en-KE", { maximumFractionDigits: 0 });
+  const value = level.trim() === "" ? null : Number(level);
+  const ok = value === null || (Number.isInteger(value) && value >= 1 && value <= 10_000_000);
+  const save = useMutation({
+    mutationFn: () => resaleApi.setStockLevel(p.id, value),
+    onSuccess: (d) => {
+      qc.setQueryData(["platform", "sms-stock"], d);
+      toast({ title: value === null ? `No level for ${p.name}` : `You are told when ${p.name} has fewer than ${n(value)} SMS` });
+    },
+    onError: (e) => toast({ title: "Not saved", description: errorMessage(e), variant: "destructive" }),
+  });
+  return (
+    <li className="space-y-2 py-3">
+      <div className="flex flex-wrap justify-between gap-2">
+        <span>{p.name}{p.enabled ? "" : " (off)"}</span>
+        <span className="text-muted-foreground">
+          {p.stockSms !== null ? `${n(p.stockSms)} SMS` : p.canAsk ? "Not checked yet" : "Look on the provider's website"}
+          {p.checkedAt && p.canAsk ? `, ${relativeTime(p.checkedAt)}` : ""}
+          {p.error && <span className="text-danger"> · {p.error}</span>}
+        </span>
+      </div>
+      {p.low && <p role="alert" className="rounded-lg bg-warning-soft px-3 py-2 text-warning">Below your level of {n(p.lowSms!)} SMS. Top up at {p.name}.</p>}
+      {p.unread && <p role="alert" className="rounded-lg bg-warning-soft px-3 py-2 text-warning">{p.name} has not said what is left for a day, so this number may be wrong. Look on its website.</p>}
+      {p.canAsk ? (
+        <form className="flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
+          <div>
+            <Label htmlFor={`stock-${p.id}`} className="text-xs">Warn me below (SMS)</Label>
+            <Input id={`stock-${p.id}`} className="mt-1 w-36" type="number" inputMode="numeric" min={1} step={1} value={level} onChange={(e) => setLevel(e.target.value)} placeholder="No warning" />
+          </div>
+          <Button type="submit" size="sm" variant="outline" disabled={!ok || value === p.lowSms || save.isPending}>Save</Button>
+        </form>
+      ) : (
+        <p className="text-xs text-muted-foreground">{p.name} cannot be asked how many SMS are left, so NetPort cannot warn you about it.</p>
+      )}
+    </li>
   );
 }
 

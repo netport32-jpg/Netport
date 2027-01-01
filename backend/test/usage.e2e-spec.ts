@@ -1,5 +1,5 @@
 import { UsageService } from '../src/usage/usage.service';
-import { auth, createCustomer, createTestContext, inviteStaff, setupTenant, subscriberLogin, type TenantFixture, type TestContext } from './helpers';
+import { auth, createCustomer, createTestContext, enrollTotp, inviteStaff, setupTenant, subscriberLogin, type TenantFixture, type TestContext } from './helpers';
 
 const GB = 1024 ** 3;
 
@@ -31,6 +31,7 @@ describe('Usage, sessions, statements and receipts (S9, §20)', () => {
 
     const maker = await inviteStaff(ctx, t, 'accounting');
     const checker = await inviteStaff(ctx, t, 'accounting');
+    await enrollTotp(ctx, checker.token, checker.email);
     const manual = await ctx.http().post('/payments/manual').set(auth(maker.token)).send({ customerId: customer.id, amount: t.planPrice, provider: 'bank', reference: 'BANKREF9' }).expect(201);
     await ctx.http().post(`/payments/${manual.body.id}/approve`).set(auth(checker.token)).send({}).expect(201);
     paymentId = manual.body.id;

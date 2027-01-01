@@ -15,6 +15,7 @@ import {
   type TenantPlanTier,
 } from '../database/schema';
 import { MessagingCreditsService } from '../messaging/messaging-credits.service';
+import { centsToSms } from '../messaging/wallet-rules';
 import { clampDescription, clampReference, DarajaClient } from '../payments/mpesa/daraja.client';
 import { PaystackClient, PaystackError } from '../payments/paystack/paystack.client';
 import { verifyPaystackSignature } from '../payments/paystack/paystack-signature';
@@ -39,6 +40,8 @@ interface Quote {
   kind: PlatformPaymentKind;
   invoiceId: string | null;
   segments: number | null;
+  /** sms_credits: money for the message balance, bonus included. */
+  creditCents?: number;
   amountKes: number;
   planTier?: TenantPlanTier;
   label: string;
@@ -62,6 +65,8 @@ const SMS_BONUS: readonly [number, number][] = [[10_000, 0.1], [5_000, 0.06], [1
 const AI_BONUS: readonly [number, number][] = [[10_000, 0.08], [5_000, 0.05], [2_000, 0.02]];
 export const bonusRate = (table: readonly [number, number][], kes: number) => table.find(([min]) => kes >= min)?.[1] ?? 0;
 export const BONUS_TABLES = { sms: SMS_BONUS, ai: AI_BONUS };
+/** Extra money on a top-up of the message balance, exact: every rate is a whole percent. */
+export const smsBonusCents = (amountKes: number) => amountKes * Math.round(bonusRate(SMS_BONUS, amountKes) * 100);
 /** M-Pesa usually calls back within a minute; after this, ask it directly. */
 const STK_QUERY_AFTER_MS = 25_000;
 /** M-Pesa result code for "still being processed": not an answer yet. */
@@ -92,6 +97,8 @@ function toDto(p: PaymentRow, tenantName?: string) {
     provider: p.provider,
     amountKes: p.amountKes,
     segments: p.segments ?? undefined,
+    /** Added to the message balance, bonus included. */
+    creditKes: p.creditCents !== null ? p.creditCents / 100 : undefined,
     providerReceipt: p.providerReceipt ?? undefined,
     checkoutRequestId: p.checkoutRequestId ?? undefined,
     phone: p.phone ?? undefined,
@@ -132,21 +139,24 @@ export class PlatformPaymentsService {
       return { kind: 'saas_invoice', invoiceId: inv.id, segments: null, amountKes: inv.amountKes, label: `NetPort invoice ${inv.number}`, accountRef: inv.number, description: `NetPort ${inv.number}` };
     }
     if (f.kind === 'sms_credits') {
-      const { priceKesPerSegment } = await this.credits.getBalance(tenantId);
-      const price = Math.max(0.01, priceKesPerSegment);
-      // Bonus SMS on bigger top-ups; the price the ISP sees per SMS never changes.
-      const withBonus = (base: number, kes: number) => base + Math.floor(base * bonusRate(SMS_BONUS, kes));
-      if (f.amountKes !== undefined) {
-        const amountKes = Math.floor(f.amountKes);
-        if (amountKes < MIN_SMS_TOPUP_KES) throw badRequest('TOPUP_TOO_SMALL', `The smallest top-up is KES ${MIN_SMS_TOPUP_KES}`);
-        const segments = withBonus(Math.floor(amountKes / price + 1e-9), amountKes);
-        return { kind: 'sms_credits', invoiceId: null, segments, amountKes, label: `${segments} SMS credits (KES ${amountKes})`, accountRef: 'SMSCREDITS', description: 'SMS credits' };
-      }
+      const { priceCents } = await this.credits.getBalance(tenantId);
+      const price = Math.max(1, priceCents);
       const wanted = Math.floor(f.segments ?? 0);
-      if (wanted < 1) throw badRequest('INVALID_SEGMENTS', 'Segments must be at least 1');
-      const amountKes = Math.max(MIN_SMS_TOPUP_KES, Math.ceil(wanted * price - 1e-9));
-      const segments = withBonus(Math.floor(amountKes / price + 1e-9), amountKes);
-      return { kind: 'sms_credits', invoiceId: null, segments, amountKes, label: `${segments} SMS credits`, accountRef: 'SMSCREDITS', description: 'SMS credits' };
+      if (f.amountKes === undefined && wanted < 1) throw badRequest('INVALID_SEGMENTS', 'Say how many SMS, or how much money');
+      const amountKes = f.amountKes !== undefined ? Math.floor(f.amountKes) : Math.max(MIN_SMS_TOPUP_KES, Math.ceil((wanted * price) / 100));
+      if (amountKes < MIN_SMS_TOPUP_KES) throw badRequest('TOPUP_TOO_SMALL', `The smallest top-up is KES ${MIN_SMS_TOPUP_KES}`);
+      const creditCents = amountKes * 100 + smsBonusCents(amountKes);
+      return {
+        kind: 'sms_credits',
+        invoiceId: null,
+        // About how many SMS it is: also what the server version that counts SMS would add.
+        segments: centsToSms(creditCents, price),
+        creditCents,
+        amountKes,
+        label: `Message balance top-up (KES ${amountKes.toLocaleString('en-KE')})`,
+        accountRef: 'SMSCREDITS',
+        description: 'Messages',
+      };
     }
     if (f.kind === 'ai_credits') {
       const amountKes = Math.floor(f.amountKes);
@@ -202,6 +212,7 @@ export class PlatformPaymentsService {
           provider: 'paystack',
           amountKes: q.amountKes,
           segments: q.segments,
+          creditCents: q.creditCents,
           checkoutRequestId: reference,
           submittedByStaffId: staff.id,
           raw: rawOf(q),
@@ -227,13 +238,18 @@ export class PlatformPaymentsService {
     }
   }
 
+  /** The ISP's own payments; without the billing permission only top-ups of the message balance. */
+  private visibleTo(staff: StaffPrincipal) {
+    return and(eq(platformPayments.tenantId, staff.tenantId), staff.permissions.has('billing.manage') ? undefined : eq(platformPayments.kind, 'sms_credits'));
+  }
+
   /** Called when the ISP returns from Paystack: asks Paystack, never trusts the URL. */
   async confirmCheckout(staff: StaffPrincipal, reference: string) {
     const [p] = await this.db.asSystem((tx) =>
       tx
         .select()
         .from(platformPayments)
-        .where(and(eq(platformPayments.checkoutRequestId, reference), eq(platformPayments.tenantId, staff.tenantId), eq(platformPayments.method, 'checkout')))
+        .where(and(eq(platformPayments.checkoutRequestId, reference), this.visibleTo(staff), eq(platformPayments.method, 'checkout')))
         .limit(1),
     );
     if (!p) throw notFound('Payment', 'PAYMENT_NOT_FOUND');
@@ -334,6 +350,7 @@ export class PlatformPaymentsService {
           provider: input.provider,
           amountKes: q.amountKes,
           segments: q.segments,
+          creditCents: q.creditCents,
           providerReceipt: reference,
           note: input.note?.slice(0, 500) ?? null,
           submittedByStaffId: staff.id,
@@ -362,7 +379,7 @@ export class PlatformPaymentsService {
       const [p] = await tx
         .select()
         .from(platformPayments)
-        .where(and(eq(platformPayments.id, paymentId), eq(platformPayments.tenantId, staff.tenantId)))
+        .where(and(eq(platformPayments.id, paymentId), this.visibleTo(staff)))
         .for('update');
       if (!p) throw notFound('Payment', 'PAYMENT_NOT_FOUND');
       if (p.status === 'success') throw conflict('ALREADY_PAID', 'This payment is already on your account');
@@ -395,7 +412,7 @@ export class PlatformPaymentsService {
    */
   async getForTenant(staff: StaffPrincipal, paymentId: string) {
     const [p] = await this.db.asSystem((tx) =>
-      tx.select().from(platformPayments).where(and(eq(platformPayments.id, paymentId), eq(platformPayments.tenantId, staff.tenantId))).limit(1),
+      tx.select().from(platformPayments).where(and(eq(platformPayments.id, paymentId), this.visibleTo(staff))).limit(1),
     );
     if (!p) throw notFound('Payment', 'PAYMENT_NOT_FOUND');
     if (p.status === 'processing' && p.method === 'stk' && p.checkoutRequestId && Date.now() - p.createdAt.getTime() > STK_QUERY_AFTER_MS) {
@@ -540,6 +557,7 @@ export class PlatformPaymentsService {
           provider: 'mpesa',
           amountKes: input.amountKes,
           segments: input.segments,
+          creditCents: input.creditCents,
           phone: input.phone,
           submittedByStaffId: staff.id,
           raw: rawOf(input),
@@ -819,14 +837,15 @@ export class PlatformPaymentsService {
     if (p.kind === 'prepay') return this.recordPrepay(tx, p);
     if (p.kind === 'ai_credits' && p.segments) {
       await this.aiCredits.adjust(p.tenantId, p.segments, 'topup', null, `Bought for KES ${p.amountKes} (payment ${p.id.slice(0, 8)})`, tx);
-    } else if (p.kind === 'sms_credits' && p.segments) {
+    } else if (p.kind === 'sms_credits' && (p.creditCents || p.segments)) {
       await this.credits.credit(
         p.tenantId,
-        p.segments,
+        // Started before the balance was money: it bought a number of SMS, and that is what it gets.
+        p.creditCents ?? { sms: p.segments! },
         {
           reason: 'mpesa_topup',
-          kesAmount: p.amountKes,
-          note: p.note ?? 'SMS credit purchase',
+          paidKes: p.amountKes,
+          note: p.note,
           relatedType: 'platform_payment',
           relatedId: p.id,
           createdById: approvedById,

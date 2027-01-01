@@ -2,13 +2,14 @@ import { Module } from '@nestjs/common';
 import { AlertsController } from '../alerts/alerts.controller';
 import { SignalsService } from '../alerts/signals.service';
 import { WatchService } from '../alerts/watch.service';
+import { MarketingModule } from '../marketing/marketing.module';
 import { PlatformModule } from '../platform/platform.module';
 import { WhatsNewModule } from '../whats-new/whats-new.module';
 import { ConnectionsModule } from '../connections/connections.module';
 import { WorkerHost } from './worker.host';
 
 @Module({
-  imports: [PlatformModule, WhatsNewModule, ConnectionsModule],
+  imports: [MarketingModule, PlatformModule, WhatsNewModule, ConnectionsModule],
   controllers: [AlertsController],
   providers: [WorkerHost, WatchService, SignalsService],
   exports: [WorkerHost, WatchService, SignalsService],

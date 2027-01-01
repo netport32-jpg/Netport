@@ -306,6 +306,8 @@ export class ImportsService {
               signedIn: sql<boolean>`${customers.lastLoginAt} is not null`,
               paid: sql<boolean>`exists (select 1 from ${payments} p where p.customer_id = ${cid})`,
               paidInvoice: sql<boolean>`exists (select 1 from ${invoices} i where i.customer_id = ${cid} and i.status = 'paid')`,
+              // Money that is not only what the file said they had: moved here, given by staff or earned.
+              money: sql<boolean>`exists (select 1 from ${customerCredits} cc where cc.customer_id = ${cid} and (cc.kind <> 'adjustment' or cc.request_key is not null))`,
               connected: sql<boolean>`exists (select 1 from ${radiusSessions} r join ${serviceAccounts} s on s.id = r.service_account_id where s.customer_id = ${cid})`,
             })
             .from(customers)
@@ -313,11 +315,12 @@ export class ImportsService {
             .for('update');
           const removable: string[] = [];
           for (const r of rows) {
-            const reason = r.paid || r.paidInvoice ? 'has paid since' : r.signedIn ? 'has signed in' : r.connected ? 'has connected' : null;
+            const reason = r.paid || r.paidInvoice ? 'has paid since' : r.money ? 'has credit since' : r.signedIn ? 'has signed in' : r.connected ? 'has connected' : null;
             if (reason) kept.push({ id: r.id, accountNumber: r.accountNumber, reason });
             else removable.push(r.id);
           }
           // Cascades: subscriptions, services, opening-balance credits and invoices, legacy payments.
+          // The database lets those balances go only for an import this recent, and logs each one.
           if (removable.length) removed += (await tx.delete(customers).where(inArray(customers.id, removable)).returning({ id: customers.id })).length;
         }
       }

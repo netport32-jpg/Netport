@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { BillingCycleProcessor } from '../src/billing/billing-cycle.processor';
 import { hashPassword } from '../src/auth/passwords';
 import { DatabaseService } from '../src/database/database.service';
+import { ReferralRewardsService } from '../src/marketing/referral-rewards.service';
 import { OffersService } from '../src/marketing/offers.service';
 import { MessagingService, type SmsJob } from '../src/messaging/messaging.service';
 import { PaymentLedger } from '../src/payments/payment-ledger.service';
@@ -43,7 +44,7 @@ describe('Messages, referral rewards and RouterOS versions (e2e)', () => {
       [t.tenantId, id, amount, uniq('INV-')],
     );
   /** One credited payment, by the same path as every real one. */
-  async function pay(customerId: string, amount = 100) {
+  async function pay(customerId: string, amount = 1500) {
     const [p] = await q<{ id: string }>(
       `insert into payments (tenant_id, customer_id, provider, method, status, amount) values ($1, $2, 'manual', 'cash', 'pending', $3) returning id`,
       [t.tenantId, customerId, amount],
@@ -68,6 +69,8 @@ describe('Messages, referral rewards and RouterOS versions (e2e)', () => {
     );
     return r.id;
   }
+  /** Rewards wait 14 days: the hourly job, as if that time has passed. Two at once, as with two workers. */
+  const waitOver = () => Promise.all([1, 2].map(() => ctx.app.get(ReferralRewardsService).run(new Date(Date.now() + 15 * 24 * HOUR))));
   const rewards = (customerId: string) => q<{ id: string; status: string; voucher_id: string | null }>(`select * from referral_rewards where customer_id = $1`, [customerId]);
   const rewardCredit = async (customerId: string) => q<{ amount: number }>(`select amount from customer_credits where customer_id = $1 and kind = 'referral_reward'`, [customerId]);
 
@@ -257,6 +260,8 @@ describe('Messages, referral rewards and RouterOS versions (e2e)', () => {
       await referral(a.id, b.id);
       await Promise.all([pay(b.id), pay(b.id)]);
       await pay(b.id);
+      expect(await rewardCredit(a.id)).toEqual([]);
+      await waitOver();
       expect(await rewardCredit(a.id)).toEqual([{ amount: 500 }]);
       expect(await rewards(a.id)).toHaveLength(1);
       const token = await subscriberLogin(ctx, t, a.phone);
@@ -270,6 +275,7 @@ describe('Messages, referral rewards and RouterOS versions (e2e)', () => {
       const [a, b] = [await customer(end), await customer()];
       await referral(a.id, b.id);
       await Promise.all([pay(b.id), pay(b.id)]);
+      await waitOver();
       const [s] = await q<{ expires_at: Date }>(`select expires_at from subscriptions where customer_id = $1`, [a.id]);
       expect(s.expires_at.getTime() - end.getTime()).toBe(7 * 24 * HOUR);
       expect(await q(`select id from service_extensions where customer_id = $1`, [a.id])).toHaveLength(1);
@@ -282,6 +288,7 @@ describe('Messages, referral rewards and RouterOS versions (e2e)', () => {
       await q(`update subscriptions set status = 'paused', paused_at = now(), paused_until = now() + interval '5 days' where customer_id = $1`, [a.id]);
       await referral(a.id, b.id);
       await pay(b.id);
+      await waitOver();
       const [s] = await q<{ expires_at: Date; status: string }>(`select expires_at, status from subscriptions where customer_id = $1`, [a.id]);
       expect(s.status).toBe('paused');
       expect(s.expires_at.getTime() - end.getTime()).toBe(7 * 24 * HOUR);
@@ -292,6 +299,7 @@ describe('Messages, referral rewards and RouterOS versions (e2e)', () => {
       const [a, b] = [await customer(), await customer()];
       await referral(a.id, b.id);
       await Promise.all([pay(b.id), pay(b.id)]);
+      await waitOver();
       const token = await subscriberLogin(ctx, t, a.phone);
       const [mine] = (await ctx.http().get('/me/referrals/rewards').set(auth(token)).expect(200)).body.data as { voucherCode: string; status: string }[];
       expect(mine.voucherCode).toMatch(/^REF-/);
@@ -311,6 +319,7 @@ describe('Messages, referral rewards and RouterOS versions (e2e)', () => {
       const [a, b] = [await customer(), await customer()];
       await referral(a.id, b.id);
       await pay(b.id);
+      await waitOver();
       const [r] = await rewards(a.id);
       const [copy] = await q<{ type: string; value: number; is_active: boolean }>(`select type, value, is_active from vouchers where id = $1`, [r.voucher_id]);
       expect(r.voucher_id).not.toBe(v.id);
@@ -327,12 +336,15 @@ describe('Messages, referral rewards and RouterOS versions (e2e)', () => {
       await pay(b.id);
       expect(await rewards(a.id)).toHaveLength(0);
       const last = await pay(b.id);
+      await waitOver();
       expect(await rewardCredit(a.id)).toHaveLength(1);
       // Reversed afterwards, then paid again: still one reward.
       await q(`update payments set status = 'reversed' where id = $1`, [last.id]);
       await pay(b.id);
       await pay(b.id);
-      expect(await rewardCredit(a.id)).toHaveLength(1);
+      await waitOver();
+      // Given once, taken back once (the payment is gone), and never given again.
+      expect(await rewardCredit(a.id)).toEqual([{ amount: 500 }, { amount: -500 }]);
     });
 
     it('keeps to the monthly limit when two friends pay at the same moment', async () => {
@@ -341,6 +353,7 @@ describe('Messages, referral rewards and RouterOS versions (e2e)', () => {
       await referral(a.id, b.id);
       await referral(a.id, c.id);
       await Promise.all([pay(b.id), pay(c.id)]);
+      await waitOver();
       expect(await rewardCredit(a.id)).toHaveLength(1);
     });
   });

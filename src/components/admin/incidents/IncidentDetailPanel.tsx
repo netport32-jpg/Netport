@@ -11,6 +11,7 @@ import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { useAdminPermissions } from "@/components/admin/useAdminPermissions";
+import { smsCostText } from "@/lib/messages-api";
 import { errorMessage } from "@/lib/api";
 import { formatDate, relativeTime } from "@/lib/format";
 import { incidentsApi, NEXT_STATUS, SIGNAL_LABEL, type IncidentDetail, type IncidentEvent, type IncidentPatch, type IncidentStatus } from "@/lib/incidents-api";
@@ -294,7 +295,9 @@ function AffectedList({ id }: { id: string }) {
 function NotifyDialog({ incident, open, onOpenChange, onSent }: { incident: IncidentDetail; open: boolean; onOpenChange: (o: boolean) => void; onSent: () => void }) {
   const [inApp, setInApp] = useState(true);
   const [sms, setSms] = useState(false);
-  const est = useQuery({ queryKey: ["admin", "incident", incident.id, "estimate", incident.publicMessage, incident.eta], queryFn: () => incidentsApi.notifyEstimate(incident.id), enabled: open });
+  const est = useQuery({ queryKey: ["admin", "incident", incident.id, "estimate", incident.publicMessage, incident.eta], queryFn: () => incidentsApi.notifyEstimate(incident.id), enabled: open, staleTime: 0 });
+  const people = est.data ? est.data.recipients + (sms ? est.data.smsOnly : 0) : 0;
+  const nobody = !!est.data && est.data.recipients + est.data.smsOnly === 0;
   const send = useMutation({
     mutationFn: () => incidentsApi.notify(incident.id, { inApp, sms }),
     onSuccess: (r) => {
@@ -309,22 +312,38 @@ function NotifyDialog({ incident, open, onOpenChange, onSent }: { incident: Inci
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Tell affected customers</DialogTitle>
-          <DialogDescription>Each customer gets this message once; sending again only reaches people added since.</DialogDescription>
+          <DialogDescription>Each customer gets one message about this outage. To send an update, save a new expected fix time first.</DialogDescription>
         </DialogHeader>
         {est.data ? (
           <div className="space-y-3 text-sm">
+            {nobody ? (
+              <p className="rounded-lg border border-border bg-surface-sunken p-3">Everyone affected already knows, so nothing would be sent. To tell them more, save a new expected fix time first.</p>
+            ) : (
+              <p>
+                <span className="font-medium">{people.toLocaleString("en-KE")} customer{people === 1 ? "" : "s"}</span> will get {est.data.update ? "this update" : "this message"}.
+                {est.data.alreadyTold > 0 && ` ${est.data.alreadyTold.toLocaleString("en-KE")} already had it.`}
+                {est.data.smsOnly > 0 && !sms && ` ${est.data.smsOnly.toLocaleString("en-KE")} were told in the app only: tick SMS to reach them by phone too.`}
+                {est.data.knowElsewhere > 0 && ` ${est.data.knowElsewhere.toLocaleString("en-KE")} already know from another outage.`}
+              </p>
+            )}
             <blockquote className="rounded-lg border-l-4 border-primary bg-surface-sunken p-3">{est.data.message}</blockquote>
             <label className="flex items-center gap-2">
-              <Checkbox checked={inApp} onCheckedChange={(v) => setInApp(!!v)} /> In the app ({est.data.recipients} customers)
+              <Checkbox checked={inApp} onCheckedChange={(v) => setInApp(!!v)} /> In the app (free)
             </label>
             <label className="flex items-start gap-2">
               <Checkbox className="mt-0.5" checked={sms} onCheckedChange={(v) => setSms(!!v)} />
               <span>
-                SMS: {est.data.segmentsPerMessage} segment(s) each, {est.data.totalSegments} in total
-                <span className="block text-xs text-muted-foreground">Paid from your SMS credits unless your own gateway carries service messages.</span>
+                SMS: {smsCostText(est.data.recipients + est.data.smsOnly, est.data.segmentsPerMessage, est.data.costKes, est.data.balanceKes)}
+                {sms && est.data.balanceWarning && <span className="block text-xs font-medium text-warning">{est.data.balanceWarning}</span>}
+                <span className="block text-xs text-muted-foreground">Whoever is told by SMS also gets one SMS when it is fixed.</span>
               </span>
             </label>
           </div>
+        ) : est.isError ? (
+          <p role="alert" className="text-sm text-danger">
+            {errorMessage(est.error)}{" "}
+            <Button variant="link" size="sm" className="h-auto p-0" onClick={() => void est.refetch()}>Try again</Button>
+          </p>
         ) : (
           <Skeleton className="h-28" />
         )}
@@ -332,7 +351,7 @@ function NotifyDialog({ incident, open, onOpenChange, onSent }: { incident: Inci
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          <Button onClick={() => send.mutate()} disabled={send.isPending || (!inApp && !sms) || !est.data}>
+          <Button onClick={() => send.mutate()} disabled={send.isPending || (!inApp && !sms) || !est.data || people === 0}>
             {send.isPending ? "Sending…" : "Send"}
           </Button>
         </DialogFooter>

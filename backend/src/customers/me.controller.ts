@@ -126,8 +126,8 @@ export class MeController {
 
   /** What switching to `planId` costs now and when it takes effect. */
   @Get('plan-change/quote')
-  planChangeQuote(@CurrentSubscriber() sub: SubscriberPrincipal, @Query(zBody(z.object({ planId: z.uuid() }).strict())) q: { planId: string }) {
-    return this.customers.quotePlanChangeFor(sub.tenantId, sub.id, q.planId);
+  planChangeQuote(@CurrentSubscriber() sub: SubscriberPrincipal, @Query(zBody(z.object({ planId: z.uuid(), voucherCode: z.string().trim().max(40).optional() }).strict())) q: { planId: string; voucherCode?: string }) {
+    return this.customers.quotePlanChangeFor(sub.tenantId, sub.id, q.planId, q.voucherCode || undefined);
   }
 
   @Audit('subscriber.plan_change_cancel', 'customer')
@@ -176,10 +176,11 @@ export class MeController {
   @Get('payment-instructions')
   async paymentInstructions(@CurrentSubscriber() sub: SubscriberPrincipal) {
     const methods = await this.payMethods.forCustomer(sub.tenantId, sub);
-    const money = await this.db.tx((tx) => this.billing.amountDue(tx, sub.id));
+    const [money, leftToPay] = await this.db.tx(async (tx) => [await this.billing.amountDue(tx, sub.id), await this.billing.leftToPay(tx, sub.id)] as const);
     return {
       accountNumber: sub.accountNumber,
       amountDue: money.due,
+      leftToPay,
       // What is left for a package after older debts; below zero when they owe. The pay screen takes
       // it off the package price, so it shows exactly what the prompt will ask for.
       creditBalance: money.available,

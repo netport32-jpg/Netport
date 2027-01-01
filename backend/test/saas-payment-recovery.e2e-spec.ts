@@ -21,14 +21,14 @@ describe('Paying NetPort: crashes and lost confirmations (e2e)', () => {
   let hook: string;
   const q = (text: string, v: unknown[] = []) => ctx.admin.query(text, v);
   const payment = async (id: string) => (await q(`select * from platform_payments where id = $1`, [id])).rows[0];
-  const balance = async () => Number((await q(`select balance_segments from tenant_message_balances where tenant_id = $1`, [a.tenantId])).rows[0].balance_segments);
+  const balance = async () => Number((await q(`select balance_cents from tenant_message_balances where tenant_id = $1`, [a.tenantId])).rows[0].balance_cents);
   /** As if the prompt was sent this long ago and nobody has asked about it since. */
   const age = (id: string, minutes: number) =>
     q(`update platform_payments set created_at = now() - make_interval(mins => $2), updated_at = now() - make_interval(mins => $2) where id = $1`, [id, minutes]);
 
   async function buySms() {
     const res = await ctx.http().post('/saas-billing/sms-credits/stk').set(auth(a.ownerToken)).send({ amountKes: 100, phone: nextPhone() }).expect(201);
-    return { id: res.body.id as string, checkout: res.body.checkoutRequestId as string, segments: res.body.segments as number };
+    return { id: res.body.id as string, checkout: res.body.checkoutRequestId as string, cents: Math.round(res.body.creditKes * 100) };
   }
   async function payInvoice(amount = 1500) {
     const inv = (await q(`insert into platform_invoices (tenant_id, number, amount_kes, status, due_at) values ($1, $2, $3, 'open', now() + interval '7 days') returning id`, [a.tenantId, uniq('INV-'), amount])).rows[0].id as string;
@@ -93,14 +93,24 @@ describe('Paying NetPort: crashes and lost confirmations (e2e)', () => {
     await age(p.id, 5);
     await service.recheckUnanswered();
     expect((await payment(p.id)).status).toBe('success');
-    expect(await balance()).toBe(before + p.segments);
+    expect(await balance()).toBe(before + p.cents);
 
     // The callback finally arrives: nothing is added twice, but its receipt code is kept.
     const receipt = uniq('RCP').toUpperCase();
     await callback(p.checkout, 0, receipt);
     await service.recheckUnanswered();
-    expect(await balance()).toBe(before + p.segments);
+    expect(await balance()).toBe(before + p.cents);
     expect((await payment(p.id)).provider_receipt).toBe(receipt);
+  });
+
+  it('a top-up started before the balance was money still gives the SMS it promised, once', async () => {
+    const before = await balance();
+    const p = await buySms();
+    await q(`update platform_payments set credit_cents = null, segments = 350 where id = $1`, [p.id]);
+    const code = uniq('RCP').toUpperCase();
+    await Promise.all([callback(p.checkout, 0, code), callback(p.checkout, 0, code)]);
+    await callback(p.checkout, 0, code);
+    expect(await balance()).toBe(before + 350 * 60);
   });
 
   it('keeps the invoice open when switching the ISP on fails, then settles both together', async () => {
@@ -154,7 +164,7 @@ describe('Paying NetPort: crashes and lost confirmations (e2e)', () => {
     ctx.daraja.queryResults.set(p.checkout, { resultCode: '0', resultDesc: 'ok' });
     await age(p.id, 5);
     await Promise.all([callback(p.checkout, 0, receipt), service.recheckUnanswered(), callback(p.checkout, 0, receipt), service.recheckUnanswered(), callback(p.checkout, 0, receipt)]);
-    expect(await balance()).toBe(before + p.segments);
+    expect(await balance()).toBe(before + p.cents);
     const ledger = await q(`select count(*)::int as n from tenant_message_ledger where ref_id = $1`, [p.id]);
     expect(ledger.rows[0].n).toBe(1);
   });
@@ -168,7 +178,7 @@ describe('Paying NetPort: crashes and lost confirmations (e2e)', () => {
     expect((await payment(p.id)).status).toBe('success');
     await callback(p.checkout, 1037);
     expect((await payment(p.id)).status).toBe('success');
-    expect(await balance()).toBe(before + p.segments);
+    expect(await balance()).toBe(before + p.cents);
   });
 
   it('stops asking after three days, but a confirmation after that still counts', async () => {

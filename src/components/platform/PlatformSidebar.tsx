@@ -1,6 +1,6 @@
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import {
-  LayoutDashboard, Building2, Receipt, Package, Activity, LogOut, Crown, BookOpen, ShieldAlert, Fingerprint, MessageSquare, Landmark, Bot, HeartPulse, RadioTower, Users, Lightbulb,
+  LayoutDashboard, Building2, Receipt, Package, Activity, LogOut, Crown, BookOpen, ShieldAlert, Fingerprint, MessageSquare, Landmark, Bot, HeartPulse, RadioTower, Users, Lightbulb, TrendingUp,
 } from "lucide-react";
 import {
   Sidebar, SidebarContent, SidebarGroup, SidebarGroupContent,
@@ -31,6 +31,7 @@ const GROUPS: { label: string; items: Item[] }[] = [
   {
     label: "Money",
     items: [
+      { to: "/platform/business", label: "Business", icon: TrendingUp },
       { to: "/platform/billing", label: "SaaS billing", icon: Receipt },
       { to: "/platform/receiving", label: "Receiving", icon: Landmark },
       { to: "/platform/plans", label: "Prices", icon: Package },
@@ -39,7 +40,7 @@ const GROUPS: { label: string; items: Item[] }[] = [
   {
     label: "Resale",
     items: [
-      { to: "/platform/messaging", label: "SMS credits", icon: MessageSquare },
+      { to: "/platform/messaging", label: "SMS and credits", icon: MessageSquare },
       { to: "/platform/assistant", label: "Assistant credit", icon: Bot },
     ],
   },

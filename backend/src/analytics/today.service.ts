@@ -4,6 +4,8 @@ import { DatabaseService, type Tx } from '../database/database.service';
 import { customers, plans, subscriptions, tenantSettings } from '../database/schema';
 import type { StaffPrincipal } from '../common/principal';
 import { MessagingCreditsService } from '../messaging/messaging-credits.service';
+import { WalletWarningsService } from '../messaging/wallet-warnings.service';
+import { MessagingService } from '../messaging/messaging.service';
 import { RenewalRemindersService, type ReminderTarget } from '../billing/renewal-reminders.service';
 import { nairobiDate } from '../billing/renewal-reminders.service';
 import { normalizeKePhone } from '../common/zod.pipe';
@@ -26,6 +28,8 @@ export class TodayService {
   constructor(
     private readonly db: DatabaseService,
     private readonly credits: MessagingCreditsService,
+    private readonly warnings: WalletWarningsService,
+    private readonly messaging: MessagingService,
     private readonly reminders: RenewalRemindersService,
   ) {}
 
@@ -151,18 +155,20 @@ export class TodayService {
       }
 
       if (can('billing.manage') || can('finance.view')) {
-        const sms = await this.credits.getBalance(staff.tenantId).catch(() => null);
+        const sms = await this.warnings.balance(staff.tenantId).catch(() => null);
         const inv = await one(sql`
           select count(*)::int as n, coalesce(sum(amount_kes), 0)::int as amount, min(due_at) as due_at
           from platform_invoices where tenant_id = ${staff.tenantId} and status in ('open', 'overdue')`);
         out.balances = {
-          sms: sms ? { segments: sms.balanceSegments, low: sms.lowBalance, kesPerSegment: sms.priceKesPerSegment } : null,
+          sms: sms ? { balanceKes: sms.balanceKes, low: sms.lowBalance } : null,
           saasInvoice: num(inv.n) ? { amount: num(inv.amount), dueAt: inv.due_at } : null,
         };
       }
 
-      if (can('customers.extend')) {
-        const a = await one(sql`select count(*)::int as n from approval_requests where status = 'requested' and expires_at > now()`);
+      if (can('customers.extend') || can('payments.approve')) {
+        const a = await one(sql`
+          select count(*)::int as n from approval_requests where status = 'requested' and expires_at > now()
+            and ((kind = 'extend' and ${can('customers.extend')}) or (kind = 'credit' and ${can('payments.approve')}))`);
         out.approvals = { waiting: num(a.n) };
       }
 
@@ -200,23 +206,28 @@ export class TodayService {
   /** What "send a reminder to all" would cost, shown before anything is sent. */
   async remindEstimate(staff: StaffPrincipal, window: 'today' | 'tomorrow') {
     const targets = await this.db.tx((tx) => this.expiring(tx, staff.tenantId, window));
-    const balance = await this.credits.getBalance(staff.tenantId).catch(() => null);
-    if (!targets.length) return { recipients: 0, segmentsEach: 0, totalSegments: 0, kes: 0, balanceSegments: balance?.balanceSegments ?? null, sample: null };
+    if (!targets.length) return { recipients: 0, segmentsEach: 0, totalSegments: 0, kes: 0, balanceKes: null, balanceWarning: null, sample: null };
     const paybill = await this.reminders.paybillCode(staff.tenantId);
     const sample = await this.reminders.sampleSms(staff.tenantId, targets[0], window === 'today' ? '0d' : '1d', paybill);
     const est = this.credits.estimate(sample, targets.length);
+    const { costKes, balanceKes, balanceWarning } = await this.messaging.smsCost(staff.tenantId, 'lifecycle', est.segments, targets.length);
     return {
       recipients: targets.length,
       segmentsEach: est.segments,
       totalSegments: est.totalSegments,
-      kes: balance ? est.totalSegments * balance.priceKesPerSegment : null,
-      balanceSegments: balance?.balanceSegments ?? null,
+      /** Nothing to pay NetPort when the ISP's own gateway sends it. */
+      kes: costKes,
+      balanceKes,
+      balanceWarning,
       sample,
     };
   }
 
   async remindAll(staff: StaffPrincipal, window: 'today' | 'tomorrow') {
     const targets = await this.db.tx((tx) => this.expiring(tx, staff.tenantId, window));
+    const est = await this.remindEstimate(staff, window);
+    // Nobody is charged for SMS when reminders go to the app only.
+    if (est.kes && (await this.messaging.remindsBySms(staff.tenantId))) await this.messaging.mustAfford(staff.tenantId, 'lifecycle', est.segmentsEach, est.recipients);
     const paybill = await this.reminders.paybillCode(staff.tenantId);
     const stamp = nairobiDate(new Date());
     let sent = 0;

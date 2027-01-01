@@ -4,7 +4,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { platformApi } from "@/lib/platform-api";
 import { formatKes } from "@/lib/platform-types";
 
-const KIND_LABEL: Record<string, string> = { saas_invoice: "Invoices", plan_start: "Plan starts", prepay: "Paid ahead", sms_credits: "SMS credit", ai_credits: "AI credit" };
+const KIND_LABEL: Record<string, string> = { saas_invoice: "Invoices", plan_start: "Plan starts", prepay: "Paid ahead", sms_credits: "Message top-ups", ai_credits: "AI credit" };
 const monthName = (m: string) => new Date(`${m}-01T00:00:00`).toLocaleDateString("en-GB", { month: "short", year: "2-digit" });
 
 /** Overview: service NetPort still owes (credits sold, not used), cash by month, and trials → paying. */
@@ -24,7 +24,7 @@ export function MoneyCard() {
           <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">Owed in service</p>
           <p className="mt-1 text-xs text-muted-foreground">Credits ISPs paid for but haven't used. Keep at least this much prepaid with the SMS and AI providers.</p>
           <dl className="mt-2 space-y-1 text-sm">
-            <div className="flex justify-between"><dt>SMS credit</dt><dd className="num">{formatKes(o.smsKes)} <span className="text-xs text-muted-foreground">({o.smsSegments.toLocaleString("en-KE")} SMS)</span></dd></div>
+            <div className="flex justify-between"><dt>Message balances</dt><dd className="num">{formatKes(o.smsKes)} <span className="text-xs text-muted-foreground">(about {o.smsSegments.toLocaleString("en-KE")} SMS)</span></dd></div>
             <div className="flex justify-between"><dt>AI credit</dt><dd className="num">{formatKes(o.aiKes)} <span className="text-xs text-muted-foreground">(≈ US${o.aiCostUsdEstimate} at cost)</span></dd></div>
             <div className="flex justify-between"><dt>Plans paid ahead</dt><dd className="num">{formatKes(o.advanceKes)}</dd></div>
           </dl>

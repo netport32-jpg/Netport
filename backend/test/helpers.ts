@@ -25,6 +25,20 @@ export class CaptureSms extends SmsSender {
     if (!code) throw new Error(`No OTP sent to ${phone}`);
     return code;
   }
+
+  private readonly read = new Map<string, number>();
+  /**
+   * The code of the request just made. The server answers after a fixed time, whether or not the SMS
+   * has left. Reading the same code again waits 3 s, then gives it.
+   */
+  async codeFor(phone: string): Promise<string> {
+    const after = this.read.get(phone) ?? 0;
+    const fresh = () => this.sent.slice(after).some((m) => m.to === phone && /\b\d{6}\b/.test(m.message));
+    for (let i = 0; i < 60 && !fresh(); i++) await new Promise((r) => setTimeout(r, 50));
+    const code = this.lastCodeFor(phone);
+    this.read.set(phone, this.sent.length);
+    return code;
+  }
 }
 
 export interface TestContext {
@@ -54,6 +68,8 @@ export async function createTestContext(host = '127.0.0.1'): Promise<TestContext
     throw new Error('Tests must run with in-memory queues and the mock Daraja client');
   }
   const admin = new Pool({ connectionString: process.env.MIGRATION_DATABASE_URL, options: '-c app.bypass_rls=on', max: 2 });
+  // One left by another file would send this file's messages to a real company first.
+  await admin.query('delete from platform_sms_gateways');
   // Listen once: supertest otherwise opens and closes the shared server per request, which cuts off parallel ones.
   await app.listen(0, host);
   const server = app.getHttpServer() as App;
@@ -135,7 +151,7 @@ export async function setupTenant(ctx: TestContext, opts: { planPrice?: number; 
   // OTP sign-in is off by default (password-first). These suites exercise OTP flows, so opt in explicitly.
   await ctx.http().patch('/tenant/config').set(auth(ownerToken)).send({ auth: { otpLogin: true } }).expect(200);
   // SMS is debit-before-send; fund the tenant's prepaid wallet the way the platform console does.
-  await ctx.app.get(MessagingCreditsService).credit(tenantId, 1000, { reason: 'adjustment', note: 'test fixture' });
+  await ctx.app.get(MessagingCreditsService).credit(tenantId, 60_000, { reason: 'adjustment', note: 'test fixture' });
 
   const planPrice = opts.planPrice ?? 1500;
   const plan = await ctx
@@ -259,7 +275,7 @@ export async function createCustomer(ctx: TestContext, t: TenantFixture, planId?
 
 export async function subscriberLogin(ctx: TestContext, t: TenantFixture, phone: string): Promise<string> {
   await ctx.http().post('/auth/otp/request').set('X-Tenant-Slug', t.slug).send({ identifier: phone }).expect(200);
-  const code = ctx.sms.lastCodeFor(phone);
+  const code = await ctx.sms.codeFor(phone);
   const res = await ctx
     .http()
     .post('/auth/otp/verify')

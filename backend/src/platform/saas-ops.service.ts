@@ -40,7 +40,7 @@ export class SaasOpsService {
           (select coalesce(sum(${incomeAmount()}), 0)::int from payments p where p.tenant_id = t.id and ${isIncome()} and p.paid_at >= d.from_at and p.paid_at < d.to_at) as collections,
           (select coalesce(sum(${incomeAmount()}), 0)::int from payments p where p.tenant_id = t.id and ${isIncome()} and p.paid_at >= d.from_at and p.paid_at < d.to_at
              and exists (select 1 from service_accounts sa where sa.tenant_id = t.id and sa.customer_id = p.customer_id and sa.type = 'hotspot')) as hotspot,
-          (select coalesce(sum(l.segments), 0)::int from tenant_message_ledger l where l.tenant_id = t.id and l.direction = 'debit' and l.created_at >= d.from_at and l.created_at < d.to_at) as sms,
+          (select coalesce(sum(l.segments), 0)::int from tenant_message_ledger l where l.tenant_id = t.id and l.direction = 'debit' and l.reason not in ('adjustment', 'conversion') and l.created_at >= d.from_at and l.created_at < d.to_at) as sms,
           (select count(*)::int from assistant_messages m join assistant_conversations c on c.id = m.conversation_id where m.tenant_id = t.id and c.channel = 'whatsapp' and m.author in ('agent','staff') and m.created_at >= d.from_at and m.created_at < d.to_at) as whatsapp,
           (select (coalesce(-sum(a.credits), 0) + coalesce(ceil(sum(a.cost_micro_usd) filter (where a.credits = 0) / 1e6 * ${env.ASSISTANT_KES_PER_USD}::numeric * 100), 0))::int
              from assistant_ledger a where a.tenant_id = t.id and a.reason = 'usage' and a.created_at >= d.from_at and a.created_at < d.to_at) as ai

@@ -207,6 +207,8 @@ export async function request<T>(path: string, opts: RequestOptions = {}): Promi
       err = await toApiError(res);
     }
     if (err.code === "ACCOUNT_DISABLED" && !opts.noRefresh) useAuth.getState().clear();
+    // Suspended for not paying while the app was open: the new session shows the page to pay.
+    if (err.code === "PAY_ONLY" && currentSession() && !currentSession()!.payOnly) void renew();
     throw err;
   }
   return parse<T>(res, opts);
@@ -343,7 +345,7 @@ async function askForSession(held: string | undefined, asOf: number): Promise<Re
       continue;
     }
     if (err.status !== 401) return { failed: err };
-    useAuth.getState().clear();
+    useAuth.getState().clear(err.code === "SESSION_IDLE" ? "idle" : err.code === "SESSION_TOO_LONG" ? "max" : err.code === "ACCOUNT_SUSPENDED" ? "suspended" : undefined);
     return { over: true };
   }
 }
@@ -615,8 +617,8 @@ export const updateMe = (patch: Partial<Pick<Customer, "fullName" | "email" | "m
 /** `subscription` is null until the subscriber has chosen a plan. */
 export const getMySubscription = async () => (await api.get<{ subscription: Subscription | null }>("/me/subscription")).subscription;
 export const setAutoRenew = (autoRenew: boolean) => api.patch<{ subscription: Subscription | null }>("/me/subscription", { autoRenew });
-export const getMyPlanChangeQuote = (planId: string) =>
-  api.get<PlanChangeQuote>(`/me/plan-change/quote?planId=${encodeURIComponent(planId)}`);
+export const getMyPlanChangeQuote = (planId: string, voucherCode?: string) =>
+  api.get<PlanChangeQuote>(`/me/plan-change/quote?planId=${encodeURIComponent(planId)}${voucherCode ? `&voucherCode=${encodeURIComponent(voucherCode)}` : ""}`);
 export const cancelMyPlanChange = () =>
   api.post<{ refunded: number; subscription: Subscription | null }>("/me/plan-change/cancel");
 export const listPlans = () => api.list<Plan>("/plans");
@@ -629,7 +631,7 @@ export interface InitiatePaymentInput {
   idempotencyKey: string;
   planId?: string;
   invoiceId?: string;
-  /** Top-up without an invoice; becomes account credit. */
+  /** Alone: a top-up. With a package: pay this much now instead of all that is left. */
   amount?: number;
   phone?: string;
   voucherCode?: string;

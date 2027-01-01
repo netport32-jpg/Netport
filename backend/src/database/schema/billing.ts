@@ -595,7 +595,7 @@ export const paymentDecisions = pgTable(
 
 export type CreditKind = 'payment' | 'invoice_settlement' | 'reversal' | 'adjustment' | 'referral_reward' | 'compensation' | 'transfer';
 
-/** Append-only customer wallet ledger. Balance = SUM(amount). */
+/** Customer wallet ledger. Balance = SUM(amount). The database refuses any change (migration 0058). */
 export const customerCredits = pgTable(
   'customer_credits',
   {
@@ -613,9 +613,16 @@ export const customerCredits = pgTable(
     decisionId: uuid('decision_id').references(() => paymentDecisions.id),
     note: text('note'),
     createdById: uuid('created_by_id'),
+    /** The approval that allowed a credit above someone's daily limit: one approval, one line. */
+    approvalId: uuid('approval_id'),
+    /** Set on credit a person gave by hand. A repeated click sends the same key and adds nothing. */
+    requestKey: uuid('request_key'),
     createdAt: createdAt(),
   },
   (t) => [
+    uniqueIndex('customer_credits_approval_uq').on(t.approvalId).where(sql`approval_id is not null`),
+    uniqueIndex('customer_credits_request_uq').on(t.tenantId, t.requestKey).where(sql`request_key is not null`),
+    index('customer_credits_given_idx').on(t.createdById, t.createdAt).where(sql`request_key is not null`),
     index('customer_credits_invoice_id_fk_idx').on(t.invoiceId),
     index('customer_credits_payment_id_fk_idx').on(t.paymentId),
     index('customer_credits_customer_idx').on(t.customerId),

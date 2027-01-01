@@ -8,13 +8,16 @@ import { AuthGuard } from './auth.guard';
 import { OtpService } from './otp.service';
 import { SecurityController } from './security.controller';
 import { SignInService } from './sign-in.service';
+import { GoogleClient } from './google/google.client';
+import { GoogleController } from './google/google.controller';
+import { GoogleService } from './google/google.service';
 import { MfaService } from './mfa/mfa.service';
 import { SiteCookieMiddleware } from './site-cookie.middleware';
 
 @Global()
 @Module({
-  controllers: [AuthController, SecurityController],
-  providers: [AuthService, OtpService, CaptchaService, SessionService, PrincipalLoader, AuthGuard, SignInService, MfaService],
+  controllers: [AuthController, SecurityController, GoogleController],
+  providers: [AuthService, OtpService, CaptchaService, SessionService, PrincipalLoader, AuthGuard, SignInService, MfaService, GoogleClient, GoogleService],
   exports: [AuthService, OtpService, CaptchaService, SessionService, PrincipalLoader, AuthGuard, SignInService, MfaService],
 })
 export class AuthModule implements NestModule {

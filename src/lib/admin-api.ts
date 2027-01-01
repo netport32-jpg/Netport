@@ -3,6 +3,7 @@
  * broadcasts and the plain ticket queue. Thin typed wrappers over `api.*`; the server
  * enforces permissions and returns `ApiError` codes (MISSING_PERMISSION, MAKER_CHECKER…).
  */
+import type { SmsWallet, SmsWalletDetail } from "@/lib/messages-api";
 import { api } from "./api";
 import type { PlatformBillingModel, TenantPlan } from "./platform-types";
 import type {
@@ -207,19 +208,6 @@ export interface ManualPaymentInput {
   paidAt?: string;
 }
 
-export interface StatementImportSummary {
-  rows: number;
-  created: number;
-  matchedClaims: number;
-  credited: number;
-  duplicates: number;
-  unmatched: number;
-  /** Possible repeats, waiting for staff. */
-  held: number;
-  skipped: number;
-  errors: { line: number; message: string }[];
-}
-
 export type ReversalStatus = "requested" | "approved" | "rejected" | "completed";
 
 export interface ReversalRequest {
@@ -283,9 +271,14 @@ export type TenantConfigPatch = Partial<Branding> & {
 export type MessageEventKey =
   | "payment_success"
   | "payment_failed"
+  | "renewal_reminder_7d"
+  | "renewal_reminder_5d"
   | "renewal_reminder_3d"
+  | "renewal_reminder_2d"
   | "renewal_reminder_1d"
   | "expiry_today"
+  | "expiry_1d_ago"
+  | "expiry_3d_ago"
   | "service_suspended"
   | "service_restored"
   | "outage"
@@ -393,6 +386,8 @@ export type BankAccountInput = Omit<BankAccount, "id">;
 
 export type BroadcastSegment = "all" | "active" | "expiring" | "suspended";
 export type BroadcastChannel = "in_app" | "sms";
+/** An offer needs the customer's agreement and counts towards one a day; a service notice reaches everyone. */
+export type BroadcastKind = "offer" | "notice";
 /** Honest SMS outcome from the API — no synthetic "sent" success. */
 export type BroadcastSmsStatus = "not_requested" | "queued" | "failed";
 
@@ -400,6 +395,7 @@ export interface Broadcast {
   id: UUID;
   ispId: UUID;
   type: NotificationItem["type"];
+  kind?: BroadcastKind;
   title: string;
   body: string;
   segment: BroadcastSegment;
@@ -414,6 +410,7 @@ export interface Broadcast {
 
 export interface BroadcastSendInput {
   type: NotificationItem["type"];
+  kind?: BroadcastKind;
   title: string;
   body: string;
   segment: BroadcastSegment;
@@ -452,8 +449,9 @@ export const adminApi = {
       ...(suspensionReason ? { suspensionReason } : {}),
     }),
   deleteCustomer: (id: UUID) => api.del(`/customers/${id}`),
-  adjustCredit: (id: UUID, amount: number, note: string) =>
-    api.post<{ balance: number; settledInvoices: UUID[] }>(`/customers/${id}/credit`, { amount, note }),
+  /** Above the ISP's daily limit it waits for a second person. The same `requestKey` is never counted twice. */
+  adjustCredit: (id: UUID, amount: number, note: string, requestKey?: string) =>
+    api.post<{ status: "applied"; balance: number; settledInvoices: UUID[] } | { status: "pending_approval"; approvalId: UUID; message: string }>(`/customers/${id}/credit`, { amount, note, requestKey }),
   /** Raises an invoice for the new plan; service switches when it's paid. */
   changePlan: (id: UUID, planId: UUID) => api.post<Invoice>(`/customers/${id}/subscription`, { planId }),
   /** Server-priced preview: prorated upgrade now, booked for next period, or full period. */
@@ -493,14 +491,12 @@ export const adminApi = {
     api.page<AdminPayment>("/payments/suspense", { ...q }),
   exportPaymentsCsv: (q: Omit<PaymentListQuery, "page" | "limit"> = {}) => api.text("/payments/export.csv", { ...q }),
   recordManualPayment: (input: ManualPaymentInput) => api.post<Payment>("/payments/manual", input),
-  importStatement: (csv: string, provider: "mpesa" | "bank") =>
-    api.post<StatementImportSummary>("/payments/statements/import", { csv, provider }),
-  approvePayment: (id: UUID, input: { customerId?: UUID; amount?: number; note?: string } = {}) =>
+  approvePayment: (id: UUID, input: { customerId?: UUID; amount?: number; note?: string; sameAs?: UUID; separateFrom?: UUID[] } = {}) =>
     api.post<Payment>(`/payments/${id}/approve`, input),
   rejectPayment: (id: UUID, reason: string) => api.post<Payment>(`/payments/${id}/reject`, { reason }),
 
   pageHeldPayments: (q: { page?: number; limit?: number } = {}) => api.page<HeldPayment>("/payments/held", { ...q }),
-  decideHeldPayment: (id: UUID, input: { decision: HeldDecision; note?: string }) => api.post<Payment>(`/payments/${id}/held`, input),
+  decideHeldPayment: (id: UUID, input: { decision: HeldDecision; note?: string; sameAs?: UUID; separateFrom?: UUID[] }) => api.post<Payment>(`/payments/${id}/held`, input),
   movePayment: (id: UUID, input: { customerId: UUID; reason: string; fromCustomerId?: UUID }) => api.post<Payment>(`/payments/${id}/move`, input),
   paymentDuplicates: (q: { page?: number; limit?: number } = {}) => api.get<PaymentDuplicates>("/finance/payment-duplicates", { ...q }),
 
@@ -566,58 +562,8 @@ export const adminApi = {
   /** Moving to resolved/closed additionally requires tickets.resolve. */
   updateTicket: (id: UUID, patch: { status?: TicketStatus; priority?: TicketPriority }) => api.patch<Ticket>(`/tickets/${id}`, patch),
 
-  // Prepaid SMS credits
-  getMessagingCredits: () =>
-    api.get<{
-      tenantId: UUID;
-      balanceSegments: number;
-      lowThreshold: number;
-      priceKesPerSegment: number;
-      lowBalance: boolean;
-      updatedAt: string;
-    }>("/messaging/credits"),
-  listMessagingLedger: (q: { page?: number; limit?: number } = {}) =>
-    api.page<{
-      id: UUID;
-      direction: "credit" | "debit";
-      reason: string;
-      segments: number;
-      kesAmount: number;
-      balanceAfter: number;
-      note: string | null;
-      createdAt: string;
-    }>("/messaging/credits/ledger", { ...q }),
-  listDeliveryLogs: (q: { page?: number; limit?: number; channel?: "sms" | "email"; status?: string } = {}) =>
-    api.page<{
-      id: UUID;
-      channel: "sms" | "email";
-      messageClass: string;
-      toMasked: string;
-      segments: number;
-      status: string;
-      provider: string | null;
-      providerMessageId: string | null;
-      error: string | null;
-      createdAt: string;
-    }>("/messaging/delivery-logs", { ...q }),
-  estimateSms: (message: string, recipientCount = 1) =>
-    api.post<{
-      encoding: "gsm7" | "ucs2";
-      chars: number;
-      segments: number;
-      charsPerSegment: number;
-      recipientCount: number;
-      totalSegments: number;
-    }>("/messaging/credits/estimate", { message, recipientCount }),
-  requestSmsRecharge: (input: { segmentsRequested?: number; note?: string } = {}) =>
-    api.post<{
-      ok: boolean;
-      balanceSegments: number;
-      segmentsRequested: number;
-      estimatedKes: number;
-      priceKesPerSegment: number;
-      message: string;
-    }>("/messaging/credits/recharge-request", input),
+  // The message balance, for the notice on every page; the rest is in messages-api.ts
+  getMessagingCredits: () => api.get<SmsWallet>("/messaging/credits"),
 
   // ISP → NetPort SaaS billing
   getSaasNotice: () => api.get<SaasBillingNotice>("/saas-billing/notice"),
@@ -629,11 +575,6 @@ export const adminApi = {
     api.post<SaasPlatformPayment>(`/saas-billing/invoices/${invoiceId}/claim`, input),
   stkSaasInvoice: (invoiceId: string, phone: string) =>
     api.post<SaasStkStarted>(`/saas-billing/invoices/${invoiceId}/stk`, { phone }),
-  estimateSmsCredits: (amountKes: number) =>
-    api.post<{ segments: number; priceKesPerSegment: number; estimatedKes: number; balanceSegments: number }>(
-      "/saas-billing/sms-credits/estimate",
-      { amountKes },
-    ),
   claimSmsCredits: (input: { amountKes: number; provider: "mpesa" | "bank"; reference: string; note?: string }) =>
     api.post<SaasPlatformPayment>("/saas-billing/sms-credits/claim", input),
   stkSmsCredits: (input: { amountKes: number; phone: string }) =>
@@ -748,16 +689,7 @@ export interface SaasBillingSummary {
     kind: "advance" | "monthly";
     creditAppliedKes: number;
   }[];
-  sms: {
-    balanceSegments: number;
-    priceKesPerSegment: number;
-    lowThreshold: number;
-    lowBalance: boolean;
-    /** Verified gateways of the ISP's own: NetPort credits are then only a fallback. */
-    ownGateways: number;
-    platformFallback: boolean;
-    minTopUpKes: number;
-  };
+  sms: Omit<SmsWalletDetail, "usedThisMonthKes" | "sentThisMonth">;
   ai: { balanceKes: number; keyMode: "managed" | "byo"; minTopUpKes: number };
   receiving: SaasReceivingPublic;
   /** Paid in advance and not used by a bill yet. */
@@ -780,6 +712,8 @@ export interface SaasPlatformPayment {
   provider: string;
   amountKes: number;
   segments?: number;
+  /** Top-up of the message balance: what was added, bonus included. */
+  creditKes?: number;
   providerReceipt?: string;
   createdAt: string;
 }

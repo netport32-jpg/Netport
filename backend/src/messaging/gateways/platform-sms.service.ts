@@ -6,7 +6,8 @@ import { env } from '../../config/env';
 import { DatabaseService } from '../../database/database.service';
 import { platformSmsGateways } from '../../database/schema';
 import { SmsSender } from '../senders';
-import { SmsGatewayClient } from './gateway.client';
+import { maybeReached, SmsGatewayClient } from './gateway.client';
+import { firstValue, type SmsLookups } from './gateway-spec';
 import { presetByKey, SMS_PRESETS } from './presets';
 
 /** Secrets are encrypted with this fixed context instead of a tenant id. */
@@ -34,13 +35,15 @@ export interface PlatformSendAttempt {
   providerMessageId: string | null;
   costKes: number | null;
   error: string | null;
+  /** No answer: the provider may have sent it all the same. */
+  ambiguous: boolean;
 }
 
 type Row = typeof platformSmsGateways.$inferSelect;
 
 /**
  * NetPort's own SMS providers for the messages ISPs buy from us. Cheapest healthy provider first
- * (by priority), failover to the next on any failure, the environment provider as the last resort.
+ * (by priority), failover to the next on a refusal, the environment provider as the last resort.
  * A provider that fails three times in a row rests for five minutes so messages don't wait on it.
  */
 @Injectable()
@@ -134,6 +137,12 @@ export class PlatformSmsService {
     return this.dto(row);
   }
 
+  /** When to say that this provider runs out. Null: never. */
+  async setStockLevel(id: string, lowSms: number | null) {
+    await this.load(id);
+    await this.db.asSystem((tx) => tx.update(platformSmsGateways).set({ stockLowSms: lowSms }).where(eq(platformSmsGateways.id, id)));
+  }
+
   async remove(id: string) {
     await this.load(id);
     await this.db.asSystem((tx) => tx.delete(platformSmsGateways).where(eq(platformSmsGateways.id, id)));
@@ -154,6 +163,46 @@ export class PlatformSmsService {
     return { ok: a.ok, error: a.error, providerMessageId: a.providerMessageId, gateway: this.dto(await this.load(id)) };
   }
 
+  /** Asks one provider about a message or the account. Null: that provider is gone or cannot be asked. */
+  async ask(id: string, what: 'status' | 'balance', ref = ''): Promise<{ lookup: NonNullable<SmsLookups['status'] | SmsLookups['balance']>; answer: unknown } | null> {
+    const [r] = await this.db.asSystem((tx) => tx.select().from(platformSmsGateways).where(eq(platformSmsGateways.id, id)));
+    const lookup = r && presetByKey(r.provider)?.lookups?.[what];
+    if (!lookup) return null;
+    return { lookup, answer: await this.client.ask(lookup.request, { to: '', message: '', sender: null, ref, config: r.config, secrets: this.secretsOf(r) }) };
+  }
+
+  /** What is left at each provider, as last asked. */
+  async stock() {
+    const rows = await this.db.asSystem((tx) => tx.select().from(platformSmsGateways).orderBy(asc(platformSmsGateways.priority), asc(platformSmsGateways.createdAt)));
+    return rows.map((r) => ({
+      id: r.id,
+      name: r.name,
+      enabled: r.enabled,
+      canAsk: !!presetByKey(r.provider)?.lookups?.balance,
+      stockSms: r.stockSms,
+      checkedAt: r.stockCheckedAt?.toISOString() ?? null,
+      error: r.stockError,
+      failingSince: r.stockFailingSince?.toISOString() ?? null,
+      /** Tell NetPort when fewer are left. */
+      lowSms: r.stockLowSms,
+    }));
+  }
+
+  async refreshStock(): Promise<void> {
+    const failing = sql`coalesce(stock_failing_since, now())`;
+    for (const p of (await this.stock()).filter((x) => x.enabled && x.canAsk)) {
+      const patch = await this.ask(p.id, 'balance').then(
+        (r) => {
+          const n = Number(firstValue(r?.answer, r ? [r.lookup.path] : []) ?? NaN);
+          // An odd answer keeps the last known number and says so.
+          return Number.isFinite(n) ? { stockSms: n, stockError: null, stockFailingSince: null } : { stockError: 'The provider did not say how many SMS are left', stockFailingSince: failing };
+        },
+        (err: Error) => ({ stockError: err.message.slice(0, 200), stockFailingSince: failing }),
+      );
+      await this.db.asSystem((tx) => tx.update(platformSmsGateways).set({ ...patch, stockCheckedAt: new Date(), updatedAt: sql`updated_at` }).where(eq(platformSmsGateways.id, p.id)));
+    }
+  }
+
   private async rows(): Promise<Row[]> {
     if (this.cache && Date.now() - this.cache.at < CACHE_MS) return this.cache.rows;
     const rows = await this.db.asSystem((tx) => tx.select().from(platformSmsGateways).where(eq(platformSmsGateways.enabled, true)).orderBy(asc(platformSmsGateways.priority)));
@@ -163,10 +212,10 @@ export class PlatformSmsService {
 
   private async attempt(r: Row, v: { to: string; message: string; sender: string | null; ref: string }): Promise<PlatformSendAttempt> {
     const preset = presetByKey(r.provider);
-    if (!preset) return { ok: false, provider: r.provider, gatewayId: r.id, providerMessageId: null, costKes: null, error: 'Unknown provider' };
+    if (!preset) return { ok: false, provider: r.provider, gatewayId: r.id, providerMessageId: null, costKes: null, error: 'Unknown provider', ambiguous: false };
     const res = await this.client.send(preset.spec, { to: v.to, message: v.message, sender: r.senderId ?? v.sender, ref: v.ref, config: r.config, secrets: this.secretsOf(r) });
     await this.health(r, res.ok, res.reason);
-    return { ok: res.ok, provider: r.provider, gatewayId: r.id, providerMessageId: res.providerMessageId, costKes: null, error: res.ok ? null : (res.reason ?? 'failed') };
+    return { ok: res.ok, provider: r.provider, gatewayId: r.id, providerMessageId: res.providerMessageId, costKes: null, error: res.ok ? null : (res.reason ?? 'failed'), ambiguous: !res.ok && res.ambiguous };
   }
 
   /** Writes only on a change of state, so a healthy provider costs no write per message. */
@@ -189,10 +238,12 @@ export class PlatformSmsService {
 
   /**
    * Tries every provider until one accepts the message; each attempt goes to `onAttempt` for the
-   * delivery log. Returns the successful attempt, or null when every provider failed.
+   * delivery log. Returns the successful attempt, or null when every provider failed. When one does
+   * not answer, it may have sent the SMS: only a code goes on to the next (`evenIfUnsure`), anything
+   * else stops there and that attempt is returned with `ok: false`.
    */
   async send(
-    msg: { to: string; message: string; senderId: string | null; ref: string },
+    msg: { to: string; message: string; senderId: string | null; ref: string; evenIfUnsure?: boolean },
     onAttempt: (a: PlatformSendAttempt, n: number) => Promise<void>,
   ): Promise<PlatformSendAttempt | null> {
     const now = Date.now();
@@ -205,20 +256,20 @@ export class PlatformSmsService {
       const a = await this.attempt(r, { to: msg.to, message: msg.message, sender: msg.senderId, ref: msg.ref });
       if (a.ok) a.costKes = r.costKesPerSegment;
       await onAttempt(a, n);
-      if (a.ok) return a;
+      if (a.ok || (a.ambiguous && !msg.evenIfUnsure)) return a;
       this.logger.warn({ provider: r.provider, err: a.error }, 'Platform SMS provider failed, trying the next');
     }
     // Last resort: the environment provider (Africa's Talking).
     n++;
     try {
       const res = await this.fallback.send({ to: msg.to, message: msg.message, senderId: msg.senderId });
-      const a: PlatformSendAttempt = { ok: true, provider: this.fallback.name, gatewayId: null, providerMessageId: res.providerMessageId ?? null, costKes: env.PLATFORM_SMS_FALLBACK_COST_KES, error: null };
+      const a: PlatformSendAttempt = { ok: true, provider: this.fallback.name, gatewayId: null, providerMessageId: res.providerMessageId ?? null, costKes: env.PLATFORM_SMS_FALLBACK_COST_KES, error: null, ambiguous: false };
       await onAttempt(a, n);
       return a;
     } catch (err) {
-      const a: PlatformSendAttempt = { ok: false, provider: this.fallback.name, gatewayId: null, providerMessageId: null, costKes: null, error: err instanceof Error ? err.message.slice(0, 300) : 'send failed' };
+      const a: PlatformSendAttempt = { ok: false, provider: this.fallback.name, gatewayId: null, providerMessageId: null, costKes: null, error: err instanceof Error ? err.message.slice(0, 300) : 'send failed', ambiguous: maybeReached(err) };
       await onAttempt(a, n);
-      return null;
+      return a.ambiguous && !msg.evenIfUnsure ? a : null;
     }
   }
 }

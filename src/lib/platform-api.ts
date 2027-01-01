@@ -3,6 +3,7 @@
  * List endpoints return every row in one `{ data, meta }` envelope and their query schemas are
  * strict, so no `limit`/`page` params are sent (except `/platform/audit` and `/platform/security`, which accept `limit`).
  */
+import type { SmsWallet } from "@/lib/messages-api";
 import { api } from "./api";
 import type {
   CreateInvoiceInput,
@@ -35,6 +36,8 @@ import type {
 
 const rows = async <T>(path: string, query?: Parameters<typeof api.get>[1]) => (await api.page<T>(path, query)).data;
 const enc = encodeURIComponent;
+
+export type TenantWallet = SmsWallet & { tenantId: string };
 
 export const platformApi = {
   // ---------- catalogue & metrics ----------
@@ -96,41 +99,13 @@ export const platformApi = {
     api.get<{ data: NetportFeedback[]; counts: Partial<Record<FeedbackStatus, number>> }>("/platform/feedback", q),
   respondFeedback: (id: string, patch: { status?: FeedbackStatus; reply?: string | null }) => api.patch<NetportFeedback>(`/platform/feedback/${enc(id)}`, patch),
 
-  // Prepaid SMS credits
-  getTenantMessaging: (id: string) =>
-    api.get<{
-      tenantId: string;
-      balanceSegments: number;
-      lowThreshold: number;
-      priceKesPerSegment: number;
-      lowBalance: boolean;
-      updatedAt: string;
-    }>(`/platform/tenants/${enc(id)}/messaging`),
-  creditTenantMessaging: (id: string, input: { segments: number; kesAmount?: number; note?: string }) =>
-    api.post<{ tenantId: string; balanceSegments: number; ledgerId: string; segments: number; kesAmount: number }>(
-      `/platform/tenants/${enc(id)}/messaging/credit`,
-      input,
-    ),
-  debitTenantMessaging: (id: string, input: { segments: number; note?: string }) =>
-    api.post<{ tenantId: string; balanceSegments: number; segments: number; ledgerId: string }>(
-      `/platform/tenants/${enc(id)}/messaging/debit`,
-      input,
-    ),
-  setTenantMessagingPricing: (id: string, patch: { priceKesPerSegment?: number; lowThreshold?: number }) =>
-    api.patch<{
-      tenantId: string;
-      balanceSegments: number;
-      lowThreshold: number;
-      priceKesPerSegment: number;
-      lowBalance: boolean;
-      updatedAt: string;
-    }>(`/platform/tenants/${enc(id)}/messaging/pricing`, patch),
+  // ISPs' message balances
+  getTenantMessaging: (id: string) => api.get<TenantWallet>(`/platform/tenants/${enc(id)}/messaging`),
+  creditTenantMessaging: (id: string, input: { amountKes: number; note?: string }) => api.post<{ balanceKes: number; amountKes: number }>(`/platform/tenants/${enc(id)}/messaging/credit`, input),
+  debitTenantMessaging: (id: string, input: { amountKes: number; note?: string }) => api.post<{ balanceKes: number; amountKes: number }>(`/platform/tenants/${enc(id)}/messaging/debit`, input),
+  setTenantMessagingPricing: (id: string, patch: { priceKes?: number; lowBalanceKes?: number }) => api.patch<TenantWallet>(`/platform/tenants/${enc(id)}/messaging/pricing`, patch),
   messagingUsage: (q: { tenantId?: string; from?: string; to?: string } = {}) =>
     api.get<{ tenantId: string; segments: number; kesAmount: number; entries: number }[]>("/platform/messaging/usage", q),
-  mpesaMessagingTopupStub: (id: string, segments: number) =>
-    api.post<{ status: string; message: string; estimatedKes: number }>(`/platform/tenants/${enc(id)}/messaging/topup-mpesa`, {
-      segments,
-    }),
 
   // Receiving methods (Till / bank for ISP → NetPort)
   getReceiving: () => api.get<PlatformReceivingOwner>("/platform/receiving"),
@@ -272,6 +247,17 @@ export interface ResaleProfit {
   cashInKes: Partial<Record<"sms_credits" | "ai_credits", { amountKes: number; payments: number }>>;
 }
 
+/** SMS left at NetPort's providers, against what ISPs paid for and did not use yet. */
+export interface SmsStock {
+  providers: { id: string; name: string; enabled: boolean; canAsk: boolean; stockSms: number | null; checkedAt: string | null; error: string | null; failingSince: string | null; lowSms: number | null; low: boolean; unread: boolean }[];
+  stockSms: number | null;
+  /** In use, but cannot tell what is left. */
+  unknown: string[];
+  soldKes: number;
+  soldSms: number;
+  short: boolean;
+}
+
 export const resaleApi = {
   listProviders: () =>
     api.get<{
@@ -279,6 +265,9 @@ export const resaleApi = {
       gateways: PlatformSmsProvider[];
       fallback: string;
     }>("/platform/resale/sms-providers"),
+  stock: () => api.get<SmsStock>("/platform/resale/sms-stock"),
+  refreshStock: () => api.post<SmsStock>("/platform/resale/sms-stock/refresh"),
+  setStockLevel: (id: string, lowSms: number | null) => api.put<SmsStock>(`/platform/resale/sms-stock/${encodeURIComponent(id)}/level`, { lowSms }),
   addProvider: (body: SmsProviderInput) => api.post<PlatformSmsProvider>("/platform/resale/sms-providers", body),
   updateProvider: (id: string, body: SmsProviderInput) => api.put<PlatformSmsProvider>(`/platform/resale/sms-providers/${encodeURIComponent(id)}`, body),
   removeProvider: (id: string) => api.del<{ removed: boolean }>(`/platform/resale/sms-providers/${encodeURIComponent(id)}`),

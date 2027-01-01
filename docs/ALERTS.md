@@ -31,7 +31,10 @@ One fault sends one alert, then one message when it is over. **[Owner]** marks w
 | A customer could not be reconnected | Critical | The ISP's Network page, failed commands |
 | Many failed M-Pesa prompts | Critical | Safaricom status, then the ISP's M-Pesa details |
 | Many failed sign-ins | Critical | [SECURITY_INCIDENT.md](./SECURITY_INCIDENT.md) |
-| Low SMS credit | Warning | Top up |
+| An ISP's message balance is low | Warning | The ISP tops up |
+| SMS stock below what ISPs paid for | Warning | Buy SMS at the cheapest provider |
+| SMS stock at one provider below the level you set | Warning | Top up at that provider |
+| A provider has not said how many SMS are left for a day | Warning | Look on its website; check its key |
 | M-Pesa payment messages not processed for 5 / 10 minutes | Warning / Critical | The job `payments:sweep`, then the worker's logs |
 | An ISP has no payments in its busy time for 30 / 60 minutes | Warning / Critical | The M-Pesa status page, then the ISP's failed payments |
 | Many routers silent together | Critical | The hubs, then ask an affected ISP about power and internet |

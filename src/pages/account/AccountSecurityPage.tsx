@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { KeyRound, Laptop, Loader2, LogOut, MoreHorizontal, ShieldCheck, ShieldAlert, Smartphone } from "lucide-react";
+import { KeyRound, Loader2, MoreHorizontal, ShieldCheck, ShieldAlert, Smartphone } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -9,10 +9,12 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { GoogleAccountCard } from "@/components/security/GoogleAccountCard";
 import { RecoveryCodesPanel } from "@/components/security/RecoveryCodesPanel";
+import { SignedInDevices } from "@/components/security/SignedInDevices";
 import { TotpSetupPanel } from "@/components/security/TotpSetupPanel";
 import { errorMessage, isApiError, refreshSession } from "@/lib/api";
-import { describeDevice, passkeyAttestation, passkeyErrorMessage, passkeysSupported, securityApi, type MfaFactor } from "@/lib/security";
+import { passkeyAttestation, passkeyErrorMessage, passkeysSupported, securityApi, type MfaFactor } from "@/lib/security";
 import { formatDate, relativeTime } from "@/lib/format";
 import { useAuth } from "@/stores/auth";
 import { SupportAccessCard } from "@/components/admin/SupportAccess";
@@ -34,7 +36,6 @@ export default function AccountSecurityPage() {
   const session = useAuth((s) => s.session);
   const qc = useQueryClient();
   const overview = useQuery({ queryKey: ["security", "mfa"], queryFn: securityApi.overview });
-  const devices = useQuery({ queryKey: ["security", "sessions"], queryFn: securityApi.sessions });
   const [adding, setAdding] = useState<Adding>(null);
   const [codes, setCodes] = useState<string[] | null>(null);
   const [renaming, setRenaming] = useState<MfaFactor | null>(null);
@@ -64,22 +65,6 @@ export default function AccountSecurityPage() {
     onSuccess: (r) => {
       setCodes(r.recoveryCodes);
       void refresh();
-    },
-    onError: (e) => toast.error(errorMessage(e)),
-  });
-  const endSession = useMutation({
-    mutationFn: securityApi.endSession,
-    onSuccess: () => {
-      toast.success("Signed out on that device");
-      void qc.invalidateQueries({ queryKey: ["security", "sessions"] });
-    },
-    onError: (e) => toast.error(errorMessage(e)),
-  });
-  const endOthers = useMutation({
-    mutationFn: securityApi.endOtherSessions,
-    onSuccess: (r) => {
-      toast.success(r.revoked ? `Signed out of ${r.revoked} other device${r.revoked === 1 ? "" : "s"}` : "No other devices were signed in");
-      void qc.invalidateQueries({ queryKey: ["security", "sessions"] });
     },
     onError: (e) => toast.error(errorMessage(e)),
   });
@@ -179,45 +164,9 @@ export default function AccountSecurityPage() {
 
       {session?.role === "staff" && session.permissions.includes("settings.manage") && <SupportAccessCard />}
 
-      <section className="space-y-4 rounded-xl border bg-card p-5 shadow-xs" aria-labelledby="devices-title">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h2 id="devices-title" className="text-base font-semibold">
-              Where you're signed in
-            </h2>
-            <p className="text-sm text-muted-foreground">Don't recognise one? Sign it out and change your password.</p>
-          </div>
-          <Button variant="outline" size="sm" disabled={endOthers.isPending || (devices.data?.length ?? 0) < 2} onClick={() => endOthers.mutate()}>
-            <LogOut className="mr-2 h-4 w-4" /> Sign out everywhere else
-          </Button>
-        </div>
-        {devices.isLoading ? (
-          <Skeleton className="h-20" />
-        ) : (
-          <ul className="divide-y rounded-lg border">
-            {(devices.data ?? []).map((d) => (
-              <li key={d.id} className="flex items-center gap-3 px-4 py-3">
-                <Laptop className="h-5 w-5 text-muted-foreground" />
-                <div className="min-w-0 flex-1">
-                  <p className="text-sm font-medium">
-                    {describeDevice(d.userAgent)}
-                    {d.current && <span className="ml-2 rounded bg-success-soft px-1.5 py-0.5 text-[11px] font-medium text-success">This device</span>}
-                  </p>
-                  <p className="text-xs text-muted-foreground">
-                    {d.ip ?? "Unknown IP"} · signed in {formatDate(d.signedInAt)} · active {relativeTime(d.lastUsedAt)}
-                    {d.methods?.length ? ` · ${d.methods.join(" + ")}` : ""}
-                  </p>
-                </div>
-                {!d.current && (
-                  <Button variant="ghost" size="sm" disabled={endSession.isPending} onClick={() => endSession.mutate(d.id)}>
-                    Sign out
-                  </Button>
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+      {session?.role === "staff" && <GoogleAccountCard />}
+
+      <SignedInDevices />
 
       {session?.role === "staff" && (
         <section className="space-y-3 rounded-xl border bg-card p-5 shadow-xs" aria-labelledby="home-title">

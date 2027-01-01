@@ -5,12 +5,15 @@ import { BrandFontsSection } from "@/components/admin/settings/BrandFontsSection
 import { LegalSection } from "@/components/admin/settings/LegalSection";
 import { SectionHeader } from "@/components/admin/settings/SectionHeader";
 import { NewRequestsSection } from "@/components/admin/settings/NewRequestsSection";
+import { MissedPaymentsSettings } from "@/components/admin/payments/MissedPaymentsSettings";
+import { RemindersSection } from "@/components/admin/settings/RemindersSection";
 import { ServicePoliciesSection } from "@/components/admin/settings/ServicePoliciesSection";
 import { WebsiteInstallSection } from "@/components/admin/settings/WebsiteInstallSection";
 import { StatusPageSection } from "@/components/admin/settings/StatusPageSection";
 import { AndroidAppSection } from "@/components/admin/settings/AndroidAppSection";
 import { CustomFieldsSection } from "@/components/admin/settings/CustomFieldsSection";
 import { SmsGatewaysSection } from "@/components/admin/settings/SmsGatewaysSection";
+import { WalletCard } from "@/components/admin/messages/Wallet";
 import { useForm } from "react-hook-form";
 import type { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -35,7 +38,6 @@ import {
   Upload,
   Smartphone,
   Code2,
-  MessageSquare,
   Monitor,
   KeyRound,
 } from "lucide-react";
@@ -585,8 +587,9 @@ export default function AdminSettingsPage() {
 
       {tab === "messages" && (<>
       <NotificationsSection config={data} />
-      <MessagingCreditsSection />
-      <SmsGatewaysSection platformFallback={data?.sms?.platformFallback ?? true} />
+      <RemindersSection />
+      <WalletCard />
+      <SmsGatewaysSection />
       </>)}
 
       {tab === "rules" && (<>
@@ -604,13 +607,15 @@ export default function AdminSettingsPage() {
             <p className="text-warning/90">
               Paybill C2B includes the subscriber account as Bill Ref and
               auto-allocates. Till C2B has no account reference — every payment
-              needs staff approval in the suspense queue.
+              waits under Unmatched payments for your team.
             </p>
           </div>
         </div>
       )}
 
       <CollectionAccountsSection accounts={collections ?? []} />
+
+      <MissedPaymentsSettings />
 
       <OnlineGatewaysSection />
 
@@ -687,178 +692,6 @@ export default function AdminSettingsPage() {
         </AlertDialogContent>
       </AlertDialog>
     </div>
-  );
-}
-
-function MessagingCreditsSection() {
-  const qc = useQueryClient();
-  const { data: bal } = useQuery({
-    queryKey: ["admin", "messaging-credits"],
-    queryFn: adminApi.getMessagingCredits,
-  });
-  const { data: logs } = useQuery({
-    queryKey: ["admin", "delivery-logs"],
-    queryFn: () => adminApi.listDeliveryLogs({ limit: 15 }),
-  });
-  const { data: ledger } = useQuery({
-    queryKey: ["admin", "messaging-ledger"],
-    queryFn: () => adminApi.listMessagingLedger({ limit: 10 }),
-  });
-  const [segmentsReq, setSegmentsReq] = useState("500");
-  const [note, setNote] = useState("");
-
-  const recharge = useMutation({
-    mutationFn: () =>
-      adminApi.requestSmsRecharge({
-        segmentsRequested: Number(segmentsReq) || undefined,
-        note: note.trim() || undefined,
-      }),
-    onSuccess: (r) => {
-      toast({ title: "Recharge requested", description: r.message });
-      qc.invalidateQueries({ queryKey: ["admin", "messaging-credits"] });
-    },
-    onError: (e) =>
-      toast({
-        title: "Request failed",
-        description: errorMessage(e),
-        variant: "destructive",
-      }),
-  });
-
-  return (
-    <article className="rounded-xl border border-border bg-card p-6 shadow-xs">
-      <SectionHeader
-        icon={MessageSquare}
-        title="Messaging credits"
-        subtitle="Prepaid SMS segments (platform Africa’s Talking). Debited before each billable send."
-      />
-      {bal?.lowBalance && (
-        <div className="mb-4 flex items-start gap-3 rounded-lg border border-warning/40 bg-warning-soft p-3 text-sm text-warning">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-          <p>
-            Low SMS balance:{" "}
-            <span className="font-semibold">{bal.balanceSegments}</span>{" "}
-            segments (threshold {bal.lowThreshold}). Recharge before broadcasts
-            or OTP.
-          </p>
-        </div>
-      )}
-      <div className="mb-4 grid gap-3 sm:grid-cols-3">
-        <div className="rounded-lg border border-border bg-surface-sunken p-3">
-          <p className="text-xs text-muted-foreground">Balance</p>
-          <p className="text-2xl font-semibold tabular-nums">
-            {bal?.balanceSegments ?? "—"}
-          </p>
-          <p className="text-[11px] text-muted-foreground">segments</p>
-        </div>
-        <div className="rounded-lg border border-border bg-surface-sunken p-3">
-          <p className="text-xs text-muted-foreground">Price</p>
-          <p className="text-2xl font-semibold tabular-nums">
-            KES {bal?.priceKesPerSegment?.toFixed(2) ?? "—"}
-          </p>
-          <p className="text-[11px] text-muted-foreground">per segment</p>
-        </div>
-        <div className="rounded-lg border border-border bg-surface-sunken p-3">
-          <p className="text-xs text-muted-foreground">Low alert at</p>
-          <p className="text-2xl font-semibold tabular-nums">
-            {bal?.lowThreshold ?? "—"}
-          </p>
-          <p className="text-[11px] text-muted-foreground">segments</p>
-        </div>
-      </div>
-      <div className="mb-6 flex flex-wrap items-end gap-3">
-        <Field label="Segments to request">
-          <Input
-            type="number"
-            min={1}
-            value={segmentsReq}
-            onChange={(e) => setSegmentsReq(e.target.value)}
-            className="w-36"
-          />
-        </Field>
-        <Field label="Note (optional)">
-          <Input
-            value={note}
-            onChange={(e) => setNote(e.target.value)}
-            placeholder="M-Pesa ref…"
-            className="w-48"
-          />
-        </Field>
-        <Button
-          type="button"
-          onClick={() => recharge.mutate()}
-          disabled={recharge.isPending}
-        >
-          {recharge.isPending ? "Sending…" : "Request recharge"}
-        </Button>
-      </div>
-      <div className="grid gap-4 lg:grid-cols-2">
-        <div>
-          <h3 className="mb-2 text-sm font-semibold">Recent ledger</h3>
-          <div className="max-h-56 space-y-1 overflow-y-auto text-xs">
-            {(ledger?.data ?? []).length === 0 && (
-              <p className="text-muted-foreground">No ledger entries yet.</p>
-            )}
-            {(ledger?.data ?? []).map((e) => (
-              <div
-                key={e.id}
-                className="flex justify-between gap-2 rounded border border-border/60 px-2 py-1.5"
-              >
-                <span
-                  className={
-                    e.direction === "credit"
-                      ? "text-success"
-                      : "text-destructive"
-                  }
-                >
-                  {e.direction === "credit" ? "+" : "−"}
-                  {e.segments} · {e.reason}
-                </span>
-                <span className="text-muted-foreground tabular-nums">
-                  bal {e.balanceAfter}
-                </span>
-              </div>
-            ))}
-          </div>
-        </div>
-        <div>
-          <h3 className="mb-2 text-sm font-semibold">Delivery log</h3>
-          <div className="max-h-56 space-y-1 overflow-y-auto text-xs">
-            {(logs?.data ?? []).length === 0 && (
-              <p className="text-muted-foreground">No delivery attempts yet.</p>
-            )}
-            {(logs?.data ?? []).map((l) => (
-              <div
-                key={l.id}
-                className="rounded border border-border/60 px-2 py-1.5"
-              >
-                <div className="flex justify-between gap-2">
-                  <span className="font-medium">
-                    {l.channel} · {l.messageClass}
-                  </span>
-                  <span
-                    className={
-                      l.status === "sent"
-                        ? "text-success"
-                        : l.status === "failed" || l.status === "skipped_unpaid" || l.status === "skipped_address"
-                          ? "text-destructive"
-                          : "text-muted-foreground"
-                    }
-                  >
-                    {l.status === "skipped_address" ? "not sent" : l.status}
-                  </span>
-                </div>
-                <p className="text-muted-foreground">
-                  {l.toMasked}
-                  {l.segments ? ` · ${l.segments} seg` : ""}
-                  {l.error ? ` · ${l.error}` : ""}
-                </p>
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
-    </article>
   );
 }
 
@@ -1003,9 +836,8 @@ function NotificationsSection({ config }: { config: TenantConfig }) {
       />
       <div className="space-y-3">
         <p className="rounded-lg border border-border bg-surface-sunken px-3 py-2 text-xs text-muted-foreground">
-          SMS goes through NetPort and is paid from your SMS credits, one per
-          segment (about 160 characters), unless you add your own gateway
-          below. Top up under Billing → SMS credits.
+          SMS goes through NetPort and is paid from your message balance, for
+          each 160 characters, unless you add your own gateway below.
         </p>
         <FlagRow
           label="SMS renewal reminders"

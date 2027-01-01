@@ -12,7 +12,7 @@ import { MpesaCallbacksService } from '../src/payments/mpesa/callbacks.service';
 import { PaymentsProcessor } from '../src/payments/payments.processor';
 import { PaymentsService } from '../src/payments/payments.service';
 import { SaasInvoicingService } from '../src/platform/saas-invoicing.service';
-import { auth, createCustomer, createTestContext, inviteStaff, receipt, setupTenant, staffLogin, stepUp, stkCallback, subscriberLogin, uniq, type TenantFixture, type TestContext } from './helpers';
+import { auth, createCustomer, createTestContext, enrollTotp, inviteStaff, receipt, setupTenant, staffLogin, stepUp, stkCallback, subscriberLogin, uniq, type TenantFixture, type TestContext } from './helpers';
 
 jest.setTimeout(180_000);
 
@@ -405,6 +405,7 @@ describe('Payments: identity', () => {
     it('30: two employees deciding at the same time: one decision counts', async () => {
       const { c, held: h } = await held(450);
       const other = await inviteStaff(ctx, t, 'accounting');
+      await enrollTotp(ctx, other.token, other.email);
       const res = await Promise.all([post(`/payments/${h.id}/held`, { decision: 'separate' }), post(`/payments/${h.id}/held`, { decision: 'same' }, other.token)]);
       expect(res.map((r) => r.status).sort()).toEqual([201, 409]);
       const [d] = await rows('select kind from payment_decisions where payment_id = $1', [h.id]);

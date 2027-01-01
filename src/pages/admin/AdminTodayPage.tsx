@@ -41,6 +41,7 @@ import { useAdminPermissions } from "@/components/admin/useAdminPermissions";
 import { TrendsSection } from "@/components/admin/today/TrendsSection";
 import { connectionRequestsApi, requestSummaryKey } from "@/lib/connection-requests-api";
 import { controlApi, type RemindWindow, type TodayData } from "@/lib/control-api";
+import { smsCostText } from "@/lib/messages-api";
 import { errorMessage } from "@/lib/api";
 import { relativeTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -273,7 +274,7 @@ function TodayCardFor({ id, data }: { id: CardId; data: TodayData }) {
     case "approvals":
       return data.approvals && data.approvals.waiting > 0 ? (
         <Card title="Waiting for approval" icon={ClipboardCheck} to="/admin/approvals" className="border-warning/40">
-          <Figure label="Time extensions above someone's limit" value={data.approvals.waiting} to="/admin/approvals" tone="warning" />
+          <Figure label="Time or credit above someone's limit" value={data.approvals.waiting} to="/admin/approvals" tone="warning" />
         </Card>
       ) : null;
     case "balances":
@@ -281,8 +282,8 @@ function TodayCardFor({ id, data }: { id: CardId; data: TodayData }) {
         <Card title="Balances" icon={MessageSquare} to="/admin/billing">
           <div className="grid grid-cols-2 gap-3">
             <Figure
-              label={data.balances.sms?.low ? "SMS credits · running low" : "SMS credits"}
-              value={data.balances.sms ? data.balances.sms.segments.toLocaleString("en-KE") : "—"}
+              label={data.balances.sms?.low ? "Message balance · running low" : "Message balance"}
+              value={data.balances.sms ? <Money amount={data.balances.sms.balanceKes} decimals /> : "—"}
               to="/admin/billing/sms"
               tone={data.balances.sms?.low ? "warning" : undefined}
             />
@@ -458,7 +459,7 @@ function RemindDialog({ window, onClose }: { window: RemindWindow; onClose: () =
     onError: (e) => toast.error(errorMessage(e)),
   });
   const e = est.data;
-  const short = e && e.balanceSegments !== null && e.totalSegments > e.balanceSegments;
+  const short = e && e.kes !== null && e.kes > (e.balanceKes ?? 0);
   return (
     <AlertDialog open onOpenChange={(o) => !o && onClose()}>
       <AlertDialogContent>
@@ -472,17 +473,9 @@ function RemindDialog({ window, onClose }: { window: RemindWindow; onClose: () =
               {e && e.recipients > 0 && (
                 <>
                   <p>
-                    <strong className="text-foreground">{e.recipients}</strong> SMS · {e.segmentsEach} segment{e.segmentsEach === 1 ? "" : "s"} each ·{" "}
-                    <strong className="text-foreground">{e.totalSegments}</strong> credits
-                    {e.kes !== null && (
-                      <>
-                        {" "}
-                        (about <Money amount={e.kes} />)
-                      </>
-                    )}
+                    {smsCostText(e.recipients, e.segmentsEach, e.kes, e.balanceKes)}
                   </p>
-                  {e.balanceSegments !== null && <p>You have {e.balanceSegments.toLocaleString("en-KE")} credits.</p>}
-                  {short && <p className="font-medium text-danger">Not enough credits: some messages won't go out. Top up first.</p>}
+                  {e.balanceWarning && <p className={`font-medium ${short ? "text-danger" : "text-warning"}`}>{e.balanceWarning}</p>}
                   {e.sample && (
                     <blockquote className="rounded-md border bg-muted/50 p-3 text-xs text-foreground">
                       <span className="mb-1 block text-[11px] uppercase tracking-wide text-muted-foreground">Example</span>

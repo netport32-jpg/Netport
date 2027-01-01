@@ -33,7 +33,18 @@ const REWARD_LABELS: Record<ReferralRewardType, string> = {
 /** Left a name or number but isn't a customer yet: a real person the team should call. */
 const isWaitingFriend = (r: ReferralDto) => !r.refereeCustomerId && !!(r.refereeName || r.refereePhone);
 
+const day = (iso: string) => new Date(iso).toLocaleDateString("en-KE", { day: "numeric", month: "short", year: "numeric", timeZone: "Africa/Nairobi" });
+
+const CANCELLED_WHY = {
+  payment_reversed: "the friend's payment was returned",
+  payment_moved: "the payment belonged to another customer",
+  friend_left: "the friend is no longer a customer",
+  referrer_left: "the customer who invited them left",
+} as const;
+
 function referralBadge(r: ReferralDto): { label: string; tone: StatusTone } {
+  if (r.reward?.state === "waiting" && r.reward.waitingUntil) return { label: `Waiting until ${day(r.reward.waitingUntil)}`, tone: "warning" };
+  if (r.reward?.state === "cancelled") return { label: "Reward cancelled", tone: "neutral" };
   switch (r.status) {
     case "rewarded":
       return { label: "Rewarded", tone: "success" };
@@ -154,6 +165,17 @@ export default function AdminReferralsPage() {
         </Alert>
       )}
 
+      {!!kpis?.rewardsToRecover && (
+        <Alert variant="warning">
+          <AlertTitle>
+            <Money amount={kpis.rewardsToRecover} /> to recover
+          </AlertTitle>
+          <AlertDescription>
+            These rewards were already used when the friend's payment was returned. NetPort does not collect this and never stops anyone's internet for it. See the list below and agree with the customer.
+          </AlertDescription>
+        </Alert>
+      )}
+
       <section className="rounded-xl border border-border bg-card p-5 shadow-xs">
         <div className="flex items-center justify-between">
           <div>
@@ -258,7 +280,7 @@ export default function AdminReferralsPage() {
               value={draft.referrerMinDays ?? 0}
               onChange={(e) => setDraft({ ...draft, referrerMinDays: Math.max(0, Math.min(365, Number(e.target.value) || 0)) })}
             />
-            <p className="text-xs text-muted-foreground">0 lets customers invite straight away. Rewards are only given after the friend pays.</p>
+            <p className="text-xs text-muted-foreground">0 lets customers invite straight away. Rewards are given 14 days after the friend's first full payment, if that payment was not returned.</p>
           </div>
           <div className="space-y-1.5">
             <Label>Program ends (optional)</Label>
@@ -314,7 +336,7 @@ export default function AdminReferralsPage() {
         </div>
         <ul className="divide-y divide-border">
           {(refs ?? []).slice(0, 12).map((r) => (
-            <li key={r.id} className="flex items-center justify-between p-4">
+            <li key={r.id} className="flex items-center justify-between gap-3 p-4">
               <div className="min-w-0">
                 <p className="text-sm font-semibold">
                   {r.referrerName} <span className="text-muted-foreground">→</span>{" "}
@@ -333,6 +355,15 @@ export default function AdminReferralsPage() {
                     ]
                       .filter(Boolean)
                       .map((part, i) => <Fragment key={i}>{i > 0 && " · "}{part}</Fragment>)}
+                  </p>
+                )}
+                {r.reward && (
+                  <p className="text-sm text-muted-foreground">
+                    {r.reward.description}
+                    {r.reward.reason && ` · cancelled: ${CANCELLED_WHY[r.reward.reason]}`}
+                    {r.reward.toRecover > 0 && (
+                      <span className="font-medium text-warning"> · to recover <Money amount={r.reward.toRecover} /></span>
+                    )}
                   </p>
                 )}
                 <p className="font-mono text-xs text-muted-foreground">

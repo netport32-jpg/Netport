@@ -3,6 +3,7 @@ import { Throttle } from '@nestjs/throttler';
 import { timingSafeEqual } from 'node:crypto';
 import { env } from '../../config/env';
 import { Public } from '../../common/decorators';
+import { DeliveryResultsService } from './delivery-results.service';
 import { InboundSmsService } from './inbound-sms.service';
 import { SmsGatewaysService } from './sms-gateways.service';
 
@@ -23,15 +24,29 @@ export class SmsWebhooksController {
   constructor(
     private readonly gateways: SmsGatewaysService,
     private readonly inbound: InboundSmsService,
+    private readonly results: DeliveryResultsService,
   ) {}
 
   /** NetPort's shared sender (platform Africa's Talking posts forms): STOP/START only. */
   @Post('platform/:token')
   @HttpCode(200)
   async platform(@Param('token') token: string, @Query() q: Payload, @Body() body: unknown) {
-    const expected = env.SMS_INBOUND_TOKEN;
-    if (!expected || token.length !== expected.length || !timingSafeEqual(Buffer.from(token), Buffer.from(expected))) throw new NotFoundException();
+    this.assertPlatformToken(token);
     return this.inbound.handlePlatformInbound(merge(q, body));
+  }
+
+  /** Delivery reports for NetPort's own Africa's Talking account; the same token as for replies. */
+  @Post('platform/:token/dlr')
+  @HttpCode(200)
+  platformDlr(@Param('token') token: string, @Query() q: Payload, @Body() body: unknown) {
+    this.assertPlatformToken(token);
+    return this.results.platformReport(merge(q, body));
+  }
+
+  private assertPlatformToken(token: string) {
+    const expected = Buffer.from(env.SMS_INBOUND_TOKEN ?? '');
+    const given = Buffer.from(token);
+    if (!expected.length || given.length !== expected.length || !timingSafeEqual(given, expected)) throw new NotFoundException();
   }
 
   // Replies and delivery reports: POST (JSON or form) for most providers, GET for Vonage's default.

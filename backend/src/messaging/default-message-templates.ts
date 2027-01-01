@@ -4,9 +4,14 @@ import type { MessageChannel, MessageEventKey } from '../database/schema';
 export const SYSTEM_MESSAGE_EVENT_KEYS: Exclude<MessageEventKey, 'broadcast'>[] = [
   'payment_success',
   'payment_failed',
+  'renewal_reminder_7d',
+  'renewal_reminder_5d',
   'renewal_reminder_3d',
+  'renewal_reminder_2d',
   'renewal_reminder_1d',
   'expiry_today',
+  'expiry_1d_ago',
+  'expiry_3d_ago',
   'service_suspended',
   'service_restored',
   'outage',
@@ -76,6 +81,56 @@ export const DEFAULT_MESSAGE_TEMPLATES: DefaultMessageTemplate[] = [
     eventKey: 'expiry_today',
     channel: 'sms',
     body: '{{plan}} expires today. Pay KES {{amount}} ({{paybill}} / {{account}}) to stay online.',
+  },
+  {
+    eventKey: 'renewal_reminder_7d',
+    channel: 'in_app',
+    body: 'Hi {{name}}, your {{plan}} ends on {{due_date}}. KES {{amount}} is left to pay to stay connected. Account {{account}}.',
+  },
+  {
+    eventKey: 'renewal_reminder_7d',
+    channel: 'sms',
+    body: '{{plan}} ends {{due_date}}. Left to pay: KES {{amount}} (Paybill {{paybill}} / {{account}}).',
+  },
+  {
+    eventKey: 'renewal_reminder_5d',
+    channel: 'in_app',
+    body: 'Hi {{name}}, your {{plan}} ends on {{due_date}}. KES {{amount}} is left to pay to stay connected. Account {{account}}.',
+  },
+  {
+    eventKey: 'renewal_reminder_5d',
+    channel: 'sms',
+    body: '{{plan}} ends {{due_date}}. Left to pay: KES {{amount}} (Paybill {{paybill}} / {{account}}).',
+  },
+  {
+    eventKey: 'renewal_reminder_2d',
+    channel: 'in_app',
+    body: 'Hi {{name}}, your {{plan}} ends on {{due_date}}. KES {{amount}} is left to pay to stay connected. Account {{account}}.',
+  },
+  {
+    eventKey: 'renewal_reminder_2d',
+    channel: 'sms',
+    body: '{{plan}} ends {{due_date}}. Left to pay: KES {{amount}} (Paybill {{paybill}} / {{account}}).',
+  },
+  {
+    eventKey: 'expiry_1d_ago',
+    channel: 'in_app',
+    body: 'Hi {{name}}, your {{plan}} ended on {{due_date}}. KES {{amount}} is left to pay to get back online. Account {{account}}.',
+  },
+  {
+    eventKey: 'expiry_1d_ago',
+    channel: 'sms',
+    body: '{{plan}} ended {{due_date}}. Left to pay to get back online: KES {{amount}} (Paybill {{paybill}} / {{account}}).',
+  },
+  {
+    eventKey: 'expiry_3d_ago',
+    channel: 'in_app',
+    body: 'Hi {{name}}, your {{plan}} ended on {{due_date}}. KES {{amount}} is left to pay to get back online. Account {{account}}.',
+  },
+  {
+    eventKey: 'expiry_3d_ago',
+    channel: 'sms',
+    body: '{{plan}} ended {{due_date}}. Left to pay to get back online: KES {{amount}} (Paybill {{paybill}} / {{account}}).',
   },
   {
     eventKey: 'service_suspended',
@@ -168,12 +223,18 @@ export function eventTitle(eventKey: MessageEventKey): string {
       return 'Payment received';
     case 'payment_failed':
       return 'Payment not confirmed';
+    case 'renewal_reminder_7d':
+    case 'renewal_reminder_5d':
+    case 'renewal_reminder_2d':
     case 'renewal_reminder_3d':
       return 'Internet expires soon';
     case 'renewal_reminder_1d':
       return 'Internet expires tomorrow';
     case 'expiry_today':
       return 'Internet expires today';
+    case 'expiry_1d_ago':
+    case 'expiry_3d_ago':
+      return 'Your package has ended';
     case 'service_suspended':
       return 'Service suspended';
     case 'service_restored':

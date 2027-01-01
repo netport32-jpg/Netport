@@ -33,6 +33,8 @@ const challengeOnly = z.object({ challenge }).strict();
 const totpConfirmSchema = z.object({ factorId: z.string().uuid(), code: z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit code'), label: z.string().trim().max(60).optional() }).strict();
 const passkeyVerifySchema = z.object({ challengeId: z.string().uuid(), response: webauthnJson, label: z.string().trim().max(60).optional() }).strict();
 const enrollStartSchema = z.object({ password: z.string().min(1).max(128).optional() }).strict();
+/** How long ago the person last used the page: the web app reports at most once a minute, so it says when. */
+const activitySchema = z.object({ ago: z.number().int().min(0).max(3600) }).strict();
 const labelSchema = z.object({ label: z.string().trim().min(1).max(60) }).strict();
 /** Landing pages a staff member may pick (MASTER_PLAN §7.2); null = from their role. */
 // '/admin/money' is the old name of the Finance page, kept so saved choices stay valid.
@@ -238,6 +240,23 @@ export class SecurityController {
       await this.record(p, ended ? 'security.session_ended_step_up' : 'security.step_up_failed', { method: b.method });
       throw err;
     }
+  }
+
+  // ----------------------------------------------------------------- automatic sign-out
+
+  /** A person used the web app. The only thing that keeps a staff or platform sign-in open. */
+  @Principals('staff', 'platform_owner')
+  @Post('activity')
+  @HttpCode(200)
+  reportActivity(@CurrentPrincipal() p: Me, @Body(zBody(activitySchema)) b: z.infer<typeof activitySchema>) {
+    return this.sessions.reportActivity(p.sessionId, b.ago);
+  }
+
+  /** How long is left. Asking does not count as activity. */
+  @Principals('staff', 'platform_owner')
+  @Get('activity')
+  timeLeft(@CurrentPrincipal() p: Me) {
+    return this.sessions.checkTimeLeft(p.sessionId);
   }
 
   // ----------------------------------------------------------------- devices

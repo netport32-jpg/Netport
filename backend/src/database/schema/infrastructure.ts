@@ -1,9 +1,10 @@
 import { sql } from 'drizzle-orm';
 import { check, doublePrecision, index, integer, jsonb, pgTable, text, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
-import { createdAt, pk, updatedAt } from './_common';
+import { createdAt, pk, ts, updatedAt } from './_common';
 import { tenants } from './platform';
 import { customers } from './billing';
 import { sites } from './network';
+import { jobs } from './operations';
 import { staffUsers } from './tenancy';
 
 const tenantRef = () =>
@@ -102,4 +103,62 @@ export const equipmentItems = pgTable(
     index('equipment_status_idx').on(t.tenantId, t.status),
     index('equipment_customer_idx').on(t.customerId).where(sql`${t.customerId} is not null`),
   ],
+);
+
+/** waiting = still with the customer; the rest say how the line ended. */
+export type CollectionStatus = 'waiting' | 'collected' | 'lost' | 'written_off' | 'came_back' | 'moved';
+export type LeftReason = 'deleted' | 'cancelled' | 'lapsed';
+
+/** The ISP's equipment still at the home of a customer who left. What the item was is copied, so the line stays true later. */
+export const equipmentCollections = pgTable(
+  'equipment_collections',
+  {
+    id: pk(),
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    equipmentId: uuid('equipment_id').references(() => equipmentItems.id, { onDelete: 'set null' }),
+    customerId: uuid('customer_id').references(() => customers.id, { onDelete: 'set null' }),
+    status: text('status').$type<CollectionStatus>().notNull().default('waiting'),
+    leftReason: text('left_reason').$type<LeftReason>().notNull(),
+    leftAt: ts('left_at').notNull(),
+    kind: text('kind').$type<EquipmentKind>().notNull(),
+    model: text('model').notNull(),
+    serial: text('serial'),
+    jobId: uuid('job_id').references(() => jobs.id, { onDelete: 'set null' }),
+    resolvedAt: ts('resolved_at'),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex('equipment_collections_open_uq').on(t.equipmentId).where(sql`status = 'waiting'`),
+    index('equipment_collections_equipment_id_fk_idx').on(t.equipmentId),
+    index('equipment_collections_customer_id_fk_idx').on(t.customerId),
+    index('equipment_collections_job_id_fk_idx').on(t.jobId),
+    index('equipment_collections_tenant_idx').on(t.tenantId, t.status, t.leftAt),
+    check('equipment_collections_status_ck', sql`status in ('waiting','collected','lost','written_off','came_back','moved')`),
+    check('equipment_collections_reason_ck', sql`left_reason in ('deleted','cancelled','lapsed')`),
+  ],
+);
+
+export type CollectionEventType = 'listed' | 'job_booked' | 'collected' | 'lost' | 'written_off' | 'came_back' | 'moved';
+
+/** Who did what to a line, and when. Never changed afterwards (the database refuses). */
+export const equipmentCollectionEvents = pgTable(
+  'equipment_collection_events',
+  {
+    id: pk(),
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    collectionId: uuid('collection_id')
+      .notNull()
+      .references(() => equipmentCollections.id, { onDelete: 'cascade' }),
+    type: text('type').$type<CollectionEventType>().notNull(),
+    actorId: uuid('actor_id'),
+    note: text('note'),
+    data: jsonb('data').$type<Record<string, unknown>>(),
+    createdAt: createdAt(),
+  },
+  (t) => [index('equipment_collection_events_line_idx').on(t.collectionId, t.createdAt), index('equipment_collection_events_tenant_idx').on(t.tenantId)],
 );

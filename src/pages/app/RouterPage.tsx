@@ -20,6 +20,7 @@ import { ROUTER_CMD_LABEL, scoreWifiPassword } from "@/components/customer/helpe
 import { errorMessage, getMyRouter, isApiError, newIdempotencyKey } from "@/lib/api";
 import { changeMyWifiPassword, getMyRouterCommand } from "@/lib/portal-api";
 import { relativeTime } from "@/lib/format";
+import { ConnectionCheckCard } from "@/components/customer/ConnectionCheckCard";
 import { RouterActionsCard } from "@/components/customer/RouterActionsCard";
 import { useBranding } from "@/hooks/use-branding";
 import { toast } from "@/hooks/use-toast";
@@ -189,6 +190,7 @@ export default function RouterPage() {
         <header>
           <h1 className="text-2xl font-semibold tracking-tight">My router</h1>
         </header>
+        <ConnectionCheckCard />
         <EmptyState
           variant="page"
           icon={WifiOff}
@@ -210,6 +212,7 @@ export default function RouterPage() {
         <header>
           <h1 className="text-2xl font-semibold tracking-tight">My router</h1>
         </header>
+        <ConnectionCheckCard />
         <Alert variant="destructive">
           <AlertTitle>Couldn't load your router</AlertTitle>
           <AlertDescription className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -230,6 +233,7 @@ export default function RouterPage() {
           <h1 className="text-2xl font-semibold tracking-tight">My router</h1>
           <p className="text-base text-muted-foreground">Change your Wi-Fi password from here.</p>
         </header>
+        <ConnectionCheckCard />
         <EmptyState
           variant="page"
           icon={Router}
@@ -254,6 +258,7 @@ export default function RouterPage() {
         <h1 className="text-2xl font-semibold tracking-tight">My router</h1>
         <p className="text-base text-muted-foreground">Change your Wi-Fi password and check device status.</p>
       </header>
+      <ConnectionCheckCard />
 
       <section className="rounded-xl border border-border bg-card p-5 shadow-xs">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">

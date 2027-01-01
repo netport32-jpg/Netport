@@ -50,7 +50,7 @@ const verify = (req: IncomingMessage & { rawBody?: Buffer }, _res: unknown, buf:
   if (/^\/webhooks\/(paystack\/|paystack-platform|whatsapp|resend)/.test(req.url ?? '')) req.rawBody = buf;
 };
 // Nobody who calls us compresses request bodies, so none is ever unpacked: no zip bombs, no decoder bugs (415).
-const parsers = { small: json({ limit: '64kb', verify, inflate: false }), normal: json({ limit: '256kb', verify, inflate: false }), document: json({ limit: '1mb', verify, inflate: false }), csv: json({ limit: '6mb', verify, inflate: false }), batch: json({ limit: '3mb', verify, inflate: false }) };
+const parsers = { small: json({ limit: '64kb', verify, inflate: false }), normal: json({ limit: '256kb', verify, inflate: false }), document: json({ limit: '1mb', verify, inflate: false }), csv: json({ limit: '6mb', verify, inflate: false }), statement: json({ limit: '11mb', verify, inflate: false }), batch: json({ limit: '3mb', verify, inflate: false }) };
 
 /**
  * Reading a body happens before any sign-in check, so a stranger only gets a small one. Files as
@@ -62,11 +62,13 @@ function jsonParser(req: Request, res: Response, next: NextFunction): void {
     ? parsers.batch // Meta batches up to 3 MB; signed, and throttled by them
     : /^\/(webhooks|auth|portal|radius(?!\/accounting\/batch)|onboarding)\//.test(path)
       ? parsers.small
-      : /^\/(imports|payments\/statements)\//.test(path) && bearerIsValid(req)
-        ? parsers.csv
-        : /^\/assistant\/knowledge\//.test(path) && bearerIsValid(req)
-          ? parsers.document
-          : parsers.normal;
+      : /^\/payments\/statements\//.test(path) && bearerIsValid(req)
+        ? parsers.statement // 5 MB of text; quotes and line ends take two characters inside JSON
+        : /^\/imports\//.test(path) && bearerIsValid(req)
+          ? parsers.csv
+          : /^\/assistant\/knowledge\//.test(path) && bearerIsValid(req)
+            ? parsers.document
+            : parsers.normal;
   pick(req, res, next);
 }
 

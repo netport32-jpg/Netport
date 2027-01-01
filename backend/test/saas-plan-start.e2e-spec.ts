@@ -96,19 +96,19 @@ describe('Billing: nothing upfront, SMS top-up, reconciliation (e2e)', () => {
 
   it('tops up SMS by amount in shillings', async () => {
     const s = await summary(b);
-    const price = s.sms.priceKesPerSegment as number;
-    const smsFor = (kes: number) => Math.floor(kes / price) + Math.floor(Math.floor(kes / price) * bonusRate(BONUS_TABLES.sms, kes));
+    const price = s.sms.priceKes as number;
+    const creditFor = (kes: number) => kes + Math.round(kes * bonusRate(BONUS_TABLES.sms, kes) * 100) / 100;
     const start = await ctx.http().post('/saas-billing/sms-credits/checkout').set(auth(b.ownerToken)).send({ amountKes: 1000 }).expect(201);
     expect(start.body.amountKes).toBe(1000);
     expect(paystack.checkouts.at(-1)!.callbackUrl).toContain('/admin/billing/sms?checkout=');
-    const before = s.sms.balanceSegments as number;
+    const before = s.sms.balanceKes as number;
     expect(await payOnPaystack(b, start.body.reference, 1000)).toBe('paid');
-    expect((await summary(b)).sms.balanceSegments).toBe(before + smsFor(1000));
+    expect((await summary(b)).sms.balanceKes).toBeCloseTo(before + creditFor(1000), 2);
 
     expect((await ctx.http().post('/saas-billing/sms-credits/checkout').set(auth(b.ownerToken)).send({ amountKes: 10 }).expect(400)).body).toBeTruthy();
     await ctx.http().post('/saas-billing/sms-credits/checkout').set(auth(b.ownerToken)).send({ amountKes: 500, segments: 5 }).expect(400);
     const est = await ctx.http().post('/saas-billing/sms-credits/estimate').set(auth(b.ownerToken)).send({ amountKes: 250 }).expect(201);
-    expect(est.body).toMatchObject({ estimatedKes: 250, segments: Math.floor(250 / price) });
+    expect(est.body).toMatchObject({ amountKes: 250, creditKes: 250, messages: Math.floor(250 / price) });
   });
 
   it('asks for a receipt code only for a payment that never showed, and checks it once', async () => {

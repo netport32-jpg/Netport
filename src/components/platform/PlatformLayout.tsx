@@ -7,6 +7,7 @@ import { PlatformSidebar } from "./PlatformSidebar";
 
 const titles: Record<string, string> = {
   "/platform": "Platform overview",
+  "/platform/business": "Business",
   "/platform/tenants": "Tenants",
   "/platform/billing": "SaaS billing",
   "/platform/plans": "Prices",
@@ -29,7 +30,7 @@ export function PlatformLayout() {
     <SidebarProvider>
       <div className="flex min-h-screen w-full bg-muted/30">
         <PlatformSidebar />
-        <div className="flex flex-1 flex-col">
+        <div className="flex min-w-0 flex-1 flex-col">
           <header className="sticky top-0 z-20 flex h-14 items-center gap-3 border-b border-border/60 bg-background/80 px-4 backdrop-blur-xl">
             <SidebarTrigger />
             <h1 className="text-base font-semibold tracking-tight">{title}</h1>

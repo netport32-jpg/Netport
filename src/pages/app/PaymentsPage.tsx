@@ -7,8 +7,10 @@ import { Money } from "@/components/ui/money";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { EmptyState } from "@/components/ui/empty-state";
-import { buildReceiptText, copyText, formatAppDate } from "@/components/customer/helpers";
-import { errorMessage, listMyPayments } from "@/lib/api";
+import { buildReceiptText, copyText, formatAppDate, leftToShow } from "@/components/customer/helpers";
+import { PaymentStepsButton } from "@/components/payments/PaymentSteps";
+import { Link } from "react-router-dom";
+import { errorMessage, getMySubscription, listMyPayments } from "@/lib/api";
 import { useAuth } from "@/stores/auth";
 import { useBranding } from "@/hooks/use-branding";
 import { toast } from "@/hooks/use-toast";
@@ -31,6 +33,9 @@ export default function PaymentsPage() {
     queryKey: ["payments"],
     queryFn: listMyPayments,
   });
+
+  const { data: sub } = useQuery({ queryKey: ["subscription"], queryFn: getMySubscription });
+  const left = leftToShow(sub?.leftToPay);
 
   const paid = (payments ?? []).filter((p) => p.status === "success");
   const total = paid.reduce((s, p) => s + (p.amountReceived ?? p.amount), 0);
@@ -90,6 +95,18 @@ export default function PaymentsPage() {
         </div>
       </section>
 
+      {left && (
+        <section className="flex flex-col gap-3 rounded-xl border border-warning/40 bg-warning-soft p-5 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <p className="text-sm">Left to pay{left.planName ? ` for ${left.planName}` : ""}</p>
+            <Money amount={left.amount} className="block text-2xl font-bold" />
+          </div>
+          <Button asChild size="lg">
+            <Link to="/app/subscription">Pay now</Link>
+          </Button>
+        </section>
+      )}
+
       <section className="rounded-xl border border-border bg-card shadow-xs">
         <div className="border-b border-border px-5 py-4">
           <h2 className="text-lg font-semibold">History</h2>
@@ -140,8 +157,9 @@ export default function PaymentsPage() {
                           <span className="font-mono">{p.providerRef ?? p.claimedRef}</span>
                         </>
                       )}
-                      {partial && <span className="text-warning">Partial</span>}
+                      {partial && <span className="text-warning">Less than asked</span>}
                     </div>
+                    <PaymentStepsButton paymentId={p.id} className="-ml-3 min-h-11" />
                   </div>
                   <div className="text-right">
                     <Money amount={shown} className="block text-base font-bold" />

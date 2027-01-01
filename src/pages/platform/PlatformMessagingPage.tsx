@@ -10,8 +10,9 @@ import {
 } from "@/components/ui/select";
 import { platformApi } from "@/lib/platform-api";
 import { errorMessage } from "@/lib/api";
+import { kesText } from "@/lib/messages-api";
 import { toast } from "@/hooks/use-toast";
-import { ResaleProfitCard, SmsProvidersCard } from "@/components/platform/ResaleSection";
+import { ResaleProfitCard, SmsProvidersCard, SmsStockCard } from "@/components/platform/ResaleSection";
 
 export default function PlatformMessagingPage() {
   const qc = useQueryClient();
@@ -20,11 +21,10 @@ export default function PlatformMessagingPage() {
     queryFn: () => platformApi.listTenants({}),
   });
   const [tenantId, setTenantId] = useState("");
-  const [segments, setSegments] = useState("500");
-  const [kes, setKes] = useState("");
+  const [kes, setKes] = useState("500");
   const [note, setNote] = useState("");
   const [price, setPrice] = useState("0.6");
-  const [threshold, setThreshold] = useState("100");
+  const [threshold, setThreshold] = useState("60");
 
   const { data: bal, isFetching: balLoading } = useQuery({
     queryKey: ["platform", "messaging", tenantId],
@@ -40,36 +40,35 @@ export default function PlatformMessagingPage() {
   const credit = useMutation({
     mutationFn: () =>
       platformApi.creditTenantMessaging(tenantId, {
-        segments: Number(segments),
-        kesAmount: kes ? Number(kes) : undefined,
+        amountKes: Number(kes),
         note: note.trim() || undefined,
       }),
     onSuccess: (r) => {
-      toast({ title: "Credits granted", description: `Balance now ${r.balanceSegments} segments` });
+      toast({ title: "Money added", description: `Balance now ${kesText(r.balanceKes)}` });
       qc.invalidateQueries({ queryKey: ["platform", "messaging", tenantId] });
       qc.invalidateQueries({ queryKey: ["platform", "messaging-usage"] });
     },
-    onError: (e) => toast({ title: "Credit failed", description: errorMessage(e), variant: "destructive" }),
+    onError: (e) => toast({ title: "Nothing was added", description: errorMessage(e), variant: "destructive" }),
   });
 
   const debit = useMutation({
     mutationFn: () =>
       platformApi.debitTenantMessaging(tenantId, {
-        segments: Number(segments),
+        amountKes: Number(kes),
         note: note.trim() || "Platform adjustment",
       }),
     onSuccess: (r) => {
-      toast({ title: "Credits debited", description: `Balance now ${r.balanceSegments} segments` });
+      toast({ title: "Money taken back", description: `Balance now ${kesText(r.balanceKes)}` });
       qc.invalidateQueries({ queryKey: ["platform", "messaging", tenantId] });
     },
-    onError: (e) => toast({ title: "Debit failed", description: errorMessage(e), variant: "destructive" }),
+    onError: (e) => toast({ title: "Nothing was taken", description: errorMessage(e), variant: "destructive" }),
   });
 
   const pricing = useMutation({
     mutationFn: () =>
       platformApi.setTenantMessagingPricing(tenantId, {
-        priceKesPerSegment: Number(price),
-        lowThreshold: Number(threshold),
+        priceKes: Number(price),
+        lowBalanceKes: Number(threshold),
       }),
     onSuccess: () => {
       toast({ title: "Pricing updated" });
@@ -81,19 +80,20 @@ export default function PlatformMessagingPage() {
   return (
     <div className="space-y-6">
       <header>
-        <h1 className="font-display text-2xl font-bold tracking-tight md:text-3xl">SMS credits</h1>
+        <h1 className="font-display text-2xl font-bold tracking-tight md:text-3xl">SMS and credits</h1>
         <p className="text-sm text-muted-foreground">
           ISPs buy SMS and assistant credit themselves (M-Pesa, card or bank) and it is added automatically. Here: the providers you buy from, your profit, and manual adjustments.
         </p>
       </header>
 
       <ResaleProfitCard />
+      <SmsStockCard />
       <SmsProvidersCard />
 
       <article className="rounded-2xl border border-border/60 bg-card p-5">
         <div className="mb-4 flex items-center gap-2">
           <MessageSquare className="h-5 w-5 text-primary" />
-          <h2 className="font-display text-lg font-bold">Grant / adjust</h2>
+          <h2 className="font-display text-lg font-bold">An ISP's message balance</h2>
         </div>
 
         {isLoading ? (
@@ -101,16 +101,12 @@ export default function PlatformMessagingPage() {
         ) : (
           <div className="grid gap-4 md:grid-cols-2">
             <div className="space-y-1.5 md:col-span-2">
-              <Label>Tenant</Label>
+              <Label htmlFor="wallet-isp">ISP</Label>
               <Select
                 value={tenantId || undefined}
-                onValueChange={(id) => {
-                  setTenantId(id);
-                  const t = tenants?.find((x) => x.id === id);
-                  void t;
-                }}
+                onValueChange={setTenantId}
               >
-                <SelectTrigger>
+                <SelectTrigger id="wallet-isp">
                   <SelectValue placeholder="Select ISP" />
                 </SelectTrigger>
                 <SelectContent>
@@ -129,49 +125,43 @@ export default function PlatformMessagingPage() {
                   <Skeleton className="h-6 w-48" />
                 ) : (
                   <p>
-                    Balance: <span className="font-semibold tabular-nums">{bal?.balanceSegments ?? 0}</span> segments
-                    · KES {bal?.priceKesPerSegment?.toFixed(2)}/seg · low at {bal?.lowThreshold}
-                    {bal?.lowBalance ? " · low" : ""}
+                    Balance: <span className="font-semibold tabular-nums">{kesText(bal?.balanceKes ?? 0)}</span>, about {(bal?.messagesLeft ?? 0).toLocaleString("en-KE")} SMS at {kesText(bal?.priceKes ?? 0)} each. Warning below {kesText(bal?.lowBalanceKes ?? 0)}{bal?.lowBalance ? ": low now" : ""}.
                   </p>
                 )}
               </div>
             )}
 
             <div className="space-y-1.5">
-              <Label>Segments</Label>
-              <Input type="number" min={1} value={segments} onChange={(e) => setSegments(e.target.value)} />
-            </div>
-            <div className="space-y-1.5">
-              <Label>KES amount (optional)</Label>
-              <Input type="number" min={0} value={kes} onChange={(e) => setKes(e.target.value)} placeholder="Auto from price × segments" />
+              <Label htmlFor="wallet-kes">Amount (KES)</Label>
+              <Input id="wallet-kes" type="number" min={0.01} step="0.01" value={kes} onChange={(e) => setKes(e.target.value)} />
             </div>
             <div className="space-y-1.5 md:col-span-2">
-              <Label>Note</Label>
-              <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="M-Pesa receipt / reason" />
+              <Label htmlFor="wallet-note">Note</Label>
+              <Input id="wallet-note" value={note} onChange={(e) => setNote(e.target.value)} placeholder="M-Pesa receipt / reason" />
             </div>
             <div className="flex flex-wrap gap-2 md:col-span-2">
               <Button
-                disabled={!tenantId || credit.isPending || !Number(segments)}
+                disabled={!tenantId || credit.isPending || !(Number(kes) > 0)}
                 onClick={() => credit.mutate()}
               >
-                <Plus className="mr-1 h-4 w-4" /> Credit
+                <Plus className="mr-1 h-4 w-4" /> Add money
               </Button>
               <Button
                 variant="outline"
-                disabled={!tenantId || debit.isPending || !Number(segments)}
+                disabled={!tenantId || debit.isPending || !(Number(kes) > 0)}
                 onClick={() => debit.mutate()}
               >
-                <Minus className="mr-1 h-4 w-4" /> Debit
+                <Minus className="mr-1 h-4 w-4" /> Take money back
               </Button>
             </div>
 
             <div className="space-y-1.5">
-              <Label>KES / segment</Label>
-              <Input type="number" min={0.05} step="0.01" value={price} onChange={(e) => setPrice(e.target.value)} />
+              <Label htmlFor="wallet-price">Price of one SMS (KES)</Label>
+              <Input id="wallet-price" type="number" min={0.05} step="0.01" value={price} onChange={(e) => setPrice(e.target.value)} />
             </div>
             <div className="space-y-1.5">
-              <Label>Low threshold</Label>
-              <Input type="number" min={0} value={threshold} onChange={(e) => setThreshold(e.target.value)} />
+              <Label htmlFor="wallet-low">Warn below (KES)</Label>
+              <Input id="wallet-low" type="number" min={0} value={threshold} onChange={(e) => setThreshold(e.target.value)} />
             </div>
             <div className="md:col-span-2">
               <Button variant="secondary" disabled={!tenantId || pricing.isPending} onClick={() => pricing.mutate()}>
@@ -183,16 +173,16 @@ export default function PlatformMessagingPage() {
       </article>
 
       <article className="rounded-2xl border border-border/60 bg-card p-5">
-        <h2 className="mb-3 font-display text-lg font-bold">Usage (debits)</h2>
+        <h2 className="mb-3 font-display text-lg font-bold">What ISPs used</h2>
         <div className="space-y-2 text-sm">
-          {(usage ?? []).length === 0 && <p className="text-muted-foreground">No debit usage yet.</p>}
+          {(usage ?? []).length === 0 && <p className="text-muted-foreground">Nothing used yet.</p>}
           {(usage ?? []).map((u) => {
             const t = tenants?.find((x) => x.id === u.tenantId);
             return (
               <div key={u.tenantId} className="flex justify-between rounded-lg border border-border px-3 py-2">
                 <span>{t?.name ?? u.tenantId}</span>
                 <span className="tabular-nums text-muted-foreground">
-                  {u.segments} seg · KES {u.kesAmount} · {u.entries} entries
+                  {u.segments.toLocaleString("en-KE")} SMS · {kesText(u.kesAmount)}
                 </span>
               </div>
             );

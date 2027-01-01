@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { boolean, date, doublePrecision, index, integer, jsonb, pgTable, text, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { bigint, boolean, date, doublePrecision, index, integer, jsonb, pgTable, text, uniqueIndex, uuid, type AnyPgColumn } from 'drizzle-orm/pg-core';
 import { createdAt, pk, ts, updatedAt } from './_common';
 import { tenants } from './platform';
 import { customers } from './billing';
@@ -10,18 +10,33 @@ const tenantRef = () =>
     .notNull()
     .references(() => tenants.id, { onDelete: 'cascade' });
 
-/** ISP prepaid SMS wallet (segments). Distinct from subscriber `customer_credits`. */
+/**
+ * The ISP's prepaid message balance, in cents of KES. Distinct from subscriber `customer_credits`.
+ * `balanceSegments` is the same balance as a number of SMS, for the server version that still counts
+ * them; `convertedSegments` is the part of it that `balanceCents` already includes.
+ */
 export const tenantMessageBalances = pgTable('tenant_message_balances', {
   tenantId: uuid('tenant_id')
     .primaryKey()
     .references(() => tenants.id, { onDelete: 'cascade' }),
-  /** Remaining billable SMS segments. */
+  /** What is left. Sign-in codes may take it a little below zero. */
+  balanceCents: bigint('balance_cents', { mode: 'number' }).notNull().default(0),
   balanceSegments: integer('balance_segments').notNull().default(0),
-  /** Alert when balance falls to or below this (admin banner + owner email). */
+  convertedSegments: integer('converted_segments').notNull().default(0),
+  /** First warning when the balance falls to or below this. */
+  lowThresholdCents: bigint('low_threshold_cents', { mode: 'number' }).notNull().default(6_000),
+  /** Second, urgent warning. Empty: the ISP wants only one. */
+  urgentThresholdCents: bigint('urgent_threshold_cents', { mode: 'number' }).default(3_000),
+  /** The last warning they got: 0 none, 1 low, 2 urgent, 3 used up. Goes down again after a top-up. */
+  warnedStage: integer('warned_stage').notNull().default(0),
+  /** Staff who get the warning as well as the owner. */
+  warnStaffIds: uuid('warn_staff_ids').array().notNull().default([]),
+  warnSms: boolean('warn_sms').notNull().default(false),
+  /** The old level, in SMS. Not read any more. */
   lowThreshold: integer('low_threshold').notNull().default(100),
-  /** Flat KES charged per segment when platform credits the wallet (display / ledger). */
+  /** KES for one SMS part (160 characters). */
   priceKesPerSegment: doublePrecision('price_kes_per_segment').notNull().default(0.6),
-  /** Last time a low-balance alert was emailed (debounce). */
+  /** Last time a low-balance warning was sent. */
   lowAlertSentAt: ts('low_alert_sent_at'),
   updatedAt: updatedAt(),
 });
@@ -36,7 +51,9 @@ export type MessageLedgerReason =
   | 'broadcast'
   | 'marketing'
   | 'refund'
-  | 'mpesa_topup';
+  | 'mpesa_topup'
+  /** A balance counted in SMS turned into money. Not a sale and not a top-up. */
+  | 'conversion';
 
 /** Append-only prepaid SMS ledger. Balance on `tenant_message_balances` is authoritative. */
 export const tenantMessageLedger = pgTable(
@@ -50,6 +67,11 @@ export const tenantMessageLedger = pgTable(
     /** KES associated with the entry (top-up payment or segments × price on debit). */
     kesAmount: doublePrecision('kes_amount').notNull().default(0),
     balanceAfter: integer('balance_after').notNull(),
+    /** Exact money, in cents. Empty on rows from before the balance was money. */
+    amountCents: bigint('amount_cents', { mode: 'number' }),
+    balanceAfterCents: bigint('balance_after_cents', { mode: 'number' }),
+    /** Price of one SMS part at that moment. */
+    priceCents: integer('price_cents'),
     refType: text('ref_type'),
     refId: uuid('ref_id'),
     note: text('note'),
@@ -59,6 +81,7 @@ export const tenantMessageLedger = pgTable(
   (t) => [
     index('tenant_message_ledger_tenant_idx').on(t.tenantId, t.createdAt),
     index('tenant_message_ledger_ref_idx').on(t.refType, t.refId),
+    uniqueIndex('tenant_message_ledger_refund_uq').on(t.refId).where(sql`reason = 'refund' and ref_type = 'sms_charge'`),
   ],
 );
 
@@ -72,8 +95,11 @@ export type DeliveryMessageClass =
   | 'staff'
   | 'platform'
   | 'other';
-/** `skipped_address`: the address is known not to work. `waiting`: held back by the daily email limit, sent later. */
-export type DeliveryStatus = 'queued' | 'sent' | 'failed' | 'skipped_unpaid' | 'skipped_byo' | 'skipped_address' | 'waiting';
+/**
+ * `skipped_address`: the address is known not to work. `waiting`: held back by the daily email limit, sent later.
+ * `unknown`: the provider did not answer, so the SMS may or may not have gone out.
+ */
+export type DeliveryStatus = 'queued' | 'sent' | 'failed' | 'unknown' | 'skipped_unpaid' | 'skipped_byo' | 'skipped_address' | 'waiting';
 
 /** Every outbound SMS/email attempt (success or failure). */
 export const messageDeliveryLogs = pgTable(
@@ -102,11 +128,33 @@ export const messageDeliveryLogs = pgTable(
     /** Delivery report from the provider (delivered / failed / provider's own word). */
     dlrStatus: text('dlr_status'),
     dlrAt: ts('dlr_at'),
+    customerId: uuid('customer_id').references(() => customers.id, { onDelete: 'set null' }),
+    /** The text, encrypted for this ISP, erased after 90 days. Never kept for codes, passwords and private links. */
+    bodyEnc: text('body_enc'),
+    /** The text was left out on purpose. */
+    bodyHidden: boolean('body_hidden').notNull().default(false),
+    /** Taken from the ISP's balance for it and not given back. */
+    chargedCents: integer('charged_cents'),
+    resendOfId: uuid('resend_of_id').references((): AnyPgColumn => messageDeliveryLogs.id, { onDelete: 'set null' }),
+    /** Somebody sent it again: this row never leads to another SMS. */
+    resentAt: ts('resent_at'),
+    /** NetPort's own provider that carried it, for asking about the result. */
+    platformGatewayId: uuid('platform_gateway_id').references((): AnyPgColumn => platformSmsGateways.id, { onDelete: 'set null' }),
+    /** When to ask the provider about the result; empty = nothing more to ask. */
+    checkAt: ts('check_at'),
+    checks: integer('checks').notNull().default(0),
     createdAt: createdAt(),
   },
   (t) => [
     index('message_delivery_logs_tenant_idx').on(t.tenantId, t.createdAt),
     index('message_delivery_logs_status_idx').on(t.tenantId, t.status),
+    index('message_delivery_logs_customer_id_fk_idx').on(t.customerId),
+    index('message_delivery_logs_ledger_id_fk_idx').on(t.ledgerId),
+    index('message_delivery_logs_resend_of_id_fk_idx').on(t.resendOfId),
+    index('message_delivery_logs_platform_gateway_id_fk_idx').on(t.platformGatewayId),
+    index('message_delivery_logs_key_idx').on(t.tenantId, t.messageKey, t.createdAt).where(sql`message_key is not null`),
+    index('message_delivery_logs_check_idx').on(t.checkAt).where(sql`check_at is not null`),
+    index('message_delivery_logs_body_idx').on(t.createdAt).where(sql`body_enc is not null`),
     // Message ids are unique per provider account: per gateway for BYO, per provider for the platform.
     uniqueIndex('message_delivery_logs_provider_uq')
       .on(t.provider, t.providerMessageId)
@@ -239,6 +287,14 @@ export const platformSmsGateways = pgTable('platform_sms_gateways', {
   lastOkAt: ts('last_ok_at'),
   lastError: text('last_error'),
   lastErrorAt: ts('last_error_at'),
+  /** SMS left at the provider, when it can be asked. */
+  stockSms: doublePrecision('stock_sms'),
+  stockCheckedAt: ts('stock_checked_at'),
+  stockError: text('stock_error'),
+  /** Since when the provider has not told us what is left. */
+  stockFailingSince: ts('stock_failing_since'),
+  /** Tell NetPort when fewer SMS than this are left here. */
+  stockLowSms: integer('stock_low_sms'),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 });

@@ -3,6 +3,7 @@ import {
   auth,
   createCustomer,
   createTestContext,
+  enrollTotp,
   inviteStaff,
   receipt,
   setupTenant,
@@ -209,6 +210,8 @@ describe('Payments (mocked Daraja, real Postgres + RLS)', () => {
 
     const maker = await inviteStaff(ctx, a, 'accounting');
     const checker = await inviteStaff(ctx, a, 'accounting');
+    // Approving money asks who is there.
+    for (const p of [maker, checker]) await enrollTotp(ctx, p.token, p.email);
 
     const req = await ctx
       .http()
@@ -231,6 +234,8 @@ describe('Payments (mocked Daraja, real Postgres + RLS)', () => {
     const customer = await createCustomer(ctx, a, a.planId);
     const maker = await inviteStaff(ctx, a, 'accounting');
     const checker = await inviteStaff(ctx, a, 'accounting');
+    // Approving money asks who is there.
+    for (const p of [maker, checker]) await enrollTotp(ctx, p.token, p.email);
     const manual = await ctx
       .http()
       .post('/payments/manual')

@@ -13,6 +13,8 @@ import { TemplatesService } from './messaging/templates.service';
 import { SmsGatewayClient } from './messaging/gateways/gateway.client';
 import { SmsRouter } from './messaging/gateways/sms-router.service';
 import { PlatformSmsService } from './messaging/gateways/platform-sms.service';
+import { DeliveryResultsService } from './messaging/gateways/delivery-results.service';
+import { WalletWarningsService } from './messaging/wallet-warnings.service';
 import { ConsentService } from './messaging/consent.service';
 import { EmailGuardService } from './messaging/email-guard.service';
 import { EmailSender, SmsSender, emailSenderFromEnv, smsSenderFromEnv } from './messaging/senders';
@@ -33,6 +35,8 @@ import { BullQueueService, InMemoryQueueService, QueueService } from './queues/q
     SmsGatewayClient,
     SmsRouter,
     PlatformSmsService,
+    DeliveryResultsService,
+    WalletWarningsService,
     ConsentService,
     EmailGuardService,
     MessagingService,
@@ -53,6 +57,8 @@ import { BullQueueService, InMemoryQueueService, QueueService } from './queues/q
     SmsGatewayClient,
     SmsRouter,
     PlatformSmsService,
+    DeliveryResultsService,
+    WalletWarningsService,
     ConsentService,
     EmailGuardService,
     MessagingService,

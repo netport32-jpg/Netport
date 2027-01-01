@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { boolean, index, integer, jsonb, pgTable, text, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { bigint, boolean, index, integer, jsonb, pgTable, text, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { createdAt, pk, ts, updatedAt } from './_common';
 import type { EntitlementOverrides, FeatureKey } from '../../entitlements/entitlements';
 
@@ -54,6 +54,10 @@ export const tenants = pgTable(
     customPlanName: text('custom_plan_name'),
     /** The deal in plain words, shown on the ISP's billing page so both sides see the same terms. */
     customTerms: text('custom_terms'),
+    /** The owner asked to close the account: it becomes read-only on this date (isp_closing_requests). */
+    closingAt: ts('closing_at'),
+    /** Closed at the owner's request: read-only. Removing the data is a separate decision. */
+    closedAt: ts('closed_at'),
     deletedAt: ts('deleted_at'),
     /** Everything about this ISP is gone; the row only names it on NetPort's own invoices, kept for tax. */
     erasedAt: ts('erased_at'),
@@ -229,6 +233,8 @@ export const platformPayments = pgTable(
     amountKes: integer('amount_kes').notNull(),
     /** Units bought: SMS segments, or assistant credits (KES cents) for ai_credits. */
     segments: integer('segments'),
+    /** sms_credits: money for the message balance, bonus included, in cents. Empty when bought as a number of SMS. */
+    creditCents: bigint('credit_cents', { mode: 'number' }),
     providerReceipt: text('provider_receipt'),
     checkoutRequestId: text('checkout_request_id'),
     merchantRequestId: text('merchant_request_id'),

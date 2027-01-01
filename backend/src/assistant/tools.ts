@@ -7,21 +7,20 @@ import { AuditService } from '../audit/audit.service';
 import { decryptSecret } from '../common/crypto';
 import { AppError } from '../common/errors';
 import type { SubscriberPrincipal } from '../common/principal';
-import { env } from '../config/env';
 import { DatabaseService, type Tx } from '../database/database.service';
 import {
   assistantConversations,
   assistantMessages,
   customers,
-  nasDevices,
   payments,
-  radiusSessions,
   serviceAccounts,
   tenants,
   tickets,
   type AssistantChannel,
 } from '../database/schema';
 import { CustomersService } from '../customers/customers.service';
+import { ConnectionCheckService } from '../connection-check/connection-check.service';
+import type { ConnectionCause, NextStep } from '../connection-check/connection-rules';
 import { IncidentsService } from '../incidents/incidents.service';
 import { JobsService } from '../jobs/jobs.service';
 import { MessagingService } from '../messaging/messaging.service';
@@ -256,6 +255,26 @@ const hashCode = (conversationId: string, code: string) => createHash('sha256').
 const ok = (result: Record<string, unknown>, summary: string): ToolOutcome => ({ result, isError: false, summary });
 const fail = (error: string, message: string, summary: string): ToolOutcome => ({ result: { error, message }, isError: true, summary });
 
+/** What the assistant does about each finding; the rest follows the next step of the check. */
+const ADVICE: Partial<Record<ConnectionCause, string>> = {
+  payment_checking: 'A payment is being checked. Ask them to wait and not to pay again; use report_payment_problem if they have a code.',
+  outage: 'A known outage covers them. Share what we know and the expected time; no ticket is needed.',
+  isp_unreachable: 'The fault is on our side, not in their home. Open a ticket (category outage); no technician per customer.',
+  online: 'Their line is connected. Ask what exactly fails (one device? slow?) and suggest restarting the router; if still bad, open a ticket.',
+  own_equipment: 'Ask them to unplug the router for 10 seconds and plug it back, wait 2 minutes, then run diagnostics again. If still offline, open a ticket and request a technician.',
+  unknown: 'We do not know the cause: say so, do not guess. Suggest restarting the router and waiting 2 minutes, then run diagnostics again. If still offline, open a ticket.',
+};
+const STEP_ADVICE: Record<NextStep, string> = {
+  pay: 'Offer a payment prompt for what is left to pay if they want.',
+  resume: 'They can resume it in the app; help them do that.',
+  wait: 'Tell them until when to wait. No ticket is needed yet.',
+  restart: 'Ask them to restart the router, wait 2 minutes, then run diagnostics again.',
+  none: 'Nothing needs to be done.',
+  support: 'Do not promise to restore it yourself. Hand off to a person.',
+};
+/** Findings a visit to the home can help with. */
+const FIELD_FAULTS = new Set(['own_equipment', 'online', 'unknown']);
+
 /**
  * The assistant's tools (§9.3). Each runs inside the tenant's RLS scope and acts only for
  * the verified subscriber in `ctx`; the model never supplies a customer id.
@@ -276,6 +295,7 @@ export class AssistantTools {
     private readonly messaging: MessagingService,
     private readonly audit: AuditService,
     private readonly knowledge: KnowledgeService,
+    private readonly connection: ConnectionCheckService,
   ) {}
 
   async run(ctx: ToolContext, name: string, rawInput: unknown): Promise<ToolOutcome> {
@@ -481,56 +501,22 @@ export class AssistantTools {
     );
   }
 
+  /** The same check the customer's own app shows, so chat and app never disagree. Only for the verified customer. */
   private async diagnostics(ctx: ToolContext): Promise<ToolOutcome> {
-    const outages = await this.incidents.forCustomer(ctx.tenantId, ctx.customerId!);
+    const answer = await this.connection.check(ctx.tenantId, ctx.customerId!);
     return this.db.withTenant(ctx.tenantId, async (tx) => {
-      const { c, sub, live, last, expired } = await this.accountFacts(tx, ctx);
-      const [lastNas] = await tx
-        .select({ name: nasDevices.name, heartbeat: nasDevices.lastHeartbeatAt, status: nasDevices.status })
-        .from(radiusSessions)
-        .innerJoin(nasDevices, eq(nasDevices.id, radiusSessions.nasId))
-        .where(eq(radiusSessions.customerId, ctx.customerId!))
-        .orderBy(desc(radiusSessions.startedAt))
-        .limit(1);
-      const routerUp = lastNas ? !!lastNas.heartbeat && Date.now() - lastNas.heartbeat.getTime() < env.ROUTER_HEARTBEAT_STALE_SECONDS * 1000 : null;
-      const [recent] = await tx
-        .select({ n: sql<number>`count(*)::int` })
-        .from(radiusSessions)
-        .where(and(eq(radiusSessions.customerId, ctx.customerId!), gte(radiusSessions.startedAt, sql`now() - interval '24 hours'`)));
-      const verdict =
-        c.status === 'suspended'
-          ? 'account_suspended'
-          : expired || sub?.status === 'expired'
-            ? 'package_expired'
-            : (sub?.outstandingBalance ?? 0) > 0 && !live.online
-              ? 'payment_due'
-              : outages.length
-                ? 'area_outage'
-                : routerUp === false
-                  ? 'area_router_offline'
-                  : live.online
-                    ? 'online'
-                    : 'line_offline';
-      const advice: Record<string, string> = {
-        account_suspended: 'The account is suspended. Do not promise to restore it; hand off to a person.',
-        package_expired: 'The package has ended. Offer to renew with send_payment_prompt if they want.',
-        payment_due: 'There is an unpaid amount. Offer a payment prompt if they want.',
-        area_outage: 'A known outage covers them. Share what we know and the estimated fix; no ticket is needed.',
-        area_router_offline: 'Our router for their area is not reporting. Open a ticket (category outage); a technician is not needed per customer.',
-        online: 'Their connection is up on our side. Ask what exactly fails (one device? slow?) and suggest restarting their router; if still bad, open a ticket.',
-        line_offline: 'Our side looks fine but their line is not connected. Ask them to unplug the router for 10 seconds and plug it back, wait 2 minutes, then run diagnostics again. If still offline, open a ticket and request a technician.',
-      };
+      const live = await this.usage.liveIn(tx, ctx.customerId!);
+      const last = await this.usage.lastEnded(tx, ctx.customerId!);
       return ok(
         {
-          verdict,
-          advice: advice[verdict],
+          verdict: answer.cause,
+          tell_customer: `${answer.title}. ${answer.text}`,
+          advice: ADVICE[answer.cause] ?? STEP_ADVICE[answer.step],
+          until: answer.until ? fmtDateTime(answer.until) : null,
           online_now: live.online,
-          sessions_last_24h: recent.n,
           last_disconnect: last?.endedAt ? { at: fmtDateTime(last.endedAt), reason: last.disconnectReason } : null,
-          area_router: lastNas ? { name: lastNas.name, reporting: routerUp } : null,
-          outages: outages.map((o) => ({ reference: o.ref, what_we_know: o.message, estimated_fix: o.eta ? fmtDateTime(o.eta) : null })),
         },
-        `Diagnostics: ${verdict.replace(/_/g, ' ')}`,
+        `Diagnostics: ${answer.cause.replace(/_/g, ' ')}`,
       );
     });
   }
@@ -660,7 +646,7 @@ export class AssistantTools {
     // Server-side gate (§9.3): never for an area outage or a billing problem.
     const diag = await this.diagnostics(ctx);
     const verdict = diag.result.verdict as string;
-    if (!['line_offline', 'online'].includes(verdict)) {
+    if (!FIELD_FAULTS.has(verdict)) {
       return fail('NOT_A_FIELD_FAULT', `Diagnostics say "${verdict.replace(/_/g, ' ')}", which a home visit will not fix. Follow the diagnostics advice instead.`, `Technician refused: ${verdict}`);
     }
     const job = await this.jobs.fromAssistant(ctx.tenantId, { ticketId: t.id, customerId: ctx.customerId!, title: `Repair: ${t.subject}`, description: t.description });

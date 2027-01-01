@@ -106,6 +106,9 @@ export interface StatementData extends Branding {
   to: Date;
   sessions: SessionDto[];
   payments: { at: string; amount: number; method: string; reference: string; status: string }[];
+  /** What was on the account when the period began, and every change since with the balance after it. */
+  openingBalance: number;
+  account: { at: string; what: string; amount: number; balance: number }[];
   truncated: boolean;
 }
 
@@ -114,7 +117,7 @@ export function renderStatementPdf(d: StatementData): Buffer {
   const doc = new PdfDocument({ title: `Statement ${d.accountNumber}`, author: d.ispName });
   const bottom = A4.height - 70;
   const foot = `${d.ispName} · Statement for ${d.accountNumber} · ${fmtDate(d.from)} to ${fmtDate(d.to)}`;
-  letterhead(doc, d, 'USAGE STATEMENT');
+  letterhead(doc, d, 'ACCOUNT STATEMENT');
   let y = 108;
   doc.text(MARGIN, y, d.customerName, { size: 12, bold: true });
   doc.text(MARGIN, y + 16, `Account ${d.accountNumber}  ·  ${fmtDate(d.from)} to ${fmtDate(d.to)}`, { size: 9, color: MUTED });
@@ -180,6 +183,17 @@ export function renderStatementPdf(d: StatementData): Buffer {
     ],
     d.payments.map((p) => [fmtDateTime(p.at), p.method, p.reference, p.status === 'success' ? 'Received' : 'Reversed', fmtKes(p.amount)]),
     'No payments in this period.',
+  );
+  table(
+    `Your account (${fmtKes(d.openingBalance)} at the start, ${fmtKes(d.account.at(-1)?.balance ?? d.openingBalance)} at the end)`,
+    [
+      { label: 'Date', x: MARGIN, w: 110 },
+      { label: 'What', x: MARGIN + 110, w: 245 },
+      { label: 'In or out', x: MARGIN + 355, w: 70, right: true },
+      { label: 'Balance', x: MARGIN + 429, w: 70, right: true },
+    ],
+    d.account.map((l) => [fmtDateTime(l.at), l.what, `${l.amount < 0 ? '-' : '+'}${fmtKes(Math.abs(l.amount))}`, fmtKes(l.balance)]),
+    'Nothing changed in this period.',
   );
   table(
     'Sessions',

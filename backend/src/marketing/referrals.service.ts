@@ -1,12 +1,10 @@
 import { Injectable, OnModuleInit } from '@nestjs/common';
-import { randomInt } from 'node:crypto';
-import { and, asc, count, desc, eq, gte, ilike, inArray, isNotNull, isNull, lte, ne, or, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gte, ilike, inArray, isNull, lte, ne, or, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { env } from '../config/env';
 import { DatabaseService, type Tx } from '../database/database.service';
 import {
   connectionRequests,
-  customerCredits,
   customers,
   notifications,
   payments,
@@ -14,7 +12,6 @@ import {
   referralPrograms,
   referralRewards,
   referrals,
-  serviceExtensions,
   subscriptions,
   tenants,
   tenantSettings,
@@ -25,8 +22,8 @@ import {
 import { badRequest, conflict, unprocessable } from '../common/errors';
 import type { StaffPrincipal, SubscriberPrincipal } from '../common/principal';
 import { offsetOf, paged, type PageQuery } from '../common/pagination';
-import { CustomerControlService } from '../customers/control/customer-control.service';
 import { PaymentHooks } from '../payments/payment-hooks';
+import { CREDITED, randomSuffix, ReferralRewardsService, REWARD_WAIT_DAYS } from './referral-rewards.service';
 import { likePattern } from './segments';
 import { checkInviteeFraud, checkReferrerEligibility, underMonthlyCap } from './referral-fraud';
 import {
@@ -62,16 +59,12 @@ export interface AttributionInput {
   phone?: string;
 }
 
-const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-const randomSuffix = (n = 5) => Array.from({ length: n }, () => CODE_ALPHABET[randomInt(CODE_ALPHABET.length)]).join('');
 const DAY = 86_400_000;
-/** How long a personal reward code can be used. */
-const REWARD_CODE_DAYS = 365;
-/** A payment that really reached the customer's account: not a repeat, not a reversed one. */
-const CREDITED = and(eq(payments.status, 'success'), isNotNull(payments.creditedAt));
 const INVALID_CODE = 'This referral link is not valid. Ask your friend for a new one.';
 
 const referee = alias(customers, 'referee');
+
+const kenyaDate = (d: Date) => d.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Africa/Nairobi' });
 
 function programLive(p: ReferralProgramRow | undefined, now = new Date()): p is ReferralProgramRow {
   return !!p && p.isActive && p.startsAt <= now && (!p.endsAt || p.endsAt > now);
@@ -90,7 +83,7 @@ export class ReferralsService implements OnModuleInit {
   constructor(
     private readonly db: DatabaseService,
     private readonly hooks: PaymentHooks,
-    private readonly control: CustomerControlService,
+    private readonly rewards: ReferralRewardsService,
   ) {}
 
   onModuleInit() {
@@ -180,10 +173,11 @@ export class ReferralsService implements OnModuleInit {
         .innerJoin(customers, eq(customers.id, referrals.referrerCustomerId))
         .where(where);
       const rows = await tx
-        .select({ r: referrals, referrerName: customers.fullName, refereeCustomerName: referee.fullName })
+        .select({ r: referrals, referrerName: customers.fullName, refereeCustomerName: referee.fullName, reward: referralRewards })
         .from(referrals)
         .innerJoin(customers, eq(customers.id, referrals.referrerCustomerId))
         .leftJoin(referee, eq(referee.id, referrals.refereeCustomerId))
+        .leftJoin(referralRewards, eq(referralRewards.referralId, referrals.id))
         .where(where)
         .orderBy(desc(referrals.createdAt))
         .limit(q.limit)
@@ -232,11 +226,15 @@ export class ReferralsService implements OnModuleInit {
         .select({ rewardCost: sql<number>`coalesce(sum(${referralRewards.rewardValue}), 0)::int` })
         .from(referralRewards)
         .where(and(eq(referralRewards.rewardType, 'credit'), ne(referralRewards.status, 'revoked')));
-      // Promised earlier but never given. Shown only: nothing pays these by itself.
+      // Owed: promised but not given when it should have been (old rewards, or no package to add days to).
       const [owed] = await tx
-        .select({ n: count() })
+        .select({
+          owed: sql<number>`count(*) filter (where ${referralRewards.giveAfter} is null or ${referralRewards.giveAfter} <= now() - interval '1 day')::int`,
+          waiting: sql<number>`count(*) filter (where ${referralRewards.giveAfter} > now() - interval '1 day')::int`,
+        })
         .from(referralRewards)
         .where(and(isNull(referralRewards.givenAt), inArray(referralRewards.status, ['pending', 'available'])));
+      const [back] = await tx.select({ cents: sql<string>`coalesce(sum(${referralRewards.recoverCents}), 0)` }).from(referralRewards);
       const topReferrers = await tx
         .select({
           customerId: referrals.referrerCustomerId,
@@ -257,7 +255,10 @@ export class ReferralsService implements OnModuleInit {
         conversionRate: k.totalReferrals === 0 ? 0 : Math.round((k.qualified / k.totalReferrals) * 100),
         revenueFromReferrals: rev?.revenue ?? 0,
         rewardCost: cost.rewardCost,
-        rewardsOwed: owed.n,
+        rewardsOwed: owed.owed,
+        rewardsWaiting: owed.waiting,
+        /** KES of taken-back rewards that had already been used. */
+        rewardsToRecover: Number(back.cents) / 100,
         topReferrers,
       };
     });
@@ -311,16 +312,17 @@ export class ReferralsService implements OnModuleInit {
     return this.db.tx(async (tx) => {
       const [{ total }] = await tx.select({ total: count() }).from(referrals).where(where);
       const rows = await tx
-        .select({ r: referrals, refereeCustomerName: referee.fullName })
+        .select({ r: referrals, refereeCustomerName: referee.fullName, reward: referralRewards })
         .from(referrals)
         .leftJoin(referee, eq(referee.id, referrals.refereeCustomerId))
+        .leftJoin(referralRewards, eq(referralRewards.referralId, referrals.id))
         .where(where)
         .orderBy(desc(referrals.createdAt))
         .limit(q.limit)
         .offset(offsetOf(q));
       const slug = await this.slug(tx, s.tenantId);
       return paged(
-        rows.map((r) => toMyReferralDto(r.r, { refereeCustomerName: r.refereeCustomerName, shareUrl: joinUrl(slug, r.r.code) })),
+        rows.map((r) => toMyReferralDto(r.r, { refereeCustomerName: r.refereeCustomerName, reward: r.reward, shareUrl: joinUrl(slug, r.r.code) })),
         total,
         q,
       );
@@ -459,9 +461,9 @@ export class ReferralsService implements OnModuleInit {
 
   /**
    * Runs inside the payment-credit transaction. Links the paying customer to a signed-up referral
-   * (by id, or by phone for customers created after the code was issued), then qualifies it and
-   * rewards the referrer once the program's payment threshold is met. Idempotent via
-   * referral_rewards_referral_uq.
+   * (by id, or by phone for customers created after the code was issued), then qualifies it once
+   * the friend has paid in full as often as the program asks. The reward waits REWARD_WAIT_DAYS and
+   * is given by ReferralRewardsService. Idempotent via referral_rewards_referral_uq.
    */
   private async qualify(tx: Tx, tenantId: string, customerId: string, paymentId: string) {
     const [cust] = await tx
@@ -508,7 +510,7 @@ export class ReferralsService implements OnModuleInit {
       .select({ paid: count() })
       .from(payments)
       .where(and(eq(payments.customerId, cust.id), CREDITED));
-    if (paid < program.qualifyingPaymentCount) return;
+    if (paid < program.qualifyingPaymentCount || !(await this.rewards.paidInFull(tx, cust.id, program.qualifyingPaymentCount))) return;
 
     const [referrer] = await tx
       .select({ createdAt: customers.createdAt, status: customers.status })
@@ -542,18 +544,15 @@ export class ReferralsService implements OnModuleInit {
         customerId: ref.referrerCustomerId,
         rewardType: program.rewardType,
         rewardValue: program.rewardValue,
-        status: 'available',
+        // Until it is given: the voucher their own code will be made from.
+        voucherId: program.rewardType === 'voucher' ? program.linkedVoucherId : null,
+        status: 'pending',
+        giveAfter: new Date(now.getTime() + REWARD_WAIT_DAYS * DAY),
       })
       .onConflictDoNothing()
       .returning();
     if (!reward) return;
 
-    // The unique reward row above is what makes this happen once.
-    const given = await this.give(tx, tenantId, ref, program);
-    if (given) {
-      await tx.update(referralRewards).set({ ...given.links, givenAt: now }).where(eq(referralRewards.id, reward.id));
-      await tx.update(referrals).set({ status: 'rewarded', rewardedAt: now }).where(eq(referrals.id, ref.id));
-    }
     await tx
       .insert(notifications)
       .values({
@@ -561,79 +560,10 @@ export class ReferralsService implements OnModuleInit {
         customerId: ref.referrerCustomerId,
         type: 'payment',
         title: 'You earned a referral reward',
-        body: `Your friend joined and paid. Reward: ${describeReward(program)}.${given ? given.how : ' We will add it to your account soon.'}`,
+        body: `Your friend joined and paid. Reward: ${describeReward(program)}. You get it on ${kenyaDate(reward.giveAfter!)}, if their payment still stands then.`,
         href: '/app/referrals',
         dedupeKey: `referral_reward:${ref.id}`,
       })
       .onConflictDoNothing();
-  }
-
-  /**
-   * Hands over one reward in the payment's own transaction. Null = it cannot be given right now
-   * (no plan to add days to, or the voucher is gone): the reward then stays listed as not given.
-   */
-  private async give(
-    tx: Tx,
-    tenantId: string,
-    ref: typeof referrals.$inferSelect,
-    program: ReferralProgramRow,
-  ): Promise<{ links: { creditId?: string; voucherId?: string }; how: string } | null> {
-    const customerId = ref.referrerCustomerId;
-    const note = `Referral reward (${ref.code})`;
-
-    if (program.rewardType === 'credit') {
-      if (program.rewardValue < 1) return null;
-      const [line] = await tx
-        .insert(customerCredits)
-        .values({ tenantId, customerId, amount: program.rewardValue, kind: 'referral_reward', note })
-        .returning({ id: customerCredits.id });
-      return { links: { creditId: line.id }, how: ' It is in your account.' };
-    }
-
-    if (program.rewardType === 'free_days') {
-      const [sub] = await tx.select().from(subscriptions).where(eq(subscriptions.customerId, customerId)).for('update');
-      if (!sub?.expiresAt || program.rewardValue < 1) return null;
-      const seconds = (program.rewardValue * DAY) / 1000;
-      if (sub.status === 'paused') {
-        // The days wait on the plan; the customer decides when the pause ends.
-        const to = new Date(sub.expiresAt.getTime() + seconds * 1000);
-        await tx.update(subscriptions).set({ expiresAt: to }).where(eq(subscriptions.id, sub.id));
-        await tx
-          .insert(serviceExtensions)
-          .values({ tenantId, customerId, subscriptionId: sub.id, fromExpiresAt: sub.expiresAt, toExpiresAt: to, seconds, reason: 'promo', note });
-      } else {
-        const to = new Date(Math.max(sub.expiresAt.getTime(), Date.now()) + seconds * 1000);
-        await this.control.addTime(tx, sub, { to, seconds }, { reason: 'promo', note, actorId: null });
-      }
-      return { links: {}, how: ' The days are on your plan.' };
-    }
-
-    // A code of their own, so a shared voucher that ran out or ended cannot take the reward away.
-    let terms: Pick<typeof vouchers.$inferInsert, 'type' | 'value' | 'eligiblePlanIds'> = { type: 'percent', value: program.rewardValue };
-    if (program.rewardType === 'voucher') {
-      const [linked] = program.linkedVoucherId ? await tx.select().from(vouchers).where(eq(vouchers.id, program.linkedVoucherId)) : [];
-      if (!linked) return null;
-      terms = { type: linked.type, value: linked.value, eligiblePlanIds: linked.eligiblePlanIds };
-    } else if (program.rewardValue < 1) return null;
-    const now = Date.now();
-    for (let attempt = 0; attempt < 5; attempt++) {
-      const [v] = await tx
-        .insert(vouchers)
-        .values({
-          tenantId,
-          code: `REF-${randomSuffix(8)}`,
-          ...terms,
-          assignmentScope: 'users',
-          assignedCustomerIds: [customerId],
-          maxRedemptions: 1,
-          maxPerUser: 1,
-          validFrom: new Date(now),
-          validUntil: new Date(now + REWARD_CODE_DAYS * DAY),
-        })
-        .onConflictDoNothing()
-        .returning({ id: vouchers.id, code: vouchers.code });
-      if (v) return { links: { voucherId: v.id }, how: ` Use code ${v.code} when you renew.` };
-    }
-    return null;
   }
 }

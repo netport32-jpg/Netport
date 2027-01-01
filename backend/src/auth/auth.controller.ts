@@ -19,7 +19,7 @@ import { respondWithOutcome } from './sign-in.response';
 export { REFRESH_COOKIE, cookieOptions, respondWithSession } from './session.cookie';
 
 /** The session itself is over. Anything else (a fault, a renewal in another tab) must leave the cookie alone. */
-const SESSION_OVER = new Set(['INVALID_REFRESH_TOKEN', 'SESSION_REVOKED', 'SESSION_EXPIRED', 'ACCOUNT_DISABLED']);
+const SESSION_OVER = new Set(['INVALID_REFRESH_TOKEN', 'SESSION_REVOKED', 'SESSION_EXPIRED', 'SESSION_IDLE', 'SESSION_TOO_LONG', 'ACCOUNT_DISABLED', 'ACCOUNT_SUSPENDED']);
 const errorCode = (err: unknown) => (err instanceof HttpException ? (err.getResponse() as { error?: string }).error : undefined);
 
 const otpRequestSchema = z.object({ identifier: z.string().trim().min(4).max(120) }).strict();

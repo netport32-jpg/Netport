@@ -82,7 +82,8 @@ const updateSchema = z
   .refine((b) => b.status || b.priority, 'Provide a status or priority');
 
 const assignSchema = z.object({ assignedToId: z.uuid().nullable() }).strict();
-const commentSchema = z.object({ body: z.string().trim().min(1).max(2000) }).strict();
+/** `internal`: a private note between staff. Left out means the customer sees it. */
+const commentSchema = z.object({ body: z.string().trim().min(1).max(2000), internal: z.boolean().optional() }).strict();
 const bulkResolveSchema = z.object({ ids: z.array(z.uuid()).min(1).max(100) }).strict();
 
 @Controller()
@@ -184,6 +185,10 @@ export class TicketsController {
   @Post('tickets/:id/comments')
   comment(@CurrentPrincipal() p: Principal, @Param('id', ParseUUIDPipe) id: string, @Body(zBody(commentSchema)) body: z.infer<typeof commentSchema>) {
     if (p.type !== 'staff' && p.type !== 'subscriber') throw forbidden();
+    if (body.internal) {
+      if (p.type !== 'staff') throw forbidden('Only staff can write private notes');
+      return this.tickets.addNote(p, id, body.body);
+    }
     return this.tickets.comment(p, id, body.body);
   }
 }

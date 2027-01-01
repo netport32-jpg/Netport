@@ -134,10 +134,10 @@ export class PaymentLedger {
   }
 
   /** Closes a payment that is the same money as `first`. It keeps its details and is never credited. */
-  async closeAsDuplicate(tx: Tx, p: PaymentRow, first: string, code: string, why: string): Promise<PaymentRow> {
+  async closeAsDuplicate(tx: Tx, p: PaymentRow, first: string, code: string | null, why: string): Promise<PaymentRow> {
     const [updated] = await tx
       .update(payments)
-      .set({ status: 'duplicate', duplicateOfId: first, providerReceipt: null, failureReason: null, raw: { ...(p.raw ?? {}), receipt: code } })
+      .set({ status: 'duplicate', duplicateOfId: first, providerReceipt: null, failureReason: null, raw: code ? { ...(p.raw ?? {}), receipt: code } : p.raw })
       .where(eq(payments.id, p.id))
       .returning();
     await this.event(tx, p, why, 'duplicate', { receipt: code, duplicateOf: first });
@@ -277,6 +277,25 @@ export class PaymentLedger {
     try {
       const [c] = await this.billingCustomerPhone(p);
       const amountStr = (p.amountReceived ?? p.amount).toLocaleString('en-KE');
+      const s = result.settlement;
+      const left = s.extended || s.restoredAccess ? null : await this.db.withTenant(p.tenantId, (tx) => this.billing.leftToPay(tx, p.customerId!));
+      // Money that settled a debt of someone still online is a normal receipt, not part of the next package.
+      if (left && left.amount > 0 && (left.dueNow || !s.paidInvoiceIds.length)) {
+        const received = `We received KES ${amountStr}. KES ${left.amount.toLocaleString('en-KE')} is left to pay${left.planName ? ` for ${left.planName}` : ''}.`;
+        await this.messaging.notifyCustomer({
+          tenantId: p.tenantId,
+          customerId: p.customerId!,
+          type: 'payment',
+          title: 'Part payment received',
+          body: `${received} Your money is safe on your account.`,
+          smsBody: `${received}${c?.accountNumber ? ` Account ${c.accountNumber}.` : ''}`,
+          href: '/app/subscription',
+          dedupeKey: `payment:${p.id}`,
+          smsTo: c?.phone ?? null,
+          messageClass: 'lifecycle',
+        });
+        return;
+      }
       await this.messaging.notifyTemplated({
         tenantId: p.tenantId,
         customerId: p.customerId!,

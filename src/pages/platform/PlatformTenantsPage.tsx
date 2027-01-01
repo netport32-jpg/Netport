@@ -29,6 +29,8 @@ import {
 } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
 import { TenantDetailPanel } from "@/components/platform/TenantDetailPanel";
+import { ClosingRequestsCard } from "@/components/platform/ClosingRequestsCard";
+import { useAuth } from "@/stores/auth";
 import { OperatorChecklist } from "@/components/platform/OperatorChecklist";
 import { platformApi } from "@/lib/platform-api";
 import type { CreateTenantInput, Tenant, TenantPlan, TenantPlanTier, TenantStatus } from "@/lib/platform-types";
@@ -44,6 +46,7 @@ type StatusFilter = TenantStatus | "all" | "deleted";
 
 export default function PlatformTenantsPage() {
   const qc = useQueryClient();
+  const isOwner = (useAuth((s) => s.session?.platformRole) ?? "owner") === "owner";
   const [status, setStatus] = useState<StatusFilter>("all");
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
@@ -174,6 +177,8 @@ export default function PlatformTenantsPage() {
           </Dialog>
         </div>
       </header>
+
+      <ClosingRequestsCard canReopen={isOwner} />
 
       {isEmptyBootstrap ? (
         <OperatorChecklist

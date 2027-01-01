@@ -57,7 +57,8 @@ export class TemplatesService {
         .from(messageTemplates)
         .where(eq(messageTemplates.tenantId, s.tenantId))
         .orderBy(asc(messageTemplates.eventKey), asc(messageTemplates.channel));
-      if (rows.length === 0) {
+      // Also when a release added a message: an ISP that started before it gets the standard text to edit.
+      if (SYSTEM_MESSAGE_EVENT_KEYS.some((k) => !rows.some((r) => r.eventKey === k))) {
         await this.seedForTenant(tx, s.tenantId);
         const seeded = await tx
           .select()

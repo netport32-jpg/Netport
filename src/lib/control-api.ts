@@ -35,7 +35,7 @@ export interface TodayData {
   sales?: { hotspotSold: number; vouchersRedeemed: number; newCustomers: number };
   renewals?: { expiringToday: number; expiringTomorrow: number; canRemind: boolean };
   support?: { open: number; slaBreached: number; mine: number; oldestWaitingSince: string | null };
-  balances?: { sms: { segments: number; low: boolean; kesPerSegment: number } | null; saasInvoice: { amount: number; dueAt: string | null } | null };
+  balances?: { sms: { balanceKes: number; low: boolean } | null; saasInvoice: { amount: number; dueAt: string | null } | null };
   approvals?: { waiting: number };
   security?: { staffWithoutMfa: number; credentialRevealsToday: number };
 }
@@ -64,8 +64,11 @@ export interface RemindEstimate {
   recipients: number;
   segmentsEach: number;
   totalSegments: number;
+  /** Null: the ISP's own gateway sends it, NetPort charges nothing. */
   kes: number | null;
-  balanceSegments: number | null;
+  balanceKes: number | null;
+  /** When sending leaves the message balance low, or cannot be paid. */
+  balanceWarning?: string | null;
   sample: string | null;
 }
 
@@ -79,13 +82,15 @@ export type ExtendResult =
 
 export interface Approval {
   id: UUID;
-  kind: string;
+  kind: "extend" | "credit";
   status: "requested" | "approved" | "rejected" | "cancelled" | "expired";
   customerId: UUID | null;
   customerName: string | null;
   accountNumber: string | null;
   seconds: number;
   duration: string;
+  /** Credit: what is added, or taken off when below zero. */
+  amountKes: number | null;
   reason: string;
   note: string | null;
   requestedBy: string | null;
@@ -95,6 +100,15 @@ export interface Approval {
   createdAt: string;
   expiresAt: string;
   decidedAt: string | null;
+}
+
+/** Credit one person may give, or take off, by hand per day without a second person. */
+export interface CreditLimit {
+  limitKes: number;
+  givenTodayKes: number;
+  takenTodayKes: number;
+  /** Only the owner. */
+  canChange: boolean;
 }
 
 export interface CustomerSession {
@@ -133,6 +147,8 @@ export const controlApi = {
 
   extend: (customerId: UUID, input: ExtendInput) => api.post<ExtendResult>(`/customers/${customerId}/extend`, input),
   approvals: async (status: "requested" | "all" = "requested") => (await api.get<{ data: Approval[] }>("/approvals", { status })).data,
+  creditLimit: () => api.get<CreditLimit>("/approvals/credit-limit"),
+  setCreditLimit: (limitKes: number) => api.put<CreditLimit>("/approvals/credit-limit", { limitKes }),
   approve: (id: UUID, note?: string) => api.post<{ status: "approved" }>(`/approvals/${id}/approve`, note ? { note } : {}),
   reject: (id: UUID, note?: string) => api.post<{ status: "rejected" }>(`/approvals/${id}/reject`, note ? { note } : {}),
   cancelApproval: (id: UUID) => api.post<{ status: "cancelled" }>(`/approvals/${id}/cancel`),

@@ -79,7 +79,7 @@ export default function AdminExpensesPage() {
       {report.data && (
         <dl className="grid gap-3 sm:grid-cols-4">
           <Stat label="Total spent" value={kes(report.data.totals.all)} />
-          <Stat label="Paid to NetPort" value={kes(report.data.totals.netport)} hint="Plan and SMS credits" />
+          <Stat label="Paid to NetPort" value={kes(report.data.totals.netport)} hint="Plan and message top-ups" />
           <Stat label="Your recorded costs" value={kes(report.data.totals.own)} />
           <Stat label="VAT you can claim" value={kes(report.data.totals.inputVat)} hint="Input VAT on recorded costs" />
         </dl>

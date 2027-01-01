@@ -13,7 +13,7 @@ import { PaymentSheet } from "@/components/customer/PaymentSheet";
 import { MyDevicesCard } from "@/components/customer/MyDevicesCard";
 import { PauseCard } from "@/components/customer/PauseCard";
 import { useBranding } from "@/hooks/use-branding";
-import { expiryLabel, formatAppDate, formatKesPlain } from "@/components/customer/helpers";
+import { expiryLabel, formatAppDate, formatKesPlain, leftToShow } from "@/components/customer/helpers";
 import { cancelMyPlanChange, errorMessage, getMySubscription, listPlans, setAutoRenew } from "@/lib/api";
 import { daysUntil } from "@/lib/format";
 import { toast } from "@/hooks/use-toast";
@@ -126,16 +126,19 @@ export default function SubscriptionPage() {
               </div>
             </div>
 
-            {(sub.outstandingBalance > 0 || sub.creditBalance > 0) && (
+            {(leftToShow(sub.leftToPay) || sub.creditBalance > 0) && (
               <div className="mt-4 grid grid-cols-2 gap-3 text-sm">
                 <div className="rounded-lg bg-surface-sunken p-3">
-                  <p className="text-xs text-muted-foreground">Amount due</p>
-                  <Money amount={sub.outstandingBalance} className="font-semibold" />
+                  <p className="text-xs text-muted-foreground">Left to pay{sub.leftToPay?.planName ? ` for ${sub.leftToPay.planName}` : ""}</p>
+                  <Money amount={leftToShow(sub.leftToPay)?.amount ?? 0} className="font-semibold" />
                 </div>
                 <div className="rounded-lg bg-surface-sunken p-3">
-                  <p className="text-xs text-muted-foreground">Account credit</p>
+                  <p className="text-xs text-muted-foreground">Already on your account</p>
                   <Money amount={sub.creditBalance} className="font-semibold" />
                 </div>
+                {leftToShow(sub.leftToPay) && sub.creditBalance > 0 && (
+                  <p className="col-span-2 text-xs text-muted-foreground">Your money is kept. Your internet starts or renews when the full price is paid.</p>
+                )}
               </div>
             )}
 
@@ -143,7 +146,7 @@ export default function SubscriptionPage() {
               <div>
                 <p className="text-sm font-semibold">Auto-renew</p>
                 <p className="text-xs text-muted-foreground">
-                  Uses account credit when you have enough before expiry.
+                  Uses the money on your account when it covers the full price.
                 </p>
               </div>
               <Switch
@@ -175,10 +178,13 @@ export default function SubscriptionPage() {
             )}
 
             {(() => {
-              const next = sub.scheduledChange?.plan ?? sub.plan;
+              // A package they already started paying for comes first.
+              const waiting = activePlans.find((p) => p.id === sub.leftToPay?.planId);
+              const next = waiting ?? sub.scheduledChange?.plan ?? sub.plan;
               return (
-                <Button size="xl" className="mt-5 w-full" onClick={() => setChosen(next)}>
-                  Renew {next.name} — <Money amount={next.price} />
+                <Button size="xl" className="mt-5 h-auto min-h-12 w-full whitespace-normal" onClick={() => setChosen(next)}>
+                  {next.id === sub.plan.id ? "Renew" : "Pay for"} {next.name}
+                  {sub.leftToPay?.planId === next.id ? sub.leftToPay.amount > 0 && <> — <Money amount={sub.leftToPay.amount} /></> : <> — <Money amount={next.price} /></>}
                   <ArrowRight className="ml-1 h-4 w-4" />
                 </Button>
               );

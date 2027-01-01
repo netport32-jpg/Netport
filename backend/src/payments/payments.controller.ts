@@ -11,7 +11,6 @@ import { env, isProd } from '../config/env';
 import { DatabaseService } from '../database/database.service';
 import { payments, tenantCollectionAccounts } from '../database/schema';
 import { PaymentsService } from './payments.service';
-import { StatementImportService } from './statement-import.service';
 import { ReversalsService } from './reversals.service';
 import { PaymentDecisionsService } from './payment-decisions.service';
 import { MpesaCallbacksService } from './mpesa/callbacks.service';
@@ -57,17 +56,19 @@ const approveSchema = z
     amount: zKes.refine((v) => v >= 1).optional(),
     customerId: z.uuid().optional(),
     note: z.string().trim().max(200).optional(),
+    /** Answers to POSSIBLE_REPEAT: it is the money of this payment, or it is separate from these. */
+    sameAs: z.uuid().optional(),
+    separateFrom: z.array(z.uuid()).max(50).optional(),
   })
   .strict();
 
-const heldSchema = z.object({ decision: z.enum(['separate', 'same']), note: z.string().trim().max(300).optional() }).strict();
+const heldSchema = z
+  .object({ decision: z.enum(['separate', 'same']), note: z.string().trim().max(300).optional(), sameAs: z.uuid().optional(), separateFrom: z.array(z.uuid()).max(50).optional() })
+  .strict();
 const moveSchema = z
   .object({ customerId: z.uuid(), reason: z.string().trim().min(3).max(300), fromCustomerId: z.uuid().optional() })
   .strict();
 const reasonSchema = z.object({ reason: z.string().trim().min(3).max(300) }).strict();
-const importSchema = z
-  .object({ csv: z.string().min(10).max(5_000_000), provider: z.enum(['mpesa', 'bank']).default('mpesa') })
-  .strict();
 const reversalSchema = z.object({ amount: zKes.refine((v) => v >= 1).optional(), reason: z.string().trim().min(3).max(300) }).strict();
 const decisionSchema = z.object({ note: z.string().trim().max(300).optional() }).strict();
 const completeSchema = z.object({ reference: z.string().trim().min(4).max(40) }).strict();
@@ -77,7 +78,6 @@ const reversalListSchema = zPageQuery.extend({ status: z.enum(['requested', 'app
 export class PaymentsController {
   constructor(
     private readonly payments: PaymentsService,
-    private readonly statements: StatementImportService,
     private readonly reversals: ReversalsService,
     private readonly decisions: PaymentDecisionsService,
     private readonly callbacks: MpesaCallbacksService,
@@ -133,14 +133,7 @@ export class PaymentsController {
     return this.payments.recordManual(s, body);
   }
 
-  @RequirePermissions('payments.approve')
-  @Audit('payment.statement_import', 'payment')
-  @Post('statements/import')
-  importStatement(@CurrentStaff() s: StaffPrincipal, @Body(zBody(importSchema)) body: z.infer<typeof importSchema>) {
-    return this.statements.import(s, body.csv, body.provider);
-  }
-
-  // ---- reversals (maker-checker) ----
+  // ---- refunds (one person asks, another approves) ----
 
   @RequirePermissions('payments.refund')
   @Get('reversals')
@@ -149,6 +142,7 @@ export class PaymentsController {
   }
 
   @RequirePermissions('payments.refund', 'payments.approve')
+  @RequireStepUp()
   @Audit('reversal.approve', 'reversal_request')
   @Post('reversals/:id/approve')
   approveReversal(@CurrentStaff() s: StaffPrincipal, @Param('id', ParseUUIDPipe) id: string, @Body(zBody(decisionSchema)) b: z.infer<typeof decisionSchema>) {
@@ -178,6 +172,7 @@ export class PaymentsController {
   }
 
   @RequirePermissions('payments.approve')
+  @RequireStepUp()
   @Audit('payment.approve', 'payment')
   @Post(':id/approve')
   approve(@CurrentStaff() s: StaffPrincipal, @Param('id', ParseUUIDPipe) id: string, @Body(zBody(approveSchema)) b: z.infer<typeof approveSchema>) {
@@ -192,6 +187,7 @@ export class PaymentsController {
   }
 
   @RequirePermissions('payments.approve')
+  @RequireStepUp()
   @Audit('payment.held_decide', 'payment')
   @Post(':id/held')
   decideHeld(@CurrentStaff() s: StaffPrincipal, @Param('id', ParseUUIDPipe) id: string, @Body(zBody(heldSchema)) b: z.infer<typeof heldSchema>) {

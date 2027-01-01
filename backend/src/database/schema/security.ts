@@ -116,7 +116,8 @@ export const serviceExtensions = pgTable(
     index('service_extensions_customer_id_fk_idx').on(t.customerId),index('service_extensions_customer_idx').on(t.tenantId, t.customerId, t.createdAt)],
 );
 
-export type ApprovalKind = 'extend';
+/** credit: money on a customer's account above someone's daily limit; `magnitude` is whole shillings. */
+export type ApprovalKind = 'extend' | 'credit';
 export type ApprovalStatus = 'requested' | 'approved' | 'rejected' | 'cancelled' | 'expired';
 
 /** Maker-checker requests for actions above the requester's limit (§23). */

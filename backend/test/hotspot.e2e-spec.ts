@@ -171,7 +171,7 @@ describe('Hotspot captive portal (S4: purchase → auto-login, devices, themes)'
     expect(ctx.sms.sent.length).toBe(before);
 
     await ctx.http().post(`/portal/${hs.nasId}/claim`).send({ phone }).expect(200);
-    const code = ctx.sms.lastCodeFor(phone);
+    const code = await ctx.sms.codeFor(phone);
     const newMac = nextMac();
     const wrong = await ctx.http().post(`/portal/${hs.nasId}/claim/verify`).send({ phone, code: code === '000000' ? '111111' : '000000', mac: newMac }).expect(400);
     expect(wrong.body.error).toBe('OTP_INVALID');
@@ -275,7 +275,7 @@ describe('Hotspot captive portal (S4: purchase → auto-login, devices, themes)'
     const refused = await ctx.http().post(`/portal/${hsA.nasId}/purchase`).send({ ...purchase, idempotencyKey: uniq('pl-') }).expect(403);
     expect(refused.body.error).toBe('PHONE_NOT_CONFIRMED');
     await ctx.http().post(`/portal/${hsA.nasId}/claim`).send({ phone: c.phone }).expect(200);
-    const proof = await ctx.http().post(`/portal/${hsA.nasId}/claim/verify`).send({ phone: c.phone, code: ctx.sms.lastCodeFor(c.phone), mac: device }).expect(200);
+    const proof = await ctx.http().post(`/portal/${hsA.nasId}/claim/verify`).send({ phone: c.phone, code: await ctx.sms.codeFor(c.phone), mac: device }).expect(200);
     await ctx.http().post(`/portal/${hsA.nasId}/purchase`).send({ ...purchase, verifiedToken: proof.body.token, idempotencyKey: uniq('pl-') }).expect(201);
     await paid(a, c.phone);
     const { rows } = await ctx.admin.query(`select count(*)::int n from customers where phone = $1 and tenant_id = $2`, [c.phone, a.tenantId]);

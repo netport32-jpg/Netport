@@ -385,18 +385,17 @@ function SmsBalanceField({ tenantId }: { tenantId: string }) {
     queryFn: () => platformApi.getTenantMessaging(tenantId),
   });
   return (
-    <Field label="SMS credits">
+    <Field label="Message balance">
       {isLoading ? (
         <Skeleton className="h-5 w-24" />
+      ) : !data ? (
+        <span className="text-muted-foreground">Not available</span>
       ) : (
         <>
-          <span className="num font-semibold">{data?.balanceSegments?.toLocaleString("en-KE") ?? "0"}</span>
-          <span className="text-muted-foreground"> segments</span>
-          {data?.lowBalance ? (
-            <p className="mt-0.5 text-xs text-warning">Below threshold ({data.lowThreshold})</p>
-          ) : (
-            <p className="mt-0.5 text-xs text-muted-foreground">KES {data?.priceKesPerSegment?.toFixed(2) ?? "—"} / segment</p>
-          )}
+          <Money amount={data.balanceKes} decimals className="font-semibold" />
+          <p className={`mt-0.5 text-xs ${data.lowBalance ? "text-warning" : "text-muted-foreground"}`}>
+            {data.lowBalance ? "Low: about" : "About"} {data.messagesLeft.toLocaleString("en-KE")} SMS at KES {data.priceKes.toFixed(2)}
+          </p>
         </>
       )}
     </Field>

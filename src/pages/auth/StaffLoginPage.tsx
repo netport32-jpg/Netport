@@ -15,6 +15,8 @@ import { isSignInStep, type Session, type SignInStep } from "@/lib/types";
 import { SignInSteps } from "@/components/auth/SignInSteps";
 import { detectHostContext, isTenantSurface } from "@/lib/tenant-host";
 import { safeRedirect } from "@/components/auth/guards";
+import { GoogleButton } from "@/components/auth/GoogleButton";
+import { googleApi } from "@/lib/google";
 import { useCaptcha } from "@/components/auth/useCaptcha";
 import { AuthHeading, Field, FormError, SubmitButton } from "./shared";
 
@@ -27,6 +29,7 @@ export default function StaffLoginPage({ variant = "staff" }: { variant?: "staff
   const location = useLocation();
   const from = (location.state as { from?: string } | null)?.from;
   const login = useAuth((s) => s.login);
+  const ended = useAuth((s) => s.ended);
   const isPlatform = variant === "platform";
   const hostCtx = detectHostContext();
   const hostSlug = currentTenantSlug();
@@ -112,6 +115,11 @@ export default function StaffLoginPage({ variant = "staff" }: { variant?: "staff
               : "Use the email you signed up with, or the one your ISP invited."
         }
       />
+      {ended && ended !== "suspended" && (
+        <p role="status" className="rounded-lg border bg-muted/40 p-3 text-sm">
+          {ended === "idle" ? "You were signed out because you were away for a while." : "You had been signed in for a long time, so we signed you out."} Sign in to go back to where you were.
+        </p>
+      )}
       <form onSubmit={onSubmit} className="space-y-5" noValidate>
         <Field id="email" label="Email" type="email" autoComplete="username webauthn" value={email} onChange={(e) => setEmail(e.target.value)} />
         <Field
@@ -133,6 +141,7 @@ export default function StaffLoginPage({ variant = "staff" }: { variant?: "staff
           Log in <ArrowRight className="ml-2 h-4 w-4" />
         </SubmitButton>
       </form>
+      {!isPlatform && <GoogleButton start={() => googleApi.signIn({ tenantSlug: slug, from })} onError={setError} />}
       <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
         <Link to={`/auth/forgot-password?type=${isPlatform ? "platform" : "staff"}`} className="hover:text-foreground hover:underline">
           Forgot password?

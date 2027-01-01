@@ -11,8 +11,9 @@ export function csvRow(values: CsvValue[]): string {
   return values.map(csvCell).join(',');
 }
 
-/** RFC4180-ish CSV parser (quotes, escaped quotes, CRLF). */
-export function parseCsv(text: string): string[][] {
+/** RFC4180-ish CSV parser (quotes, escaped quotes, CRLF). `keepBlank` keeps empty rows, so that indexes match line numbers. */
+export function parseCsv(text: string, opts: { delimiter?: string; keepBlank?: boolean } = {}): string[][] {
+  const delimiter = opts.delimiter ?? ',';
   const rows: string[][] = [];
   let row: string[] = [];
   let field = '';
@@ -26,7 +27,7 @@ export function parseCsv(text: string): string[][] {
       } else if (ch === '"') quoted = false;
       else field += ch;
     } else if (ch === '"') quoted = true;
-    else if (ch === ',') {
+    else if (ch === delimiter) {
       row.push(field);
       field = '';
     } else if (ch === '\n' || ch === '\r') {
@@ -41,5 +42,5 @@ export function parseCsv(text: string): string[][] {
     row.push(field);
     rows.push(row);
   }
-  return rows.filter((r) => r.some((c) => c.trim() !== ''));
+  return opts.keepBlank ? rows : rows.filter((r) => r.some((c) => c.trim() !== ''));
 }

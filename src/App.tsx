@@ -61,6 +61,8 @@ const AdminHome = lazy(() => import("@/components/admin/AdminHome"));
 const AdminQueuePage = lazy(() => import("@/pages/admin/AdminQueuePage"));
 const AdminApprovalsPage = lazy(() => import("@/pages/admin/AdminApprovalsPage"));
 const AccountSecurityPage = lazy(() => import("@/pages/account/AccountSecurityPage"));
+const SessionTimeout = lazy(() => import("@/components/security/SessionTimeout").then((m) => ({ default: m.SessionTimeout })));
+const GoogleReturnPage = lazy(() => import("@/pages/auth/GoogleReturnPage"));
 const StepUpDialog = lazy(() => import("@/components/security/StepUpDialog").then((m) => ({ default: m.StepUpDialog })));
 const AdminCustomersPage = lazy(() => import("@/pages/admin/AdminCustomersPage"));
 const AdminRequestsPage = lazy(() => import("@/pages/admin/AdminRequestsPage"));
@@ -111,9 +113,11 @@ const AdminNetportFeedbackPage = lazy(() => import("@/pages/admin/AdminNetportFe
 const AdminDocsPage = lazy(() => import("@/pages/admin/AdminDocsPage"));
 const AdminBillingPage = lazy(() => import("@/pages/admin/AdminBillingPage"));
 const AdminSmsCreditsPage = lazy(() => import("@/pages/admin/AdminSmsCreditsPage"));
+const AdminMessagesPage = lazy(() => import("@/pages/admin/AdminMessagesPage"));
 
 const PlatformLayout = lazy(() => import("@/components/platform/PlatformLayout").then((m) => ({ default: m.PlatformLayout })));
 const PlatformOverviewPage = lazy(() => import("@/pages/platform/PlatformOverviewPage"));
+const PlatformBusinessPage = lazy(() => import("@/pages/platform/PlatformBusinessPage"));
 const PlatformTenantsPage = lazy(() => import("@/pages/platform/PlatformTenantsPage"));
 const PlatformTenantDetailPage = lazy(() => import("@/pages/platform/PlatformTenantDetailPage"));
 const PlatformBillingPage = lazy(() => import("@/pages/platform/PlatformBillingPage"));
@@ -175,6 +179,7 @@ const App = () => (
           {/* Sensitive actions answer STEP_UP_REQUIRED; this prompt confirms and retries them. */}
           <Suspense fallback={null}>
             <StepUpDialog />
+            <SessionTimeout />
           </Suspense>
           <SessionGate>
             <BrandingBoot>
@@ -216,6 +221,7 @@ const App = () => (
               {/* Token links from emails work whether or not someone is signed in on this browser. */}
               <Route path="/auth" element={<AuthLayout />}>
                 <Route path="accept-invite" element={<AcceptInvitePage />} />
+                <Route path="google" element={<GoogleReturnPage />} />
                 <Route path="reset-password" element={<ResetPasswordPage />} />
                 <Route path="set-password" element={<SetPasswordPage />} />
                 <Route path="verify-email" element={<VerifyEmailPage />} />
@@ -279,7 +285,7 @@ const App = () => (
                 <Route path="finance" element={<PermissionRoute permission="payments.view"><AdminTodayPage focus="money" /></PermissionRoute>} />
                 <Route path="money" element={<Navigate to="/admin/finance" replace />} />
                 <Route path="network" element={<PermissionRoute permission="network.view"><AdminTodayPage focus="network" /></PermissionRoute>} />
-                <Route path="approvals" element={<PermissionRoute permission="customers.extend"><AdminApprovalsPage /></PermissionRoute>} />
+                <Route path="approvals" element={<PermissionRoute permission={["customers.extend", "payments.approve"]} any><AdminApprovalsPage /></PermissionRoute>} />
                 <Route path="security" element={<AccountSecurityPage />} />
                 <Route path="customers" element={<PermissionRoute permission="customers.view"><AdminCustomersPage /></PermissionRoute>} />
                 <Route path="customers/import" element={<PermissionRoute permission="customers.import"><AdminImportPage /></PermissionRoute>} />
@@ -297,7 +303,8 @@ const App = () => (
                 <Route path="invoices" element={<PermissionRoute permission="finance.view"><AdminDocumentsPage /></PermissionRoute>} />
                 <Route path="expenses" element={<PermissionRoute permission="finance.view"><AdminExpensesPage /></PermissionRoute>} />
                 <Route path="billing" element={<PermissionRoute permission="billing.manage"><AdminBillingPage /></PermissionRoute>} />
-                <Route path="billing/sms" element={<PermissionRoute permission="billing.manage"><AdminSmsCreditsPage /></PermissionRoute>} />
+                <Route path="billing/sms" element={<PermissionRoute permission={["billing.manage", "messages.wallet"]} any><AdminSmsCreditsPage /></PermissionRoute>} />
+                <Route path="messages" element={<PermissionRoute permission="messages.view"><AdminMessagesPage /></PermissionRoute>} />
                 <Route path="inbox" element={<PermissionRoute permission="inbox.view"><AdminInboxPage /></PermissionRoute>} />
                 <Route path="inbox/:id" element={<PermissionRoute permission="inbox.view"><AdminInboxPage /></PermissionRoute>} />
                 <Route path="assistant" element={<PermissionRoute permission="assistant.manage"><AdminAssistantPage /></PermissionRoute>} />
@@ -345,6 +352,7 @@ const App = () => (
                 }
               >
                 <Route index element={<PlatformOverviewPage />} />
+                <Route path="business" element={<PlatformBusinessPage />} />
                 <Route path="tenants" element={<PlatformTenantsPage />} />
                 <Route path="tenants/:id" element={<PlatformTenantDetailPage />} />
                 <Route path="billing" element={<PlatformBillingPage />} />

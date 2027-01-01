@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { Link } from "react-router-dom";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -20,11 +21,12 @@ function useHomePackages(enabled = true, keepId?: string) {
 export function PackageSelect({ id, value, onChange, current, allowNone }: { id: string; value: string; onChange: (v: string) => void; current: ConnectionRequest["plan"]; allowNone?: boolean }) {
   const { plans, canList, loading, failed } = useHomePackages(true, current?.id);
   const missing = current && !plans.some((p) => p.id === current.id) ? current : null;
+  const none = canList && !loading && !failed && plans.length === 0 && !missing;
   return (
     <div className="space-y-1.5">
       <Label htmlFor={id}>Package</Label>
-      <Select value={value} onValueChange={onChange} disabled={!canList}>
-        <SelectTrigger id={id}><SelectValue placeholder={loading ? "Loading…" : "Choose a package"} /></SelectTrigger>
+      <Select value={value} onValueChange={onChange} disabled={!canList || loading || (none && !allowNone)}>
+        <SelectTrigger id={id}><SelectValue placeholder={loading ? "Loading…" : none ? "No home packages yet" : "Choose a package"} /></SelectTrigger>
         <SelectContent>
           {allowNone && <SelectItem value={NO_PLAN}>Not chosen yet</SelectItem>}
           {missing && <SelectItem value={missing.id}>{missing.name} · KES {missing.price.toLocaleString("en-KE")}</SelectItem>}
@@ -34,6 +36,11 @@ export function PackageSelect({ id, value, onChange, current, allowNone }: { id:
         </SelectContent>
       </Select>
       {!canList && <p className="text-xs text-muted-foreground">Your role can't see the package list.</p>}
+      {none && (
+        <p className="text-xs text-muted-foreground">
+          You have no home packages on sale (hotspot packages can't be used here). <Link to="/admin/plans" className="text-primary underline-offset-4 hover:underline">Add a package</Link>, then come back.
+        </p>
+      )}
       {failed && <p className="text-xs text-danger">Couldn't load your packages. Close this and try again.</p>}
     </div>
   );

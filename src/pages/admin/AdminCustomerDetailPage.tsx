@@ -48,7 +48,10 @@ import { CustomerUsageSection } from "@/components/admin/customers/CustomerUsage
 import { CustomerFieldWorkPanel } from "@/components/admin/customers/CustomerFieldWorkPanel";
 import { ExtendButton } from "@/components/admin/customers/control/ExtendDialog";
 import { PortalPasswordMenu } from "@/components/admin/customers/control/PortalPasswordMenu";
+import { CreditDialog } from "@/components/admin/customers/control/CreditDialog";
+import { PaymentStepsButton } from "@/components/payments/PaymentSteps";
 import { CredentialActions } from "@/components/admin/customers/control/CredentialActions";
+import { ConnectionCheckPanel } from "@/components/admin/customers/ConnectionCheckPanel";
 import { CustomerSessionsPanel } from "@/components/admin/customers/control/CustomerSessionsPanel";
 import { CustomerTimeline } from "@/components/admin/customers/control/CustomerTimeline";
 import type { ServiceAccount } from "@/lib/router-types";
@@ -73,8 +76,6 @@ export default function AdminCustomerDetailPage() {
   const [creditOpen, setCreditOpen] = useState(false);
   const [payOpen, setPayOpen] = useState(false);
   const [planId, setPlanId] = useState("");
-  const [creditAmount, setCreditAmount] = useState("");
-  const [creditNote, setCreditNote] = useState("");
   const [payAmount, setPayAmount] = useState("");
   const [payProvider, setPayProvider] = useState<PaymentProvider>("manual");
   const [payRef, setPayRef] = useState("");
@@ -191,21 +192,6 @@ export default function AdminCustomerDetailPage() {
     onError: (e) => toast({ title: "Couldn't change plan", description: errorMessage(e), variant: "destructive" }),
   });
 
-  const adjustCredit = useMutation({
-    mutationFn: () => adminApi.adjustCredit(id, Number(creditAmount), creditNote.trim()),
-    onSuccess: (r) => {
-      toast({
-        title: "Credit adjusted",
-        description: `Balance ${r.balance.toLocaleString("en-KE")} KES · ${r.settledInvoices.length} invoice(s) settled.`,
-      });
-      qc.invalidateQueries({ queryKey: ["admin", "customer", id] });
-      setCreditOpen(false);
-      setCreditAmount("");
-      setCreditNote("");
-    },
-    onError: (e) => toast({ title: "Couldn't adjust credit", description: errorMessage(e), variant: "destructive" }),
-  });
-
   const recordPayment = useMutation({
     mutationFn: () =>
       adminApi.recordManualPayment({
@@ -218,7 +204,7 @@ export default function AdminCustomerDetailPage() {
     onSuccess: () => {
       toast({
         title: "Manual payment recorded",
-        description: "Awaiting a second staff member to approve (maker-checker).",
+        description: "Another staff member must approve it.",
       });
       qc.invalidateQueries({ queryKey: ["admin", "customer", id] });
       qc.invalidateQueries({ queryKey: ["admin", "payments"] });
@@ -269,7 +255,7 @@ export default function AdminCustomerDetailPage() {
       <section className="rounded-xl border border-border bg-card p-6 shadow-xs">
         <div className="flex flex-col gap-5 md:flex-row md:items-start md:justify-between">
           <div className="flex items-start gap-4">
-            <div className="grid h-14 w-14 place-items-center rounded-xl bg-primary text-xl font-bold text-primary-foreground">
+            <div className="grid h-14 w-14 shrink-0 place-items-center rounded-xl bg-primary text-xl font-bold text-primary-foreground">
               {customer.fullName.charAt(0)}
             </div>
             <div>
@@ -299,6 +285,9 @@ export default function AdminCustomerDetailPage() {
                   <span className="text-xs text-muted-foreground">
                     {subscription.plan?.name ?? "Plan"} · <StatusBadge status={subscription.status} /> · credit{" "}
                     <Money amount={credit} className="text-xs" />
+                    {!!subscription.leftToPay?.amount && (subscription.leftToPay.dueNow || credit > 0) && (
+                      <> · left to pay <Money amount={subscription.leftToPay.amount} className="text-xs font-semibold" /></>
+                    )}
                   </span>
                 )}
                 {subscription?.scheduledChange && (
@@ -553,6 +542,7 @@ export default function AdminCustomerDetailPage() {
         </section>
       )}
 
+      {can("customers.search") && <ConnectionCheckPanel customerId={customer.id} />}
       {(serviceAccounts?.length ?? 0) > 0 && <CustomerSessionsPanel customerId={customer.id} canKick={canManageNetwork} />}
       <CustomerUsageSection customerId={customer.id} accountNumber={customer.accountNumber} canSeeChats={can("inbox.view")} />
 
@@ -630,12 +620,13 @@ export default function AdminCustomerDetailPage() {
                 <TableHead className="h-9 bg-surface-sunken text-xs font-medium">Method</TableHead>
                 <TableHead className="h-9 bg-surface-sunken text-xs font-medium">Status</TableHead>
                 <TableHead className="h-9 bg-surface-sunken text-right text-xs font-medium">Amount</TableHead>
+                <TableHead className="h-9 bg-surface-sunken"><span className="sr-only">What happened</span></TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {payments.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={5} className="py-10 text-center text-sm text-muted-foreground">
+                  <TableCell colSpan={6} className="py-10 text-center text-sm text-muted-foreground">
                     No payments yet.
                   </TableCell>
                 </TableRow>
@@ -651,6 +642,7 @@ export default function AdminCustomerDetailPage() {
                     <TableCell className="text-right">
                       <Money amount={p.amountReceived ?? p.amount} className="font-semibold" />
                     </TableCell>
+                    <TableCell className="text-right">{can("payments.view") && <PaymentStepsButton paymentId={p.id} asStaff />}</TableCell>
                   </TableRow>
                 ))
               )}
@@ -797,57 +789,7 @@ export default function AdminCustomerDetailPage() {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={creditOpen} onOpenChange={setCreditOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Adjust credit</DialogTitle>
-            <DialogDescription>
-              Positive adds credit (goodwill / correction); negative debits. Applied to open invoices
-              oldest-first. Requires payments.approve. Audited.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="grid gap-3">
-            <div className="space-y-1.5">
-              <Label htmlFor="credit-amt">Amount (KES)</Label>
-              <Input
-                id="credit-amt"
-                type="number"
-                step="1"
-                value={creditAmount}
-                onChange={(e) => setCreditAmount(e.target.value)}
-                placeholder="e.g. 500 or -200"
-              />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="credit-note">Note</Label>
-              <Textarea
-                id="credit-note"
-                rows={2}
-                value={creditNote}
-                onChange={(e) => setCreditNote(e.target.value)}
-                placeholder="Reason for adjustment…"
-                required
-              />
-            </div>
-          </div>
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setCreditOpen(false)}>
-              Cancel
-            </Button>
-            <Button
-              disabled={
-                adjustCredit.isPending ||
-                !creditNote.trim() ||
-                !Number.isFinite(Number(creditAmount)) ||
-                Number(creditAmount) === 0
-              }
-              onClick={() => adjustCredit.mutate()}
-            >
-              {adjustCredit.isPending ? "Saving…" : "Adjust credit"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <CreditDialog customerId={id} open={creditOpen} onOpenChange={setCreditOpen} />
 
       <Dialog open={payOpen} onOpenChange={setPayOpen}>
         <DialogContent>
