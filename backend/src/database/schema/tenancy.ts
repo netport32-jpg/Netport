@@ -53,6 +53,9 @@ export const tenantLegal = pgTable(
       .references(() => tenants.id, { onDelete: 'cascade' }),
     terms: text('terms'),
     privacy: text('privacy'),
+    refunds: text('refunds'),
+    complaints: text('complaints'),
+    outageCredit: text('outage_credit'),
     /** Bumped when the ISP publishes a change that subscribers must accept again. */
     version: integer('version').notNull().default(0),
     /** Subscribers must accept the current version before using the app. */
@@ -60,7 +63,10 @@ export const tenantLegal = pgTable(
     publishedAt: ts('published_at'),
     updatedAt: updatedAt(),
   },
-  () => [check('tenant_legal_size_ck', sql`coalesce(length(terms), 0) <= 60000 and coalesce(length(privacy), 0) <= 60000`)],
+  () => [
+    check('tenant_legal_size_ck', sql`coalesce(length(terms), 0) <= 60000 and coalesce(length(privacy), 0) <= 60000`),
+    check('tenant_legal_more_size_ck', sql`coalesce(length(refunds), 0) <= 60000 and coalesce(length(complaints), 0) <= 60000 and coalesce(length(outage_credit), 0) <= 60000`),
+  ],
 );
 
 /** Custom hostname pointing at the NetPort SPA (e.g. portal.acmeisp.co.ke). */

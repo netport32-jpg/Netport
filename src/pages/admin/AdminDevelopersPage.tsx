@@ -1,3 +1,4 @@
+import { GuideLink } from "@/components/admin/settings/SectionHeader";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Copy, KeyRound, Loader2, Plus, RotateCw, Send, Trash2, Webhook } from "lucide-react";
@@ -185,6 +186,7 @@ function WebhooksSection({ events }: { events: { id: string; label: string }[] }
     <section className="rounded-xl border border-border bg-card p-5">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <h2 className="flex items-center gap-2 text-lg font-semibold"><Webhook className="h-5 w-5" /> Webhooks</h2>
+        <GuideLink guide="webhooks" about="Webhooks" />
         <Button onClick={() => setCreating(true)}><Plus className="mr-1 h-4 w-4" /> Add endpoint</Button>
       </div>
       {list.isLoading ? (

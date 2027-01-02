@@ -7,9 +7,11 @@
  * Subscriber help is separate and only points at the ISP's own contacts.
  */
 
+import { SETTINGS_DOC_GUIDES } from "./settings-docs";
+
 export type DocAudience = "admin" | "platform";
 
-export type DocChapter = "start" | "money" | "network" | "customers" | "support" | "growth" | "team" | "netport" | "owner";
+export type DocChapter = "start" | "money" | "network" | "customers" | "support" | "growth" | "team" | "settings" | "netport" | "owner";
 
 export const DOC_CHAPTERS: { id: DocChapter; title: string; blurb: string }[] = [
   { id: "start", title: "Getting started", blurb: "Your first week, in order." },
@@ -19,6 +21,7 @@ export const DOC_CHAPTERS: { id: DocChapter; title: string; blurb: string }[] = 
   { id: "support", title: "Support", blurb: "Tickets, field jobs, the inbox, WhatsApp and the assistant." },
   { id: "growth", title: "Selling more", blurb: "Hotspot, agents, referrals, campaigns and messages." },
   { id: "team", title: "Your team", blurb: "Roles, permissions, reports and reviews." },
+  { id: "settings", title: "Settings, one by one", blurb: "What each setting does, how to test it and who can change it." },
   { id: "netport", title: "Your NetPort account", blurb: "Your plan, paying NetPort, credits and asking us for help." },
   { id: "owner", title: "For the NetPort team", blurb: "Onboarding ISPs. Not shown to ISPs." },
 ];
@@ -57,6 +60,7 @@ export interface DocGuide {
 const D = "2026-12-23";
 
 export const ISP_DOC_GUIDES: DocGuide[] = [
+  ...SETTINGS_DOC_GUIDES,
   // ------------------------------------------------------------------ getting started
   {
     slug: "getting-started",
@@ -568,7 +572,7 @@ export const ISP_DOC_GUIDES: DocGuide[] = [
         points: [
           "Anything your team deletes shows here first. Press Restore to bring it back.",
           "Deleted customers can be restored for 30 days. After that their personal details are erased; their payment records stay, as the law requires.",
-          "If you cancel NetPort, download your data within 30 days. After that it may be deleted.",
+          "If you close your NetPort account, download your data within 30 days. We promise to keep it for those 30 days, not longer. A legal hold on a customer stops their records from being erased.",
         ],
       },
     ],
@@ -903,7 +907,7 @@ export const ISP_DOC_GUIDES: DocGuide[] = [
         ],
         points: [
           "If a bill is still unpaid 3 days after its due date, the console is limited to billing until it's paid. Customers who are online stay online.",
-          "After 30 more days unpaid, the workspace and its data are deleted. We warn you a week before and the day before. Paying brings everything back at once.",
+          "After 30 more days unpaid, the workspace and its data may be deleted. We warn you at least twice before that. Paying brings everything back at once.",
         ],
       },
       {

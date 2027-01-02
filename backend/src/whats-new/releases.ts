@@ -15,6 +15,28 @@ export interface ReleaseNote {
 
 export const RELEASES: ReleaseNote[] = [
   {
+    id: '2027-01-guides-and-policies',
+    date: '2027-01-03T09:00:00+03:00',
+    title: 'A guide beside every setting, and ready policies',
+    audience: 'isp',
+    items: [
+      { text: 'Press How this works beside any setting: what it does, how to set it up, how to test it and what customers see.', link: '/admin/settings' },
+      { text: 'Ready drafts for your terms, privacy, refunds, complaints and outage credit. Fill in your details, then publish.', link: '/admin/settings?tab=app' },
+      { text: 'Legal hold on a customer: keeps everything about them during a dispute, until you end it.', link: '/admin/docs/legal-hold' },
+      { text: 'New accounts see seven steps on Overview, from your logo to a test payment.', link: '/admin' },
+    ],
+  },
+  {
+    id: '2027-01-records-and-policies-netport',
+    date: '2027-01-03T09:00:00+03:00',
+    title: 'Policies & records',
+    audience: 'platform',
+    items: [
+      { text: 'Drafts for the lawyer, emails to ISPs before new wording applies, how long records are kept, and legal holds.', link: '/platform/records' },
+      { text: 'Removing old tickets, sent-message records and activity logs is off until you switch it on.', link: '/platform/records' },
+    ],
+  },
+  {
     id: '2027-01-safer-sign-in',
     date: '2027-01-02T18:00:00+03:00',
     title: 'Safer sign-in',

@@ -43,7 +43,7 @@ export function NewRequestsSection() {
   if (error && !draft)
     return (
       <article className="space-y-3 rounded-xl border border-border bg-card p-6 shadow-xs">
-        <SectionHeader icon={UserPlus} title="New requests" subtitle="How new customers reach you and when they pay." />
+        <SectionHeader icon={UserPlus} guide="requests" title="New requests" subtitle="How new customers reach you and when they pay." />
         <p className="text-sm text-danger">{errorMessage(error)}</p>
         <Button variant="outline" size="sm" onClick={() => void refetch()}>Try again</Button>
       </article>
@@ -57,7 +57,7 @@ export function NewRequestsSection() {
   return (
     <article id="new-requests" className="scroll-mt-24 space-y-6 rounded-xl border border-border bg-card p-6 shadow-xs">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <SectionHeader icon={UserPlus} title="New requests" subtitle="How new customers reach you and when they pay." />
+        <SectionHeader icon={UserPlus} guide="requests" title="New requests" subtitle="How new customers reach you and when they pay." />
         <Link to="/admin/requests" className="text-sm font-medium text-primary hover:underline">Open New requests</Link>
       </div>
 

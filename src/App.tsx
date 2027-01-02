@@ -8,6 +8,7 @@ import { ThemeProvider } from "@/components/theme/theme-provider";
 import { isApiError } from "@/lib/api";
 import { Loader2 } from "lucide-react";
 
+import { SITE } from "@/config/site";
 import NotFound from "./pages/NotFound.tsx";
 
 import { RedirectIfSignedIn, RequireRole, SessionGate } from "@/components/auth/guards";
@@ -26,6 +27,10 @@ import { useTenantPwa } from "@/hooks/use-tenant-pwa";
 const Index = lazy(() => import("@/pages/Index"));
 const PrivacyPage = lazy(() => import("@/pages/legal/PrivacyPage"));
 const TermsPage = lazy(() => import("@/pages/legal/TermsPage"));
+const RefundsPage = lazy(() => import("@/pages/legal/RefundsPage"));
+const ProcessingPage = lazy(() => import("@/pages/legal/ProcessingPage"));
+const SecurityPage = lazy(() => import("@/pages/legal/SecurityPage"));
+const PlatformRecordsPage = lazy(() => import("@/pages/platform/PlatformRecordsPage"));
 const IspLegalPage = lazy(() => import("@/pages/IspLegalPage"));
 const PayReturnPage = lazy(() => import("@/pages/PayReturnPage"));
 const LoginPage = lazy(() => import("@/pages/auth/LoginPage"));
@@ -193,9 +198,16 @@ const App = () => (
               <Route path="/status/netport" element={<Suspense fallback={<RouteFallback />}><StatusPage /></Suspense>} />
               <Route path="/legal/privacy" element={<PrivacyPage />} />
               <Route path="/legal/terms" element={<TermsPage />} />
+              <Route path="/legal/security" element={<SecurityPage />} />
+              {/* Drafts have no public page: /legal/… answers "not found" until the document is in force. */}
+              {SITE.inForce.refunds && <Route path="/legal/refunds" element={<RefundsPage />} />}
+              {SITE.inForce.processing && <Route path="/legal/data-processing" element={<ProcessingPage />} />}
               <Route path="/pay/return" element={<PayReturnPage />} />
               <Route path="/terms" element={<IspLegalPage doc="terms" />} />
               <Route path="/privacy" element={<IspLegalPage doc="privacy" />} />
+              <Route path="/refunds" element={<IspLegalPage doc="refunds" />} />
+              <Route path="/complaints" element={<IspLegalPage doc="complaints" />} />
+              <Route path="/outage-credit" element={<IspLegalPage doc="outageCredit" />} />
               <Route path="/signup" element={<Navigate to="/auth/signup" replace />} />
               <Route path="/login" element={<Navigate to={isTenantSurface() ? "/auth/login" : "/auth/staff"} replace />} />
               <Route path="/install" element={<Suspense fallback={<RouteFallback />}><InstallPage /></Suspense>} />
@@ -340,6 +352,10 @@ const App = () => (
                 <Route path="docs/:slug" element={<AdminDocsPage />} />
               </Route>
 
+              {/* Policy drafts on a page of their own, so they print as they will look. */}
+              <Route path="/platform/policies/refunds" element={<PlatformOwnerRoute><RefundsPage draft /></PlatformOwnerRoute>} />
+              <Route path="/platform/policies/processing" element={<PlatformOwnerRoute><ProcessingPage draft /></PlatformOwnerRoute>} />
+
               {/* NetPort platform-owner console — lazy-loaded */}
               <Route
                 path="/platform"
@@ -356,6 +372,7 @@ const App = () => (
                 <Route path="tenants" element={<PlatformTenantsPage />} />
                 <Route path="tenants/:id" element={<PlatformTenantDetailPage />} />
                 <Route path="billing" element={<PlatformBillingPage />} />
+                <Route path="records" element={<PlatformRecordsPage />} />
                 <Route path="receiving" element={<PlatformReceivingPage />} />
                 <Route path="messaging" element={<PlatformMessagingPage />} />
                 <Route path="assistant" element={<PlatformAssistantPage />} />

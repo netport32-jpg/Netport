@@ -46,7 +46,7 @@ export function AndroidAppSection() {
   return (
     <article className="rounded-xl border border-border bg-card p-6 shadow-xs">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <SectionHeader icon={TabletSmartphone} title="Android app" subtitle="Your portal as an app with your name, colour and logo" />
+        <SectionHeader icon={TabletSmartphone} guide="android" title="Android app" subtitle="Your portal as an app with your name, colour and logo" />
         {data?.configured && (
           <Badge variant={data.assetLinksReady ? "default" : "secondary"}>
             {data.assetLinksReady ? <><CheckCircle2 className="mr-1 h-3 w-3" />Linked to your portal</> : "Signing key needed"}

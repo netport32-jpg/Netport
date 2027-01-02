@@ -57,7 +57,7 @@ export function WebsiteInstallSection({ slug, ispName }: { slug?: string | null;
 
   return (
     <article id="website" className="scroll-mt-24 rounded-xl border border-border bg-card p-6 shadow-xs">
-      <SectionHeader icon={Smartphone} title="Your app and your website" subtitle="Links to share, and code that adds an install button to your own website" />
+      <SectionHeader icon={Smartphone} guide="website" title="Your app and your website" subtitle="Links to share, and code that adds an install button to your own website" />
       <ul className="mt-2 divide-y divide-border">
         <LinkRow label="Customer portal" hint="Customers sign in, pay and get help here." url={portalShareUrl(slug)} />
         <LinkRow label="Install page" hint="Installs your app on the customer's phone. Good for SMS and posters." url={target.installUrl} />

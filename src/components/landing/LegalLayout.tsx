@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { SiteHeader } from "./SiteHeader";
 import { SiteFooter } from "./SiteFooter";
 import { useLightPage } from "./useLightPage";
-import { SITE } from "@/config/site";
+import { SITE, companyLine, legalLinks } from "@/config/site";
 
 interface LegalLayoutProps {
   title: string;
@@ -13,6 +13,8 @@ interface LegalLayoutProps {
   summary: ReactNode;
   /** Section anchors for the "On this page" list: [id, label]. */
   toc?: [string, string][];
+  /** Not in force: shown to the NetPort team only, with a clear mark that also prints. */
+  draft?: boolean;
   children: ReactNode;
 }
 
@@ -40,7 +42,7 @@ function useActiveSection(ids: string[]) {
 }
 
 /** Shared shell for /legal/* pages: plain words first, the full text after, contents alongside on wide screens. */
-export function LegalLayout({ title, updated, intro, summary, toc, children }: LegalLayoutProps) {
+export function LegalLayout({ title, updated, intro, summary, toc, draft, children }: LegalLayoutProps) {
   useLightPage(`${title} · ${SITE.name}`);
   useEffect(() => {
     if (!window.location.hash) window.scrollTo(0, 0);
@@ -51,6 +53,11 @@ export function LegalLayout({ title, updated, intro, summary, toc, children }: L
     <div className="mk min-h-screen">
       <SiteHeader />
       <main id="main">
+        {draft && (
+          <p role="note" className="border-b border-[#f0d24a] bg-[#fff8cc] px-4 py-3 text-center text-sm font-semibold text-[#14171a]">
+            Draft for the lawyer. It does not apply yet, and only the NetPort team can open it.
+          </p>
+        )}
         <header className="mk-mist border-b border-[#dde1e4]">
           <div className="mk-wrap py-12 md:py-16">
             <nav aria-label="Breadcrumb" className="mk-muted text-sm">
@@ -62,14 +69,13 @@ export function LegalLayout({ title, updated, intro, summary, toc, children }: L
             <h1 className="mk-h2 mt-4">{title}</h1>
             {intro && <p className="mk-lede mt-4 max-w-2xl">{intro}</p>}
             <div className="mk-muted mt-6 flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
-              <span>Last updated {updated}</span>
-              <span className="flex gap-4">
-                <Link to={SITE.routes.privacy} className="mk-link !font-medium">
-                  Privacy notice
-                </Link>
-                <Link to={SITE.routes.terms} className="mk-link !font-medium">
-                  Terms of service
-                </Link>
+              <span>{draft ? "Not in force yet" : `Last updated ${updated}`}</span>
+              <span className="flex flex-wrap gap-x-4 gap-y-1">
+                {legalLinks().map((l) => (
+                  <Link key={l.to} to={l.to} className="mk-link !font-medium">
+                    {l.label}
+                  </Link>
+                ))}
               </span>
               <button type="button" onClick={() => window.print()} className="mk-link !font-medium print:hidden">
                 Print or save as PDF
@@ -106,6 +112,7 @@ export function LegalLayout({ title, updated, intro, summary, toc, children }: L
             </section>
 
             <article className="mk-legal mt-12">{children}</article>
+            {companyLine() && <p className="mk-muted mt-10 text-sm">{companyLine()}</p>}
 
             <aside className="mt-16 rounded-2xl bg-[#14171a] p-6 text-white md:p-8 print:hidden">
               <p className="mk-h3">Questions about this page?</p>

@@ -3,6 +3,7 @@ import { and, desc, eq, gte, inArray, isNotNull, isNull, lt, ne, sql } from 'dri
 import { DatabaseService } from '../database/database.service';
 import { auditLogs, campaigns, connectionRequests, customers, messageDeliveryLogs, plans, referrals, subscriptions, vouchers } from '../database/schema';
 import { conflict, notFound } from '../common/errors';
+import { notHeld } from '../common/legal-hold';
 
 export type RecycleKind = 'customer' | 'plan' | 'voucher' | 'campaign';
 
@@ -146,7 +147,7 @@ export class RecycleService {
       tx
         .select({ id: customers.id, tenantId: customers.tenantId })
         .from(customers)
-        .where(and(isNotNull(customers.deletedAt), lt(customers.deletedAt, cutoff), isNull(customers.erasedAt)))
+        .where(and(isNotNull(customers.deletedAt), lt(customers.deletedAt, cutoff), isNull(customers.erasedAt), notHeld(sql`${customers.tenantId}`, sql`${customers.id}`)))
         .limit(500),
     );
     let n = 0;

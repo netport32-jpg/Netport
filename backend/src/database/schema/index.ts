@@ -20,3 +20,4 @@ export * from './finance';
 export * from './developer';
 export * from './payment-gateways';
 export * from './files';
+export * from './records';

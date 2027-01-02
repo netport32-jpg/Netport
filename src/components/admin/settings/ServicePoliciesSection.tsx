@@ -47,7 +47,7 @@ export function ServicePoliciesSection() {
   return (
     <article className="space-y-6 rounded-xl border border-border bg-card p-6 shadow-xs">
       <div className="space-y-3">
-        <SectionHeader icon={ArrowRightLeft} title="Package changes" subtitle="What happens when a customer moves to a faster or cheaper package mid-period." />
+        <SectionHeader icon={ArrowRightLeft} guide="packageChanges" title="Package changes" subtitle="What happens when a customer moves to a faster or cheaper package mid-period." />
         <div className="grid gap-3 md:grid-cols-2">
           <div className="space-y-1.5">
             <Label>Upgrades</Label>
@@ -68,7 +68,7 @@ export function ServicePoliciesSection() {
       </div>
 
       <div className="space-y-3">
-        <SectionHeader icon={UserRound} title="Usernames & passwords" subtitle="Used when you add a PPPoE or hotspot account without typing a username." />
+        <SectionHeader icon={UserRound} guide="usernames" title="Usernames & passwords" subtitle="Used when you add a PPPoE or hotspot account without typing a username." />
         <div className="grid gap-4 lg:grid-cols-2">
           <PolicyEditor type="pppoe" title="PPPoE" policy={draft.usernames.pppoe} onChange={(p) => setUser("pppoe", p)} />
           <PolicyEditor type="hotspot" title="Hotspot" policy={draft.usernames.hotspot} onChange={(p) => setUser("hotspot", p)} />

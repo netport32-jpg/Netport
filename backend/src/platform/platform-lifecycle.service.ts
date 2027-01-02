@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { and, asc, count, eq, gt, inArray, isNotNull, isNull, lt, lte, ne, or, sql } from 'drizzle-orm';
 import { AuditService, type AuditEntry } from '../audit/audit.service';
+import { notHeld } from '../common/legal-hold';
 import { env } from '../config/env';
 import { DatabaseService, type Tx } from '../database/database.service';
 import {
@@ -391,6 +392,8 @@ export class PlatformLifecycleService {
   private eraseDue(now: Date) {
     return and(
       isNull(tenants.erasedAt),
+      // A dispute about the ISP, or about any one of its customers, keeps everything.
+      notHeld(sql`${tenants.id}`, 'any'),
       isNotNull(tenants.scheduledPurgeAt),
       lte(tenants.scheduledPurgeAt, now),
       or(isNotNull(tenants.deletedAt), inArray(tenants.status, ['purge_scheduled', 'suspended'])),

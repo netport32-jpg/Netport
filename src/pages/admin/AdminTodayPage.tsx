@@ -116,9 +116,12 @@ export default function AdminTodayPage({ focus = "all" }: { focus?: TodayFocus }
 
 function SetupChecklist({ data, canInvite }: { data: TodayData; canInvite: boolean }) {
   const steps = [
+    { done: !!data.setup.brandReady, title: "Add your name, logo and colour", hint: "So that customers see your company, not NetPort.", to: "/admin/settings?tab=brand" },
     { done: data.setup.paybillVerified, title: "Verify how you get paid", hint: "Connect your M-Pesa Paybill/Till or Paystack and confirm it.", to: "/admin/settings?tab=payments" },
     { done: data.setup.routerConnected, title: "Connect your first router", hint: "Paste one line into the MikroTik terminal; it connects itself.", to: "/admin/routers" },
     { done: data.setup.packageReady, title: "Create a package", hint: "Speed, price and how long it lasts.", to: "/admin/plans" },
+    { done: !!data.setup.smsReady, title: "Get SMS ready", hint: "Top up a little, or connect your own SMS company.", to: "/admin/messages" },
+    { done: !!data.setup.teamReady, title: "Invite a second person", hint: "So that someone can help customers when you are away.", to: "/admin/staff" },
     { done: data.setup.testPayment, title: "Make a test payment", hint: "Pay KES 1 to yourself to see money arrive end to end.", to: "/admin/payments" },
   ];
   const done = steps.filter((s) => s.done).length;
@@ -130,7 +133,7 @@ function SetupChecklist({ data, canInvite }: { data: TodayData; canInvite: boole
             Get ready to go live
           </h2>
           <p className="text-sm text-muted-foreground">
-            {done} of {steps.length} done. Today's numbers appear here once these are finished.
+            {done} of {steps.length} done. To go live you need the payment method, router, package and test payment.
           </p>
         </div>
         {canInvite && (

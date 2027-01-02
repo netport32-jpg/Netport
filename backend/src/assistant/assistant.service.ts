@@ -1,4 +1,5 @@
 import { EntitlementsService } from '../entitlements/entitlements.service';
+import { notHeld } from '../common/legal-hold';
 import type Anthropic from '@anthropic-ai/sdk';
 import { Injectable, Logger } from '@nestjs/common';
 import { choicesAsText, type InteractiveChoice } from '../whatsapp/interactive';
@@ -993,6 +994,7 @@ export class AssistantService {
           delete from assistant_conversations c
           where c.status = 'closed'
             and c.closed_at < now() - make_interval(days => coalesce((select s.retention_days from assistant_settings s where s.tenant_id = c.tenant_id), 90))
+            and ${notHeld(sql.raw('c.tenant_id'), sql.raw('c.customer_id'))}
           returning 1
         ) select count(*)::int as n from gone`),
     );

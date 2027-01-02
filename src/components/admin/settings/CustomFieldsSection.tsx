@@ -71,7 +71,7 @@ export function CustomFieldsSection() {
   return (
     <article className="space-y-4 rounded-xl border border-border bg-card p-6 shadow-xs">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <SectionHeader icon={ListPlus} title="Custom fields" subtitle="Your own details on customers, services and sites, such as block, ONT serial or estate. Searchable, and filled in by imports." />
+        <SectionHeader icon={ListPlus} guide="customFields" title="Custom fields" subtitle="Your own details on customers, services and sites, such as block, ONT serial or estate. Searchable, and filled in by imports." />
         <Button size="sm" onClick={() => setDraft({ entity: "customer", label: "", type: "text", options: "", required: false, showInList: false })}>
           <Plus className="mr-1 h-4 w-4" /> Add field
         </Button>

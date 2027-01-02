@@ -26,7 +26,7 @@ export default function PrivacyPage() {
   return (
     <LegalLayout
       title="Privacy notice"
-      updated="1 January 2027"
+      updated="2 January 2027"
       toc={TOC}
       intro="How NetPort handles personal data: for the internet providers who use it, their staff, and the customers they serve."
       summary={
@@ -63,14 +63,14 @@ export default function PrivacyPage() {
           website, we decide how the data is used and this notice applies to us directly.
         </li>
       </ul>
-      <p>We register with the Office of the Data Protection Commissioner (ODPC) as the Act requires.</p>
+      {SITE.odpcCertificate && <p>We are registered with the Office of the Data Protection Commissioner (ODPC), certificate {SITE.odpcCertificate}.</p>}
 
       <h2 id="subscribers">2. If you are a customer of an ISP</h2>
       <p>
         If you reached this page from your internet provider's app, portal or Wi-Fi login page, your provider controls your data and its own privacy
         notice applies. For a copy of your data, a correction, or to close your account, contact your provider (in the app: <em>Account → Your data</em>,
         or <em>Support</em>). We help providers answer these requests. If your provider does not respond, you can write to us and we will pass your request
-        on, or complain to the ODPC.
+        on, or complain to the Office of the Data Protection Commissioner (ODPC).
       </p>
 
       <h2 id="data">3. What we collect</h2>
@@ -181,6 +181,8 @@ export default function PrivacyPage() {
         <li>NetPort staff can open an ISP's workspace only when the ISP grants time-limited support access, and every such access is logged.</li>
         <li>We monitor the service, and keep our software and dependencies up to date.</li>
       </ul>
+
+      <p>More about this on our <Link to={SITE.routes.security}>security page</Link>.</p>
 
       <h2 id="retention">9. How long we keep it</h2>
       <div className="mk-table"><table>

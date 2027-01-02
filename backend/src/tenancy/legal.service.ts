@@ -4,9 +4,11 @@ import { conflict, notFound } from '../common/errors';
 import { DatabaseService } from '../database/database.service';
 import { customers, tenantLegal } from '../database/schema';
 
-export interface LegalDocs {
-  terms: string;
-  privacy: string;
+/** The documents an ISP can publish. Terms and privacy came first; customers accept only the terms. */
+export const LEGAL_DOCS = ['terms', 'privacy', 'refunds', 'complaints', 'outageCredit'] as const;
+export type LegalDoc = (typeof LEGAL_DOCS)[number];
+
+export interface LegalDocs extends Record<LegalDoc, string> {
   version: number;
   requireAcceptance: boolean;
   publishedAt: string | null;
@@ -15,6 +17,9 @@ export interface LegalDocs {
 export interface LegalSummary {
   hasTerms: boolean;
   hasPrivacy: boolean;
+  hasRefunds: boolean;
+  hasComplaints: boolean;
+  hasOutageCredit: boolean;
   version: number;
   requireAcceptance: boolean;
 }
@@ -32,7 +37,10 @@ export function cleanLegalText(s: string | null | undefined): string | null {
   return t || null;
 }
 
-/** The ISP's own terms of service and privacy policy, and its subscribers' acceptance of them. */
+/** Ready drafts mark what only the ISP knows as "[fill in: …]". Such a text is not finished, so it is never published. */
+export const blanksIn = (text: string | null): number => text?.match(/\[fill in\b/gi)?.length ?? 0;
+
+/** The ISP's own terms of service and policies, and its subscribers' acceptance of them. */
 @Injectable()
 export class LegalService {
   constructor(private readonly db: DatabaseService) {}
@@ -42,6 +50,9 @@ export class LegalService {
     return {
       terms: l?.terms ?? '',
       privacy: l?.privacy ?? '',
+      refunds: l?.refunds ?? '',
+      complaints: l?.complaints ?? '',
+      outageCredit: l?.outageCredit ?? '',
       version: l?.version ?? 0,
       requireAcceptance: !!l?.requireAcceptance && (l.version ?? 0) > 0 && !!l.terms,
       publishedAt: l?.publishedAt?.toISOString() ?? null,
@@ -54,13 +65,16 @@ export class LegalService {
         .select({
           hasTerms: sql<boolean>`coalesce(length(${tenantLegal.terms}), 0) > 0`,
           hasPrivacy: sql<boolean>`coalesce(length(${tenantLegal.privacy}), 0) > 0`,
+          hasRefunds: sql<boolean>`coalesce(length(${tenantLegal.refunds}), 0) > 0`,
+          hasComplaints: sql<boolean>`coalesce(length(${tenantLegal.complaints}), 0) > 0`,
+          hasOutageCredit: sql<boolean>`coalesce(length(${tenantLegal.outageCredit}), 0) > 0`,
           version: tenantLegal.version,
           requireAcceptance: tenantLegal.requireAcceptance,
         })
         .from(tenantLegal)
         .where(eq(tenantLegal.tenantId, tenantId)),
     );
-    if (!l) return { hasTerms: false, hasPrivacy: false, version: 0, requireAcceptance: false };
+    if (!l) return { hasTerms: false, hasPrivacy: false, hasRefunds: false, hasComplaints: false, hasOutageCredit: false, version: 0, requireAcceptance: false };
     return { ...l, requireAcceptance: l.requireAcceptance && l.hasTerms && l.version > 0 };
   }
 
@@ -68,17 +82,20 @@ export class LegalService {
    * Save the documents. `publish` makes this the new version: when acceptance is required every
    * subscriber is asked again. Saving without publishing fixes typos without re-asking anyone.
    */
-  async update(tenantId: string, b: { terms?: string | null; privacy?: string | null; requireAcceptance?: boolean; publish?: boolean }): Promise<LegalDocs> {
+  async update(tenantId: string, b: Partial<Record<LegalDoc, string | null>> & { requireAcceptance?: boolean; publish?: boolean }): Promise<LegalDocs> {
     await this.db.withTenant(tenantId, async (tx) => {
       const [cur] = await tx.select().from(tenantLegal).where(eq(tenantLegal.tenantId, tenantId)).for('update');
-      const terms = b.terms !== undefined ? cleanLegalText(b.terms) : (cur?.terms ?? null);
-      const privacy = b.privacy !== undefined ? cleanLegalText(b.privacy) : (cur?.privacy ?? null);
+      const text = (d: LegalDoc) => (b[d] !== undefined ? cleanLegalText(b[d]) : (cur?.[d] ?? null));
+      const docs = { terms: text('terms'), privacy: text('privacy'), refunds: text('refunds'), complaints: text('complaints'), outageCredit: text('outageCredit') };
+      const blanks = LEGAL_DOCS.reduce((n, d) => n + blanksIn(docs[d]), 0);
+      if (blanks) throw conflict('LEGAL_BLANKS_LEFT', `${blanks === 1 ? 'One place still says' : `${blanks} places still say`} [fill in …]. Write your own details there first.`);
+      const { terms } = docs;
       const requireAcceptance = b.requireAcceptance ?? cur?.requireAcceptance ?? false;
       if (requireAcceptance && !terms) throw conflict('TERMS_EMPTY', 'Write your terms before asking customers to accept them');
       // The first save with text is version 1, so acceptance has something to point at.
-      const publish = !!b.publish || ((cur?.version ?? 0) === 0 && !!(terms || privacy));
+      const publish = !!b.publish || ((cur?.version ?? 0) === 0 && LEGAL_DOCS.some((d) => docs[d]));
       const version = (cur?.version ?? 0) + (publish ? 1 : 0);
-      const values = { terms, privacy, requireAcceptance, version, ...(publish ? { publishedAt: new Date() } : {}) };
+      const values = { ...docs, requireAcceptance, version, ...(publish ? { publishedAt: new Date() } : {}) };
       if (cur) await tx.update(tenantLegal).set(values).where(eq(tenantLegal.tenantId, tenantId));
       else await tx.insert(tenantLegal).values({ tenantId, ...values });
     });

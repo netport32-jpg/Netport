@@ -48,7 +48,7 @@ export function RemindersSection() {
     },
   });
 
-  const header = <SectionHeader icon={AlarmClock} title="Payment reminders" subtitle="When customers are reminded to pay, and when nothing is sent." />;
+  const header = <SectionHeader icon={AlarmClock} guide="reminders" title="Payment reminders" subtitle="When customers are reminded to pay, and when nothing is sent." />;
   if (error && !draft)
     return (
       <article className="space-y-3 rounded-xl border border-border bg-card p-6 shadow-xs">

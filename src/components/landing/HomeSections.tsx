@@ -166,7 +166,7 @@ function Customers() {
             <li>Report a problem and follow it until it's fixed</li>
             <li>Change the Wi‑Fi password themselves, on supported routers</li>
             <li>Buy hotspot time in English or Swahili, or with a voucher from a shop</li>
-            <li>Ask the support assistant in English, Swahili or Sheng; your team takes over when needed (Pro)</li>
+            <li>Ask the support assistant in English, Swahili or Sheng; your team takes over when needed. AI use costs extra</li>
           </ul>
           <p className="mt-8 max-w-xl border-t border-[#cfd5d9] pt-6 text-[#3a4149]">
             Already have a website? Copy a ready “get our app” button for {names.slice(0, 4).join(", ")} and {names.length - 4} other kinds of
@@ -199,7 +199,7 @@ function Customers() {
 const TROUBLE: { icon: LucideIcon; what: string; then: string }[] = [
   { icon: RouterIcon, what: "A router goes silent", then: "NetPort notices within about two minutes, sends the customers behind it one SMS, and can credit them for the lost time." },
   { icon: Receipt, what: "A customer types the wrong account number", then: "The payment waits in a short list until someone matches it. Nothing is lost, and the log shows who matched it." },
-  { icon: Server, what: "One NetPort hub goes down", then: "Every router is connected to two hubs and simply uses the other one." },
+  { icon: Server, what: "One NetPort hub goes down", then: "Customers who are online stay online, and NetPort's team is alerted. Your routers reconnect by themselves when the hub is back." },
   { icon: WifiOff, what: "NetPort can't be reached at all", then: "After about three minutes your routers let in the customers they know have paid, then go back to normal by themselves." },
   { icon: ShieldCheck, what: "Someone makes a large refund", then: "Above the limit you set, it waits for a second person to approve it. Who did what, and when, stays in the log." },
 ];
@@ -305,8 +305,8 @@ const FAQS = [
   ["Do you hold our money?", "No. Customers pay into your own Paybill, Till or Paystack account. NetPort only gets the confirmation, so it can switch the customer back on. We bill you separately, once a month."],
   ["Is there a contract?", "No. You pay month by month and can cancel at the end of any month. Your customers, payments and tickets can be downloaded as spreadsheets at any time."],
   ["Which routers work?", "MikroTik routers. On RouterOS 7 you paste one line. Older RouterOS 6 routers connect through an L2TP link instead: ask us before you rely on one. Customers' own Wi‑Fi routers can be managed too if they support it."],
-  ["Do customers have to install anything?", "No. Your portal works in any phone browser. They can add it to their home screen, or on Pro you can publish your own Android app."],
-  ["Can we use WhatsApp?", "Yes, on Pro. Your business needs a WhatsApp Business account approved by Meta; NetPort walks you through connecting it."],
+  ["Do customers have to install anything?", "No. Your portal works in any phone browser. They can add it to their home screen, or you can publish your own Android app. That is included."],
+  ["Can we use WhatsApp?", "Yes, it is included. Meta charges you for some messages. Your business needs a WhatsApp Business account approved by Meta; NetPort walks you through connecting it."],
   ["Where do my staff and customers sign in?", "Not here. Staff use the link in their invitation, and customers use your own portal address. This site is only for ISP owners."],
 ];
 

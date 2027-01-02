@@ -1,3 +1,4 @@
+import { RefundsLink } from "./RefundsLink";
 import { Link } from "react-router-dom";
 import { SITE } from "@/config/site";
 import { CUSTOM_FROM_CUSTOMERS, TRIAL, formatBps, formatKes } from "@/config/pricing";
@@ -76,7 +77,7 @@ export function PricingSection() {
             <Link className="mk-link" to={`${SITE.routes.terms}#fees`}>
               billing terms
             </Link>
-            .
+            . <RefundsLink className="mk-link" />
           </p>
         </div>
       </div>

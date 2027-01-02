@@ -57,7 +57,7 @@ function WarningsForm({ d }: { d: BalanceWarningSettings }) {
   const urgentOk = !two || (urgent.trim() !== "" && Number(urgent) > 0 && Number(urgent) < Number(low));
   return (
     <form id="warnings" className="scroll-mt-20 rounded-xl border border-border bg-card p-5 shadow-xs" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
-      <SectionHeader icon={BellRing} title="Warn us before messages stop" subtitle="Choose at which balance you are told, so you can top up in time." />
+      <SectionHeader icon={BellRing} guide="balance" title="Warn us before messages stop" subtitle="Choose at which balance you are told, so you can top up in time." />
       {!d.used && <p className="mt-3 rounded-lg bg-muted/50 px-3 py-2 text-sm">Your own SMS gateway sends everything, so there is no NetPort balance to warn you about. These settings start to count if you use the balance.</p>}
       <div className="mt-4 grid gap-4 sm:grid-cols-2">
         <div>

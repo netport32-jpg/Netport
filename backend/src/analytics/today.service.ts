@@ -54,7 +54,10 @@ export class TodayService {
                  and (a.collection_mode = 'stk_live' or a.c2b_registered_at is not null or a.type = 'paystack')) as paybill,
           exists(select 1 from nas_devices n where n.status = 'online' or n.last_seen_at is not null) as router,
           exists(select 1 from plans p where p.is_active and p.deleted_at is null) as package,
-          exists(select 1 from payments p where p.status = 'success') as payment`);
+          exists(select 1 from payments p where p.status = 'success') as payment,
+          exists(select 1 from tenant_branding b where b.logo_url is not null or b.logo_key is not null) as brand,
+          (exists(select 1 from tenant_message_balances m where m.balance_cents > 0) or exists(select 1 from tenant_sms_gateways g where g.is_active)) as sms,
+          (select count(*) > 1 from staff_users u where u.status = 'active') as team`);
       const setup = {
         paybillVerified: !!setupRow.paybill,
         routerConnected: !!setupRow.router,
@@ -62,8 +65,10 @@ export class TodayService {
         testPayment: !!setupRow.payment,
       };
       const goLive = Object.values(setup).every(Boolean);
+      // Good to have, but an ISP that works without them is live all the same.
+      const extras = { brandReady: !!setupRow.brand, smsReady: !!setupRow.sms, teamReady: !!setupRow.team };
 
-      const out: Record<string, unknown> = { timezone: tz, mode: goLive ? 'operate' : 'setup', setup, generatedAt: new Date().toISOString() };
+      const out: Record<string, unknown> = { timezone: tz, mode: goLive ? 'operate' : 'setup', setup: { ...setup, ...extras }, generatedAt: new Date().toISOString() };
 
       if (can('payments.view')) {
         const m = await one(sql`

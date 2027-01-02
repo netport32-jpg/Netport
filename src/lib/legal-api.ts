@@ -1,8 +1,7 @@
 import { api } from "@/lib/api";
+import type { LegalDocKey } from "@/lib/isp-policy-drafts";
 
-export interface LegalDocs {
-  terms: string;
-  privacy: string;
+export interface LegalDocs extends Record<LegalDocKey, string> {
   version: number;
   requireAcceptance: boolean;
   publishedAt: string | null;
@@ -23,7 +22,7 @@ export interface TermsStatus {
 export const legalApi = {
   publicGet: () => api.get<LegalDocs & { ispName: string }>("/public/legal"),
   adminGet: () => api.get<LegalDocs>("/tenant/legal"),
-  adminSave: (b: { terms: string; privacy: string; requireAcceptance: boolean; publish: boolean }) => api.put<LegalDocs>("/tenant/legal", b),
+  adminSave: (b: Record<LegalDocKey, string> & { requireAcceptance: boolean; publish: boolean }) => api.put<LegalDocs>("/tenant/legal", b),
   myStatus: () => api.get<TermsStatus>("/me/terms"),
   accept: (version: number) => api.post<TermsStatus>("/me/terms/accept", { version }),
 };

@@ -1,3 +1,4 @@
+import { GuideLink } from "@/components/admin/settings/SectionHeader";
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { BadgeCheck, Eye, IdCard } from "lucide-react";
@@ -54,9 +55,12 @@ export function CustomerKycCard({ customerId, kyc, canEdit }: { customerId: stri
   return (
     <section className="rounded-xl border border-border bg-card p-5">
       <div className="flex items-start justify-between gap-3">
-        <h2 className="flex items-center gap-2 font-semibold">
-          <IdCard className="h-4 w-4 text-primary" /> Identity (KYC)
-        </h2>
+        <div>
+          <h2 className="flex items-center gap-2 font-semibold">
+            <IdCard className="h-4 w-4 text-primary" /> Identity (KYC)
+          </h2>
+          <GuideLink guide="idChecks" about="Identity (KYC)" className="mt-1" />
+        </div>
         {canEdit && !editing && (
           <Button size="sm" variant="ghost" onClick={() => setEditing(true)}>
             {kyc ? "Change" : "Add ID"}

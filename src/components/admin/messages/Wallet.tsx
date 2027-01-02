@@ -1,3 +1,4 @@
+import { GuideLink } from "@/components/admin/settings/SectionHeader";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
@@ -152,6 +153,7 @@ export function WalletCard() {
   return (
     <div className="space-y-2">
       <WalletBar />
+      <GuideLink guide="balance" about="Message balance" className="mr-4" />
       {can("messages.view") && <Link to="/admin/messages" className="text-sm text-primary underline-offset-4 hover:underline">See sent messages and every charge</Link>}
     </div>
   );

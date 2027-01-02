@@ -156,6 +156,9 @@ const legalSchema = z
   .object({
     terms: z.string().max(60_000).nullable().optional(),
     privacy: z.string().max(60_000).nullable().optional(),
+    refunds: z.string().max(60_000).nullable().optional(),
+    complaints: z.string().max(60_000).nullable().optional(),
+    outageCredit: z.string().max(60_000).nullable().optional(),
     requireAcceptance: z.boolean().optional(),
     /** New version: subscribers are asked to accept again. */
     publish: z.boolean().optional(),
@@ -184,7 +187,7 @@ export class TenantController {
     return this.settings.publicProfile(t.id);
   }
 
-  /** The ISP's terms of service and privacy policy (plain text) for its public pages. */
+  /** The ISP's terms of service and policies (plain text) for its public pages. */
   @Public()
   @Get('public/legal')
   async publicLegal(@Req() req: Request) {

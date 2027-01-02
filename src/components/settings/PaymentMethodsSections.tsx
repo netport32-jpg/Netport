@@ -1,3 +1,4 @@
+import { GuideLink } from "@/components/admin/settings/SectionHeader";
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, CreditCard, ExternalLink, Eye, EyeOff, Loader2, Pencil, Plus, Trash2, Wallet } from "lucide-react";
@@ -99,6 +100,7 @@ export function WhatCustomersSee() {
   return (
     <article className="rounded-xl border border-border bg-card p-6 shadow-xs">
       <h2 className="flex items-center gap-2 text-lg font-semibold"><Eye className="h-5 w-5" aria-hidden /> What customers see</h2>
+      <GuideLink guide="shownMethods" about="What customers see" className="mb-1" />
       <p className="mb-4 text-sm text-muted-foreground">
         The same list shows in your app, on the page for new requests and when someone pays to reconnect. Hotspot pages use the M-Pesa prompt only.
       </p>
@@ -187,6 +189,7 @@ export function OnlineGatewaysSection() {
   return (
     <article className="rounded-xl border border-border bg-card p-6 shadow-xs">
       <h2 className="flex items-center gap-2 text-lg font-semibold"><CreditCard className="h-5 w-5" /> Online payments</h2>
+      <GuideLink guide="online" about="Online payments" className="mb-1" />
       <p className="mb-4 text-sm text-muted-foreground">
         Let customers pay by card, PayPal and more. Connect your own account with each provider: the money goes straight to you, and NetPort credits the customer as soon as the provider confirms the payment.
       </p>
@@ -361,6 +364,7 @@ export function OtherWaysToPaySection() {
         <h2 className="flex items-center gap-2 text-lg font-semibold"><Wallet className="h-5 w-5" /> Other ways to pay</h2>
         <Button size="sm" onClick={() => setEditing("new")}><Plus className="mr-1 h-4 w-4" /> Add a way to pay</Button>
       </div>
+      <GuideLink guide="offline" about="Other ways to pay" className="mb-1" />
       <p className="mb-4 text-sm text-muted-foreground">
         Airtel Money, T-Kash, bank paybills, PesaLink, Wise, Sendwave, WorldRemit, Western Union, USDT, cash at your office and more. Customers see these details, pay, then send you their transaction code to approve.
       </p>

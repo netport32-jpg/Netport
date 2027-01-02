@@ -133,9 +133,19 @@ Migration `0058_money_records.sql`. The database refuses these, also for the ser
 
 Correct a mistake with a new line. Exceptions: erasing a whole ISP (the erase job names it in `app.erase_isp`; logged as `isp.removed`), and undoing an import within a day for lines without a payment (logged). A person signed in as the database owner can change one line after `select set_config('app.records_unlock', 'why', true)` in the same transaction; write down why in the audit log.
 
+The activity log has one opening: `erase_old_activity(n)` (migration `0062_record_keeping.sql`). The database itself checks that the owner switched the rule on, that the line is older than 2 years and that its ISP has no open legal hold.
+
 **Emergency switch-off**: the two commands at the top of the migration file. It stays off, also after a release, until someone runs the two commands that switch it on.
 
 A payment, bill, credit or package also cannot point at a customer or payment of another ISP (`same_isp_links`).
+
+## How long records are kept
+
+`RetentionService` runs every day. Three rules are **off** until NetPort's owner switches them on under Policies & records, where each shows how much it would remove: closed tickets after 3 years, the record of sent messages after 2 years, the activity log after 2 years. Money tables are never in a rule (`MONEY_TABLES`, tested).
+
+A **legal hold** (`legal_holds`) stops every erasing job: for one customer (set by the ISP, permission `settings.manage`) or a whole ISP (set by NetPort's owner). Every new job that deletes or empties records must use `notHeld()` from `src/common/legal-hold.ts`. An ISP is never erased while it or one of its customers has an open hold.
+
+`TENANT_ERASURE_ENABLED` stays off until the owner decides otherwise.
 
 ## HTTP hardening
 

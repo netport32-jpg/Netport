@@ -23,7 +23,7 @@ export function MissedPaymentsSettings() {
   if (!q.error && !q.data?.length) return null;
   return (
     <article id="missed-payments" className="scroll-mt-24 space-y-4 rounded-xl border border-border bg-card p-6 shadow-xs">
-      <SectionHeader icon={SearchCheck} title="Find missed payments" subtitle="NetPort asks M-Pesa every 15 minutes for payments it was not told about, and adds them." />
+      <SectionHeader icon={SearchCheck} guide="missed" title="Find missed payments" subtitle="NetPort asks M-Pesa every 15 minutes for payments it was not told about, and adds them." />
       <p className="text-sm text-muted-foreground">
         <span className="font-medium text-foreground">This needs Safaricom's approval.</span> Write to apisupport@safaricom.co.ke and ask for "Pull Transactions" for your Paybill or Till, then switch it on here. Until then, import your statement on the Payments page.
       </p>

@@ -1,3 +1,4 @@
+import { CustomerHoldCard } from "@/components/admin/customers/CustomerHoldCard";
 import { useState } from "react";
 import { useParams, Link, useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -558,6 +559,7 @@ export default function AdminCustomerDetailPage() {
         canRequest={canAny(["customers.edit", "tickets.respond", "jobs.manage", "jobs.work", "network.manage"])}
       />
       <CustomerKycCard customerId={customer.id} kyc={customer.kyc} canEdit={canEdit} />
+      {can("settings.manage") && <CustomerHoldCard customerId={customer.id} />}
       <MarketingConsentCard customerId={customer.id} canEdit={canEdit} />
       <CustomerFieldsCard customerId={customer.id} values={customer.customFields ?? {}} externalRef={customer.externalRef} sourceSystem={customer.sourceSystem} canEdit={canEdit} />
 

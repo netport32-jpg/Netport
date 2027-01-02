@@ -1,6 +1,6 @@
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import {
-  LayoutDashboard, Building2, Receipt, Package, Activity, LogOut, Crown, BookOpen, ShieldAlert, Fingerprint, MessageSquare, Landmark, Bot, HeartPulse, RadioTower, Users, Lightbulb, TrendingUp,
+  LayoutDashboard, Building2, Receipt, Package, Activity, LogOut, Crown, BookOpen, Scale, ShieldAlert, Fingerprint, MessageSquare, Landmark, Bot, HeartPulse, RadioTower, Users, Lightbulb, TrendingUp,
 } from "lucide-react";
 import {
   Sidebar, SidebarContent, SidebarGroup, SidebarGroupContent,
@@ -49,6 +49,7 @@ const GROUPS: { label: string; items: Item[] }[] = [
     items: [
       { to: "/platform/status", label: "Status page", icon: RadioTower },
       { to: "/platform/docs", label: "Docs", icon: BookOpen },
+      { to: "/platform/records", label: "Policies & records", icon: Scale },
     ],
   },
   {

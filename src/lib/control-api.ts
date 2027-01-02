@@ -5,7 +5,7 @@ import type { UUID } from "./types";
 export interface TodayData {
   timezone: string;
   mode: "setup" | "operate";
-  setup: { paybillVerified: boolean; routerConnected: boolean; packageReady: boolean; testPayment: boolean };
+  setup: { paybillVerified: boolean; routerConnected: boolean; packageReady: boolean; testPayment: boolean; brandReady?: boolean; smsReady?: boolean; teamReady?: boolean };
   generatedAt: string;
   money?: {
     today: number;

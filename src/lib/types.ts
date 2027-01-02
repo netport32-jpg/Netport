@@ -131,6 +131,9 @@ export interface Branding {
 export interface LegalSummary {
   hasTerms: boolean;
   hasPrivacy: boolean;
+  hasRefunds?: boolean;
+  hasComplaints?: boolean;
+  hasOutageCredit?: boolean;
   version: number;
   requireAcceptance: boolean;
 }

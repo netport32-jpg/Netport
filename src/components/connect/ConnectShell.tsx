@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { LEGAL_DOC_LIST } from "@/lib/isp-policy-drafts";
 import { Phone } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -21,7 +22,7 @@ export function ConnectShell({ children }: { children: ReactNode }) {
       </header>
       <main className="mx-auto w-full max-w-lg flex-1 space-y-6 px-4 py-6">{children}</main>
       <footer className="mx-auto w-full max-w-lg space-y-3 px-4 pb-8 pt-2 text-center text-sm text-muted-foreground">
-        <LegalLinks className="flex justify-center gap-6" />
+        <LegalLinks className="flex flex-wrap justify-center gap-x-6" />
         <PoweredByNetPort />
       </footer>
     </div>
@@ -31,12 +32,12 @@ export function ConnectShell({ children }: { children: ReactNode }) {
 /** Only the documents the ISP has published. New tab, so a half-filled form is kept. */
 export function LegalLinks({ className }: { className?: string }) {
   const { legal } = useIsp();
-  if (!legal?.hasPrivacy && !legal?.hasTerms) return null;
+  const docs = LEGAL_DOC_LIST.filter((d) => legal?.[d.has]);
+  if (!docs.length) return null;
   const cls = "inline-flex min-h-11 items-center underline underline-offset-2 hover:text-foreground";
   return (
     <p className={className}>
-      {legal.hasPrivacy && <a className={cls} href={`/privacy${tenantQuery()}`} target="_blank" rel="noreferrer">Privacy</a>}
-      {legal.hasTerms && <a className={cls} href={`/terms${tenantQuery()}`} target="_blank" rel="noreferrer">Terms</a>}
+      {docs.map((d) => <a key={d.key} className={cls} href={`${d.path}${tenantQuery()}`} target="_blank" rel="noreferrer">{d.link}</a>)}
     </p>
   );
 }

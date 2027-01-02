@@ -8,7 +8,7 @@ timestamps are `timestamptz` (displayed in Africa/Nairobi). "RLS" = row-level se
 (policy: `tenant_id >= app_rls_lo() AND tenant_id <= app_rls_hi()`, which Postgres can answer from a
 tenant index; tables where `tenant_id` may be NULL use `app_rls_bypass() OR tenant_id = app_current_tenant()`).
 
-Tables: 142. RLS-protected: 133.
+Tables: 156. RLS-protected: 147.
 
 ## Tables
 
@@ -437,6 +437,7 @@ Tables: 142. RLS-protected: 133.
 | `sms_status` | text |  | `'not_requested'::text` |
 | `sms_error` | text | yes |  |
 | `template_id` | uuid | yes |  |
+| `kind` | text | yes |  |
 
 - FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
 - Index: `INDEX broadcasts_tenant_idx (tenant_id, created_at)`
@@ -692,6 +693,8 @@ Tables: 142. RLS-protected: 133.
 | `created_by_id` | uuid | yes |  |
 | `created_at` | timestamp with time zone |  | `now()` |
 | `decision_id` | uuid | yes |  |
+| `approval_id` | uuid | yes |  |
+| `request_key` | uuid | yes |  |
 
 - FK: `FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE CASCADE`
 - FK: `FOREIGN KEY (decision_id) REFERENCES payment_decisions(id)`
@@ -699,12 +702,15 @@ Tables: 142. RLS-protected: 133.
 - FK: `FOREIGN KEY (payment_id) REFERENCES payments(id)`
 - FK: `FOREIGN KEY (reversal_id) REFERENCES reversal_requests(id)`
 - FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
+- Index: `UNIQUE INDEX customer_credits_approval_uq (approval_id) WHERE (approval_id IS NOT NULL)`
 - Index: `INDEX customer_credits_customer_idx (customer_id)`
 - Index: `UNIQUE INDEX customer_credits_decision_uq (decision_id, customer_id) WHERE (decision_id IS NOT NULL)`
+- Index: `INDEX customer_credits_given_idx (created_by_id, created_at) WHERE (request_key IS NOT NULL)`
 - Index: `INDEX customer_credits_invoice_id_fk_idx (invoice_id)`
 - Index: `UNIQUE INDEX customer_credits_invoice_uq (invoice_id) WHERE (kind = 'invoice_settlement'::text)`
 - Index: `INDEX customer_credits_payment_id_fk_idx (payment_id)`
 - Index: `UNIQUE INDEX customer_credits_payment_uq (payment_id) WHERE (kind = 'payment'::text)`
+- Index: `UNIQUE INDEX customer_credits_request_uq (tenant_id, request_key) WHERE (request_key IS NOT NULL)`
 - Index: `UNIQUE INDEX customer_credits_reversal_uq (reversal_id) WHERE (kind = 'reversal'::text)`
 
 ### `customer_plan_overrides` (RLS)
@@ -832,6 +838,53 @@ Tables: 142. RLS-protected: 133.
 - Index: `UNIQUE INDEX email_suppressions_address_uq (address_hash, COALESCE(tenant_id, '00000000-0000-0000-0000-000000000000'::uuid))`
 - Index: `INDEX email_suppressions_tenant_id_fk_idx (tenant_id)`
 
+### `equipment_collection_events` (RLS)
+
+| Column | Type | Null | Default |
+| --- | --- | --- | --- |
+| `id` | uuid |  | `gen_random_uuid()` |
+| `tenant_id` | uuid |  |  |
+| `collection_id` | uuid |  |  |
+| `type` | text |  |  |
+| `actor_id` | uuid | yes |  |
+| `note` | text | yes |  |
+| `data` | jsonb | yes |  |
+| `created_at` | timestamp with time zone |  | `now()` |
+
+- FK: `FOREIGN KEY (collection_id) REFERENCES equipment_collections(id) ON DELETE CASCADE`
+- FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
+- Index: `INDEX equipment_collection_events_line_idx (collection_id, created_at)`
+- Index: `INDEX equipment_collection_events_tenant_idx (tenant_id)`
+
+### `equipment_collections` (RLS)
+
+| Column | Type | Null | Default |
+| --- | --- | --- | --- |
+| `id` | uuid |  | `gen_random_uuid()` |
+| `tenant_id` | uuid |  |  |
+| `equipment_id` | uuid | yes |  |
+| `customer_id` | uuid | yes |  |
+| `status` | text |  | `'waiting'::text` |
+| `left_reason` | text |  |  |
+| `left_at` | timestamp with time zone |  |  |
+| `kind` | text |  |  |
+| `model` | text |  |  |
+| `serial` | text | yes |  |
+| `job_id` | uuid | yes |  |
+| `resolved_at` | timestamp with time zone | yes |  |
+| `created_at` | timestamp with time zone |  | `now()` |
+| `updated_at` | timestamp with time zone |  | `now()` |
+
+- FK: `FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE SET NULL`
+- FK: `FOREIGN KEY (equipment_id) REFERENCES equipment_items(id) ON DELETE SET NULL`
+- FK: `FOREIGN KEY (job_id) REFERENCES jobs(id) ON DELETE SET NULL`
+- FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
+- Index: `INDEX equipment_collections_customer_id_fk_idx (customer_id)`
+- Index: `INDEX equipment_collections_equipment_id_fk_idx (equipment_id)`
+- Index: `INDEX equipment_collections_job_id_fk_idx (job_id)`
+- Index: `UNIQUE INDEX equipment_collections_open_uq (equipment_id) WHERE (status = 'waiting'::text)`
+- Index: `INDEX equipment_collections_tenant_idx (tenant_id, status, left_at)`
+
 ### `equipment_items` (RLS)
 
 | Column | Type | Null | Default |
@@ -881,6 +934,27 @@ Tables: 142. RLS-protected: 133.
 - FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
 - Index: `INDEX expenses_created_by_idx (created_by_id) WHERE (created_by_id IS NOT NULL)`
 - Index: `INDEX expenses_tenant_date_idx (tenant_id, spent_on DESC)`
+
+### `external_identities` (RLS)
+
+| Column | Type | Null | Default |
+| --- | --- | --- | --- |
+| `id` | uuid |  | `gen_random_uuid()` |
+| `tenant_id` | uuid |  |  |
+| `account_type` | text |  |  |
+| `account_id` | uuid |  |  |
+| `provider` | text |  |  |
+| `subject` | text |  |  |
+| `email` | text |  |  |
+| `email_verified` | boolean |  |  |
+| `connected_at` | timestamp with time zone |  | `now()` |
+| `last_used_at` | timestamp with time zone | yes |  |
+
+- FK: `FOREIGN KEY (account_id) REFERENCES staff_users(id) ON DELETE CASCADE`
+- FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
+- Index: `UNIQUE INDEX external_identities_account_uq (account_id, provider)`
+- Index: `UNIQUE INDEX external_identities_subject_uq (provider, subject, tenant_id)`
+- Index: `INDEX external_identities_tenant_id_fk_idx (tenant_id)`
 
 ### `feedback_requests` (RLS)
 
@@ -937,6 +1011,43 @@ Tables: 142. RLS-protected: 133.
 - Index: `INDEX feedback_responses_staff_customer_idx (staff_id, customer_id) WHERE counted`
 - Index: `INDEX feedback_responses_staff_idx (tenant_id, staff_id, created_at)`
 - Index: `INDEX feedback_responses_tenant_idx (tenant_id, created_at)`
+
+### `google_sign_ins` (RLS)
+
+| Column | Type | Null | Default |
+| --- | --- | --- | --- |
+| `id` | uuid |  | `gen_random_uuid()` |
+| `purpose` | text |  |  |
+| `origin` | text |  |  |
+| `only_workspace_id` | uuid | yes |  |
+| `account_id` | uuid | yes |  |
+| `invite_id` | uuid | yes |  |
+| `page_hash` | text |  |  |
+| `ticket_hash` | text |  |  |
+| `browser_hash` | text | yes |  |
+| `state_hash` | text | yes |  |
+| `nonce` | text | yes |  |
+| `pkce_enc` | text | yes |  |
+| `code_hash` | text | yes |  |
+| `subject` | text | yes |  |
+| `email` | text | yes |  |
+| `email_verified` | boolean | yes |  |
+| `opened_at` | timestamp with time zone | yes |  |
+| `returned_at` | timestamp with time zone | yes |  |
+| `finished_at` | timestamp with time zone | yes |  |
+| `expires_at` | timestamp with time zone |  |  |
+| `created_at` | timestamp with time zone |  | `now()` |
+
+- FK: `FOREIGN KEY (account_id) REFERENCES staff_users(id) ON DELETE CASCADE`
+- FK: `FOREIGN KEY (invite_id) REFERENCES invites(id) ON DELETE CASCADE`
+- FK: `FOREIGN KEY (only_workspace_id) REFERENCES tenants(id) ON DELETE CASCADE`
+- Index: `INDEX google_sign_ins_account_id_fk_idx (account_id)`
+- Index: `UNIQUE INDEX google_sign_ins_code_uq (code_hash)`
+- Index: `INDEX google_sign_ins_expires_idx (expires_at)`
+- Index: `INDEX google_sign_ins_invite_id_fk_idx (invite_id)`
+- Index: `INDEX google_sign_ins_only_workspace_id_fk_idx (only_workspace_id)`
+- Index: `UNIQUE INDEX google_sign_ins_state_uq (state_hash)`
+- Index: `UNIQUE INDEX google_sign_ins_ticket_uq (ticket_hash)`
 
 ### `import_mappings` (RLS)
 
@@ -1002,6 +1113,9 @@ Tables: 142. RLS-protected: 133.
 | `service_account_id` | uuid | yes |  |
 | `nas_id` | uuid | yes |  |
 | `added_at` | timestamp with time zone |  | `now()` |
+| `told_at` | timestamp with time zone | yes |  |
+| `told_sms` | boolean |  | `false` |
+| `restored_at` | timestamp with time zone | yes |  |
 
 - FK: `FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE CASCADE`
 - FK: `FOREIGN KEY (incident_id) REFERENCES incidents(id) ON DELETE CASCADE`
@@ -1067,6 +1181,7 @@ Tables: 142. RLS-protected: 133.
 | `created_by_id` | uuid | yes |  |
 | `created_at` | timestamp with time zone |  | `now()` |
 | `updated_at` | timestamp with time zone |  | `now()` |
+| `notified_eta` | timestamp with time zone | yes |  |
 
 - FK: `FOREIGN KEY (site_id) REFERENCES sites(id) ON DELETE SET NULL`
 - FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
@@ -1156,6 +1271,29 @@ Tables: 142. RLS-protected: 133.
 - FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
 - Index: `INDEX ip_pools_tenant_idx (tenant_id)`
 
+### `isp_closing_requests` (RLS)
+
+| Column | Type | Null | Default |
+| --- | --- | --- | --- |
+| `id` | uuid |  | `gen_random_uuid()` |
+| `tenant_id` | uuid |  |  |
+| `status` | text |  | `'waiting'::text` |
+| `reason` | text | yes |  |
+| `requested_by_id` | uuid | yes |  |
+| `requested_by_name` | text |  |  |
+| `closes_at` | timestamp with time zone |  |  |
+| `export_until` | timestamp with time zone |  |  |
+| `ended_at` | timestamp with time zone | yes |  |
+| `ended_by_name` | text | yes |  |
+| `ended_note` | text | yes |  |
+| `created_at` | timestamp with time zone |  | `now()` |
+
+- FK: `FOREIGN KEY (requested_by_id) REFERENCES staff_users(id) ON DELETE SET NULL`
+- FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
+- Index: `INDEX isp_closing_requests_due_idx (closes_at) WHERE (status = 'waiting'::text)`
+- Index: `UNIQUE INDEX isp_closing_requests_one_uq (tenant_id) WHERE (status = ANY (ARRAY['waiting'::text, 'closed'::text]))`
+- Index: `INDEX isp_closing_requests_requested_by_id_fk_idx (requested_by_id)`
+
 ### `job_events` (RLS)
 
 | Column | Type | Null | Default |
@@ -1213,6 +1351,15 @@ Tables: 142. RLS-protected: 133.
 | `created_by_id` | uuid | yes |  |
 | `created_at` | timestamp with time zone |  | `now()` |
 | `updated_at` | timestamp with time zone |  | `now()` |
+| `missed_at` | timestamp with time zone | yes |  |
+| `missed_reason` | text | yes |  |
+| `missed_count` | integer |  | `0` |
+| `asked_start` | timestamp with time zone | yes |  |
+| `asked_end` | timestamp with time zone | yes |  |
+| `asked_note` | text | yes |  |
+| `asked_at` | timestamp with time zone | yes |  |
+| `asked_status` | text | yes |  |
+| `asked_reply` | text | yes |  |
 
 - FK: `FOREIGN KEY (assignee_id) REFERENCES staff_users(id) ON DELETE SET NULL`
 - FK: `FOREIGN KEY (created_by_id) REFERENCES staff_users(id) ON DELETE SET NULL`
@@ -1222,6 +1369,7 @@ Tables: 142. RLS-protected: 133.
 - FK: `FOREIGN KEY (site_id) REFERENCES sites(id) ON DELETE SET NULL`
 - FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
 - FK: `FOREIGN KEY (ticket_id) REFERENCES tickets(id) ON DELETE SET NULL`
+- Index: `INDEX jobs_asked_idx (tenant_id) WHERE (asked_status = 'waiting'::text)`
 - Index: `INDEX jobs_assignee_done_idx (tenant_id, completed_at) WHERE ((status = 'done'::text) AND (assignee_id IS NOT NULL))`
 - Index: `INDEX jobs_assignee_idx (tenant_id, assignee_id, status)`
 - Index: `INDEX jobs_customer_id_fk_idx (customer_id)`
@@ -1230,6 +1378,7 @@ Tables: 142. RLS-protected: 133.
 - Index: `UNIQUE INDEX jobs_incident_task_uq (incident_id) WHERE ((type = 'incident'::text) AND (status <> 'cancelled'::text))`
 - Index: `INDEX jobs_nas_id_fk_idx (nas_id)`
 - Index: `UNIQUE INDEX jobs_number_uq (tenant_id, number)`
+- Index: `INDEX jobs_start_idx (tenant_id, scheduled_start) WHERE (scheduled_start IS NOT NULL)`
 - Index: `INDEX jobs_status_idx (tenant_id, status, scheduled_start)`
 - Index: `INDEX jobs_ticket_id_fk_idx (ticket_id)`
 
@@ -1257,6 +1406,27 @@ Tables: 142. RLS-protected: 133.
 - Index: `INDEX legacy_payments_customer_idx (tenant_id, customer_id, paid_at)`
 - Index: `INDEX legacy_payments_import_run_id_fk_idx (import_run_id)`
 - Index: `UNIQUE INDEX legacy_payments_ref_uq (tenant_id, source_system, external_ref) WHERE (external_ref IS NOT NULL)`
+
+### `legal_holds` (RLS)
+
+| Column | Type | Null | Default |
+| --- | --- | --- | --- |
+| `id` | uuid |  | `gen_random_uuid()` |
+| `tenant_id` | uuid |  |  |
+| `customer_id` | uuid | yes |  |
+| `reason` | text |  |  |
+| `placed_by_name` | text |  |  |
+| `created_at` | timestamp with time zone |  | `now()` |
+| `released_at` | timestamp with time zone | yes |  |
+| `released_by_name` | text | yes |  |
+| `release_note` | text | yes |  |
+
+- FK: `FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE CASCADE`
+- FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
+- Index: `INDEX legal_holds_customer_id_fk_idx (customer_id)`
+- Index: `UNIQUE INDEX legal_holds_customer_uq (customer_id) WHERE ((released_at IS NULL) AND (customer_id IS NOT NULL))`
+- Index: `UNIQUE INDEX legal_holds_isp_uq (tenant_id) WHERE ((released_at IS NULL) AND (customer_id IS NULL))`
+- Index: `INDEX legal_holds_tenant_idx (tenant_id)`
 
 ### `map_nodes` (RLS)
 
@@ -1345,12 +1515,31 @@ Tables: 142. RLS-protected: 133.
 | `dlr_status` | text | yes |  |
 | `dlr_at` | timestamp with time zone | yes |  |
 | `cost_kes` | double precision | yes |  |
+| `customer_id` | uuid | yes |  |
+| `body_enc` | text | yes |  |
+| `body_hidden` | boolean |  | `false` |
+| `charged_cents` | integer | yes |  |
+| `resend_of_id` | uuid | yes |  |
+| `resent_at` | timestamp with time zone | yes |  |
+| `platform_gateway_id` | uuid | yes |  |
+| `check_at` | timestamp with time zone | yes |  |
+| `checks` | integer |  | `0` |
 
+- FK: `FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE SET NULL`
 - FK: `FOREIGN KEY (gateway_id) REFERENCES tenant_sms_gateways(id) ON DELETE SET NULL`
 - FK: `FOREIGN KEY (ledger_id) REFERENCES tenant_message_ledger(id) ON DELETE SET NULL`
+- FK: `FOREIGN KEY (platform_gateway_id) REFERENCES platform_sms_gateways(id) ON DELETE SET NULL`
+- FK: `FOREIGN KEY (resend_of_id) REFERENCES message_delivery_logs(id) ON DELETE SET NULL`
 - FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
+- Index: `INDEX message_delivery_logs_body_idx (created_at) WHERE (body_enc IS NOT NULL)`
+- Index: `INDEX message_delivery_logs_check_idx (check_at) WHERE (check_at IS NOT NULL)`
+- Index: `INDEX message_delivery_logs_customer_id_fk_idx (customer_id)`
 - Index: `UNIQUE INDEX message_delivery_logs_gateway_msg_uq (gateway_id, provider_message_id) WHERE ((provider_message_id IS NOT NULL) AND (gateway_id IS NOT NULL))`
+- Index: `INDEX message_delivery_logs_key_idx (tenant_id, message_key, created_at) WHERE (message_key IS NOT NULL)`
+- Index: `INDEX message_delivery_logs_ledger_id_fk_idx (ledger_id)`
+- Index: `INDEX message_delivery_logs_platform_gateway_id_fk_idx (platform_gateway_id)`
 - Index: `UNIQUE INDEX message_delivery_logs_provider_uq (provider, provider_message_id) WHERE ((provider_message_id IS NOT NULL) AND (gateway_id IS NULL))`
+- Index: `INDEX message_delivery_logs_resend_of_id_fk_idx (resend_of_id)`
 - Index: `UNIQUE INDEX message_delivery_logs_sent_key_uq (tenant_id, message_key) WHERE ((message_key IS NOT NULL) AND (status = 'sent'::text))`
 - Index: `INDEX message_delivery_logs_status_idx (tenant_id, status)`
 - Index: `INDEX message_delivery_logs_tenant_idx (tenant_id, created_at)`
@@ -1412,6 +1601,30 @@ Tables: 142. RLS-protected: 133.
 
 - FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
 - Index: `INDEX mfa_recovery_principal_idx (principal_type, principal_id)`
+
+### `missed_payment_checks` (RLS)
+
+| Column | Type | Null | Default |
+| --- | --- | --- | --- |
+| `account_id` | uuid |  |  |
+| `tenant_id` | uuid |  |  |
+| `enabled` | boolean |  | `false` |
+| `nominated_number` | text | yes |  |
+| `registered_at` | timestamp with time zone | yes |  |
+| `last_checked_at` | timestamp with time zone | yes |  |
+| `covered_until` | timestamp with time zone | yes |  |
+| `last_error` | text | yes |  |
+| `last_recovered_at` | timestamp with time zone | yes |  |
+| `recovered_count` | integer |  | `0` |
+| `gap_from` | timestamp with time zone | yes |  |
+| `gap_to` | timestamp with time zone | yes |  |
+| `created_at` | timestamp with time zone |  | `now()` |
+| `updated_at` | timestamp with time zone |  | `now()` |
+
+- FK: `FOREIGN KEY (account_id) REFERENCES tenant_collection_accounts(id) ON DELETE CASCADE`
+- FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
+- Index: `INDEX missed_payment_checks_due_idx (last_checked_at) WHERE enabled`
+- Index: `INDEX missed_payment_checks_tenant_id_fk_idx (tenant_id)`
 
 ### `mpesa_callbacks` (RLS)
 
@@ -1506,6 +1719,24 @@ Tables: 142. RLS-protected: 133.
 - Index: `INDEX notifications_customer_idx (customer_id, created_at)`
 - Index: `UNIQUE INDEX notifications_dedupe_uq (tenant_id, dedupe_key)`
 - Index: `INDEX notifications_push_due_idx (created_at) WHERE (pushed_at IS NULL)`
+
+### `offer_sends` (RLS)
+
+| Column | Type | Null | Default |
+| --- | --- | --- | --- |
+| `id` | uuid |  | `gen_random_uuid()` |
+| `tenant_id` | uuid |  |  |
+| `customer_id` | uuid |  |  |
+| `day` | date |  |  |
+| `source` | text |  |  |
+| `source_id` | uuid |  |  |
+| `created_at` | timestamp with time zone |  | `now()` |
+
+- FK: `FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE CASCADE`
+- FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
+- Index: `INDEX offer_sends_customer_id_fk_idx (customer_id)`
+- Index: `UNIQUE INDEX offer_sends_day_uq (tenant_id, customer_id, day)`
+- Index: `INDEX offer_sends_tenant_day_idx (tenant_id, day)`
 
 ### `offline_pay_methods` (RLS)
 
@@ -1840,6 +2071,7 @@ Tables: 142. RLS-protected: 133.
 | `raw` | jsonb | yes |  |
 | `created_at` | timestamp with time zone |  | `now()` |
 | `updated_at` | timestamp with time zone |  | `now()` |
+| `credit_cents` | bigint | yes |  |
 
 - FK: `FOREIGN KEY (invoice_id) REFERENCES platform_invoices(id) ON DELETE SET NULL`
 - FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
@@ -1937,6 +2169,11 @@ Tables: 142. RLS-protected: 133.
 | `last_error_at` | timestamp with time zone | yes |  |
 | `created_at` | timestamp with time zone |  | `now()` |
 | `updated_at` | timestamp with time zone |  | `now()` |
+| `stock_sms` | double precision | yes |  |
+| `stock_checked_at` | timestamp with time zone | yes |  |
+| `stock_error` | text | yes |  |
+| `stock_low_sms` | integer | yes |  |
+| `stock_failing_since` | timestamp with time zone | yes |  |
 
 ### `platform_status_posts`
 
@@ -1975,6 +2212,20 @@ Tables: 142. RLS-protected: 133.
 | `role` | text |  | `'owner'::text` |
 
 - Index: `UNIQUE INDEX platform_users_email_uq (lower(email))`
+
+### `policy_notices` (RLS)
+
+| Column | Type | Null | Default |
+| --- | --- | --- | --- |
+| `id` | uuid |  | `gen_random_uuid()` |
+| `document` | text |  |  |
+| `applies_on` | date |  |  |
+| `summary` | text |  |  |
+| `sent_to` | integer |  | `0` |
+| `sent_by_name` | text |  |  |
+| `created_at` | timestamp with time zone |  | `now()` |
+
+- Index: `UNIQUE INDEX policy_notices_once_uq (document, applies_on)`
 
 ### `portal_sessions` (RLS)
 
@@ -2093,6 +2344,15 @@ Tables: 142. RLS-protected: 133.
 - Index: `INDEX radius_sessions_updated_idx (tenant_id, updated_at)`
 - Index: `INDEX radius_sessions_voucher_idx (tenant_id, voucher_id) WHERE (voucher_id IS NOT NULL)`
 
+### `record_rules` (RLS)
+
+| Column | Type | Null | Default |
+| --- | --- | --- | --- |
+| `key` | text |  |  |
+| `enabled` | boolean |  | `false` |
+| `changed_by_name` | text |  |  |
+| `changed_at` | timestamp with time zone |  | `now()` |
+
 ### `referral_programs` (RLS)
 
 | Column | Type | Null | Default |
@@ -2131,14 +2391,22 @@ Tables: 142. RLS-protected: 133.
 | `created_at` | timestamp with time zone |  | `now()` |
 | `given_at` | timestamp with time zone | yes |  |
 | `credit_id` | uuid | yes |  |
+| `give_after` | timestamp with time zone | yes |  |
+| `taken_back_at` | timestamp with time zone | yes |  |
+| `taken_back_reason` | text | yes |  |
+| `taken_back_credit_id` | uuid | yes |  |
+| `recover_cents` | bigint |  | `0` |
 
 - FK: `FOREIGN KEY (credit_id) REFERENCES customer_credits(id) ON DELETE SET NULL`
 - FK: `FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE CASCADE`
 - FK: `FOREIGN KEY (referral_id) REFERENCES referrals(id) ON DELETE CASCADE`
+- FK: `FOREIGN KEY (taken_back_credit_id) REFERENCES customer_credits(id) ON DELETE SET NULL`
 - FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
 - Index: `INDEX referral_rewards_credit_id_fk_idx (credit_id)`
 - Index: `INDEX referral_rewards_customer_id_fk_idx (customer_id)`
+- Index: `INDEX referral_rewards_due_idx (give_after) WHERE ((given_at IS NULL) AND (taken_back_at IS NULL) AND (give_after IS NOT NULL))`
 - Index: `UNIQUE INDEX referral_rewards_referral_uq (referral_id)`
+- Index: `INDEX referral_rewards_taken_back_credit_id_fk_idx (taken_back_credit_id)`
 
 ### `referrals` (RLS)
 
@@ -2660,11 +2928,26 @@ Tables: 142. RLS-protected: 133.
 | `step_up_failures` | integer |  | `0` |
 | `auth_methods` | text[] |  | `'{}'::text[]` |
 | `support_grant_id` | uuid | yes |  |
+| `signed_in_at` | timestamp with time zone |  | `now()` |
+| `last_activity_at` | timestamp with time zone | yes |  |
 
 - FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
 - Index: `INDEX sessions_family_idx (family_id)`
 - Index: `INDEX sessions_principal_idx (principal_type, principal_id)`
 - Index: `UNIQUE INDEX sessions_token_uq (token_hash)`
+
+### `sign_in_guesses` (RLS)
+
+| Column | Type | Null | Default |
+| --- | --- | --- | --- |
+| `id` | uuid |  | `gen_random_uuid()` |
+| `account_hash` | text |  |  |
+| `address` | text |  |  |
+| `tries` | integer |  | `1` |
+| `started_at` | timestamp with time zone |  | `now()` |
+
+- Index: `INDEX sign_in_guesses_started_idx (started_at)`
+- Index: `UNIQUE INDEX sign_in_guesses_uq (account_hash, address)`
 
 ### `sites` (RLS)
 
@@ -2787,6 +3070,71 @@ Tables: 142. RLS-protected: 133.
 - Index: `UNIQUE INDEX staff_users_number_uq (tenant_id, staff_number)`
 - Index: `UNIQUE INDEX staff_users_review_code_uq (tenant_id, review_code)`
 - Index: `UNIQUE INDEX staff_users_tenant_email_uq (tenant_id, lower(email))`
+
+### `statement_import_lines` (RLS)
+
+| Column | Type | Null | Default |
+| --- | --- | --- | --- |
+| `id` | uuid |  | `gen_random_uuid()` |
+| `tenant_id` | uuid |  |  |
+| `import_id` | uuid |  |  |
+| `line` | integer |  |  |
+| `code` | text | yes |  |
+| `amount_cents` | bigint | yes |  |
+| `paid_at` | timestamp with time zone | yes |  |
+| `account_ref` | text | yes |  |
+| `outcome` | text |  |  |
+| `message` | text | yes |  |
+| `payment_id` | uuid | yes |  |
+| `created_payment` | boolean |  | `false` |
+| `credited_payment` | boolean |  | `false` |
+| `undo_result` | text | yes |  |
+| `undo_message` | text | yes |  |
+| `created_at` | timestamp with time zone |  | `now()` |
+
+- FK: `FOREIGN KEY (import_id) REFERENCES statement_imports(id) ON DELETE CASCADE`
+- FK: `FOREIGN KEY (payment_id) REFERENCES payments(id)`
+- FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
+- Index: `INDEX statement_import_lines_code_idx (import_id, code)`
+- Index: `UNIQUE INDEX statement_import_lines_line_uq (import_id, line)`
+- Index: `INDEX statement_import_lines_payment_id_fk_idx (payment_id)`
+- Index: `INDEX statement_import_lines_tenant_id_fk_idx (tenant_id)`
+
+### `statement_imports` (RLS)
+
+| Column | Type | Null | Default |
+| --- | --- | --- | --- |
+| `id` | uuid |  | `gen_random_uuid()` |
+| `tenant_id` | uuid |  |  |
+| `provider` | text |  |  |
+| `collection_account_id` | uuid | yes |  |
+| `file_name` | text | yes |  |
+| `file_hash` | text |  |  |
+| `request_key` | uuid | yes |  |
+| `status` | text |  | `'running'::text` |
+| `period_from` | timestamp with time zone | yes |  |
+| `period_to` | timestamp with time zone | yes |  |
+| `line_count` | integer |  | `0` |
+| `ignored_count` | integer |  | `0` |
+| `imported_by_id` | uuid | yes |  |
+| `completed_at` | timestamp with time zone | yes |  |
+| `undo_status` | text | yes |  |
+| `undo_reason` | text | yes |  |
+| `undo_requested_by_id` | uuid | yes |  |
+| `undo_requested_at` | timestamp with time zone | yes |  |
+| `undo_decided_by_id` | uuid | yes |  |
+| `undo_self_approved` | boolean |  | `false` |
+| `undone_at` | timestamp with time zone | yes |  |
+| `created_at` | timestamp with time zone |  | `now()` |
+| `updated_at` | timestamp with time zone |  | `now()` |
+
+- FK: `FOREIGN KEY (collection_account_id) REFERENCES tenant_collection_accounts(id) ON DELETE SET NULL`
+- FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
+- Index: `INDEX statement_imports_collection_account_id_fk_idx (collection_account_id)`
+- Index: `INDEX statement_imports_hash_idx (tenant_id, file_hash)`
+- Index: `UNIQUE INDEX statement_imports_request_uq (tenant_id, request_key) WHERE (request_key IS NOT NULL)`
+- Index: `UNIQUE INDEX statement_imports_running_uq (tenant_id, file_hash) WHERE (status = 'running'::text)`
+- Index: `INDEX statement_imports_tenant_idx (tenant_id, created_at)`
 
 ### `stored_files` (RLS)
 
@@ -3067,6 +3415,9 @@ Tables: 142. RLS-protected: 133.
 | `require_acceptance` | boolean |  | `false` |
 | `published_at` | timestamp with time zone | yes |  |
 | `updated_at` | timestamp with time zone |  | `now()` |
+| `refunds` | text | yes |  |
+| `complaints` | text | yes |  |
+| `outage_credit` | text | yes |  |
 
 - FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
 
@@ -3080,6 +3431,13 @@ Tables: 142. RLS-protected: 133.
 | `price_kes_per_segment` | double precision |  | `0.6` |
 | `low_alert_sent_at` | timestamp with time zone | yes |  |
 | `updated_at` | timestamp with time zone |  | `now()` |
+| `balance_cents` | bigint |  | `0` |
+| `converted_segments` | integer |  | `0` |
+| `low_threshold_cents` | bigint |  | `6000` |
+| `urgent_threshold_cents` | bigint | yes | `3000` |
+| `warned_stage` | integer |  | `0` |
+| `warn_staff_ids` | uuid[] |  | `'{}'::uuid[]` |
+| `warn_sms` | boolean |  | `false` |
 
 - FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
 
@@ -3099,9 +3457,13 @@ Tables: 142. RLS-protected: 133.
 | `note` | text | yes |  |
 | `created_by_id` | uuid | yes |  |
 | `created_at` | timestamp with time zone |  | `now()` |
+| `amount_cents` | bigint | yes |  |
+| `balance_after_cents` | bigint | yes |  |
+| `price_cents` | integer | yes |  |
 
 - FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
 - Index: `INDEX tenant_message_ledger_ref_idx (ref_type, ref_id)`
+- Index: `UNIQUE INDEX tenant_message_ledger_refund_uq (ref_id) WHERE ((reason = 'refund'::text) AND (ref_type = 'sms_charge'::text))`
 - Index: `INDEX tenant_message_ledger_tenant_idx (tenant_id, created_at)`
 
 ### `tenant_settings` (RLS)
@@ -3141,6 +3503,8 @@ Tables: 142. RLS-protected: 133.
 | `kra_pin` | text | yes |  |
 | `invoice_footer` | text | yes |  |
 | `connection_prefs` | jsonb |  | `'{"payWhen": "after_install", "websiteForm": true, "remindAfterHours": 2}'::jsonb` |
+| `staff_credit_daily_limit` | integer |  | `5000` |
+| `reminder_prefs` | jsonb |  | `'{"after": [], "quiet": true, "before": [3, 1], "quietTo": 7, "quietFrom": 20}'::jsonb` |
 
 - FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
 
@@ -3231,6 +3595,8 @@ Tables: 142. RLS-protected: 133.
 | `custom_terms` | text | yes |  |
 | `billed_through` | timestamp with time zone | yes |  |
 | `erased_at` | timestamp with time zone | yes |  |
+| `closing_at` | timestamp with time zone | yes |  |
+| `closed_at` | timestamp with time zone | yes |  |
 
 - Index: `UNIQUE INDEX tenants_slug_uq (slug)`
 - Index: `INDEX tenants_status_idx (status)`
@@ -3271,6 +3637,24 @@ Tables: 142. RLS-protected: 133.
 - FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
 - FK: `FOREIGN KEY (ticket_id) REFERENCES tickets(id) ON DELETE CASCADE`
 - Index: `INDEX ticket_events_ticket_idx (ticket_id, created_at)`
+
+### `ticket_notes` (RLS)
+
+| Column | Type | Null | Default |
+| --- | --- | --- | --- |
+| `id` | uuid |  | `gen_random_uuid()` |
+| `tenant_id` | uuid |  |  |
+| `ticket_id` | uuid |  |  |
+| `author_id` | uuid | yes |  |
+| `body` | text |  |  |
+| `created_at` | timestamp with time zone |  | `now()` |
+
+- FK: `FOREIGN KEY (author_id) REFERENCES staff_users(id) ON DELETE SET NULL`
+- FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
+- FK: `FOREIGN KEY (ticket_id) REFERENCES tickets(id) ON DELETE CASCADE`
+- Index: `INDEX ticket_notes_author_id_fk_idx (author_id)`
+- Index: `INDEX ticket_notes_tenant_idx (tenant_id)`
+- Index: `INDEX ticket_notes_ticket_idx (ticket_id, created_at)`
 
 ### `ticket_templates` (RLS)
 

@@ -47,7 +47,7 @@ deleted by the owner: cancelled (restorable for 30 days) → erased
 2. Mark open invoices past `due_at` → `overdue`; tenants `active` → `past_due`  
 3. Suspend after `suspend_after_days` overdue (default 3); set `scheduled_purge_at = now + grace`  
 4. Warn 7 days and 1 day before `scheduled_purge_at`; mark `purge_scheduled` when it is reached  
-5. Unless erasing is paused (steps 4 and 5): erase ISPs whose `scheduled_purge_at` has come: unpaid ones and ones the owner deleted  
+5. Unless erasing is paused (steps 4 and 5): erase ISPs whose `scheduled_purge_at` has come: unpaid ones and ones the owner deleted. An ISP on legal hold, or with a customer on legal hold, is never erased (see SECURITY.md, *How long records are kept*).
 6. Turn finished trials `active`; bill every ISP whose month has ended, then send due reminders  
 
 Dunning rules (email/SMS) remain on **Platform → Billing**.

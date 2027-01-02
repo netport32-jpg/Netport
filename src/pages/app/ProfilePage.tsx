@@ -1,3 +1,4 @@
+import { LEGAL_DOC_LIST } from "@/lib/isp-policy-drafts";
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -241,7 +242,7 @@ export default function ProfilePage() {
           <Button variant="outline" asChild><Link to="/app/support">Ask about my data</Link></Button>
           {/* The ISP's own policy when it has written one; NetPort's notice otherwise. */}
           <Button variant="ghost" asChild><a href={legal?.hasPrivacy ? "/privacy" : "/legal/privacy"} target="_blank" rel="noreferrer">Privacy notice</a></Button>
-          {legal?.hasTerms && <Button variant="ghost" asChild><a href="/terms" target="_blank" rel="noreferrer">Terms of service</a></Button>}
+          {LEGAL_DOC_LIST.filter((d) => d.key !== "privacy" && legal?.[d.has]).map((d) => <Button key={d.key} variant="ghost" asChild><a href={d.path} target="_blank" rel="noreferrer">{d.title}</a></Button>)}
         </div>
       </section>
 

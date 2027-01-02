@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { and, asc, desc, eq, gte, inArray, isNull, lt, sql } from 'drizzle-orm';
 import { notFound, unprocessable } from '../common/errors';
+import { notHeld } from '../common/legal-hold';
 import { offsetOf, paged, type PageQuery } from '../common/pagination';
 import { env } from '../config/env';
 import { DatabaseService, type Tx } from '../database/database.service';
@@ -375,6 +376,7 @@ export class UsageService {
             select id from radius_sessions
             where stopped_at is not null and customer_id is not null
               and stopped_at < now() - make_interval(months => ${env.USAGE_SESSION_RETENTION_MONTHS})
+              and ${notHeld(sql.raw('radius_sessions.tenant_id'), sql.raw('radius_sessions.customer_id'))}
             order by stopped_at
             limit ${batch}
             for update skip locked

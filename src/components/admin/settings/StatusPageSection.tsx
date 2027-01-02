@@ -23,7 +23,7 @@ export function StatusPageSection({ slug }: { slug?: string | null }) {
   });
   return (
     <section className="space-y-4 rounded-xl border border-border bg-card p-6 shadow-xs">
-      <SectionHeader icon={Activity} title="Public status page" subtitle="Customers see open outages you have confirmed, your sites, and past outages. Anyone with your portal link can open it." />
+      <SectionHeader icon={Activity} guide="status" title="Public status page" subtitle="Customers see open outages you have confirmed, your sites, and past outages. Anyone with your portal link can open it." />
       <div className="flex items-center gap-3">
         <Switch id="status-on" checked={data?.enabled ?? false} disabled={!data || save.isPending} onCheckedChange={(enabled) => save.mutate({ ...data!, enabled })} />
         <Label htmlFor="status-on">Show the status page</Label>

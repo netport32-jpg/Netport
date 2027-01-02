@@ -70,6 +70,10 @@ async function ensure() {
         if (!off.rows.length) await client.query(`REVOKE ${rights} ON ${t} FROM ${ROLE}`);
       }
     }
+    // The one way old activity-log lines are removed (migration 0062). Nobody else may run it.
+    if ((await client.query(`select to_regprocedure('public.erase_old_activity(integer)') as f`)).rows[0].f) {
+      await client.query(`GRANT EXECUTE ON FUNCTION erase_old_activity(integer) TO ${ROLE}`);
+    }
     console.log(`${verb === 'CREATE' ? 'Created' : 'Refreshed'} role ${ROLE}.`);
   } finally {
     await client.end();

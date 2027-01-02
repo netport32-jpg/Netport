@@ -289,7 +289,7 @@ export default function AdminSettingsPage() {
         <article className="rounded-xl border border-border bg-card p-6 shadow-xs">
           <SectionHeader
             icon={Palette}
-            title="Brand identity"
+            guide="brand" title="Brand identity"
             subtitle="How subscribers see your portal"
           />
           <div className="grid gap-4 md:grid-cols-2">
@@ -447,7 +447,7 @@ export default function AdminSettingsPage() {
         <article className="rounded-xl border border-border bg-card p-6 shadow-xs">
           <SectionHeader
             icon={Phone}
-            title="Support contacts"
+            guide="contacts" title="Support contacts"
             subtitle="Shown in the subscriber portal"
           />
           <div className="grid gap-4 md:grid-cols-2">
@@ -484,7 +484,7 @@ export default function AdminSettingsPage() {
         <article className="rounded-xl border border-border bg-card p-6 shadow-xs">
           <SectionHeader
             icon={ToggleRight}
-            title="What customers can do in the app"
+            guide="selfService" title="What customers can do in the app"
             subtitle="Turn parts of your customer app on or off"
           />
           <div className="space-y-3">
@@ -571,7 +571,7 @@ export default function AdminSettingsPage() {
       <article className="rounded-xl border border-border bg-card p-6 shadow-xs">
         <SectionHeader
           icon={Monitor}
-          title="Console appearance"
+          guide="appearance" title="Console appearance"
           subtitle="Light, dark, or match your device"
         />
         <ThemePreferenceControl />
@@ -588,7 +588,7 @@ export default function AdminSettingsPage() {
         tlsAutomationConfigured={!!data?.tlsAutomationConfigured}
       />
       <StatusPageSection slug={tenantSlug} />
-      <LegalSection slug={tenantSlug} />
+      <LegalSection slug={tenantSlug} facts={{ name: data?.ispName ?? "", phone: data?.supportPhone, email: data?.supportEmail }} />
       </>)}
 
       {tab === "messages" && (<>
@@ -632,7 +632,7 @@ export default function AdminSettingsPage() {
       <article className="rounded-xl border border-border bg-card p-6 shadow-xs">
         <SectionHeader
           icon={CreditCard}
-          title="Ways customers can pay"
+          guide="methodSwitches" title="Ways customers can pay"
           subtitle="Switch a whole payment method on or off for every customer"
         />
         <div className="space-y-3">
@@ -742,7 +742,7 @@ function AuthenticationSection({ config }: { config: TenantConfig }) {
     <article className="rounded-xl border border-border bg-card p-6 shadow-xs">
       <SectionHeader
         icon={KeyRound}
-        title="Authentication"
+        guide="signIn" title="Authentication"
         subtitle="How subscribers sign in to your portal"
       />
       <div className="space-y-3">
@@ -796,7 +796,7 @@ function AuthenticationSection({ config }: { config: TenantConfig }) {
         </p>
         <FlagRow
           label="Require two-step sign-in for all staff"
-          hint="New requirements give each person 7 days to set it up."
+          hint="Each person gets 3 days to set it up, counted from their next sign-in."
           checked={auth.staffMfa === "all"}
           onChange={(v) => patchAuth({ staffMfa: v ? "all" : "privileged" })}
         />
@@ -839,7 +839,7 @@ function NotificationsSection({ config }: { config: TenantConfig }) {
     <article className="rounded-xl border border-border bg-card p-6 shadow-xs">
       <SectionHeader
         icon={Bell}
-        title="Notifications"
+        guide="notifications" title="Notifications"
         subtitle="What customers are told automatically, and how"
       />
       <div className="space-y-3">
@@ -849,7 +849,7 @@ function NotificationsSection({ config }: { config: TenantConfig }) {
         </p>
         <FlagRow
           label="SMS renewal reminders"
-          hint="Three days and one day before a package ends."
+          hint="On the days you choose under Payment reminders. Off: they go to the app only."
           checked={prefs.enableSmsRenewals}
           onChange={(v) =>
             save.mutate({ notificationPrefs: { enableSmsRenewals: v } })
@@ -1000,7 +1000,7 @@ function DomainsSection({
     <article className="rounded-xl border border-border bg-card p-6 shadow-xs">
       <SectionHeader
         icon={Globe}
-        title="Custom domain (optional)"
+        guide="domain" title="Custom domain (optional)"
         subtitle="Full white-label hostname — only if you need portal.yourisp.co.ke"
       />
 
@@ -1271,7 +1271,7 @@ function CollectionAccountsSection({
       <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
         <SectionHeader
           icon={CreditCard}
-          title="M-Pesa collection accounts"
+          guide="mpesa" title="M-Pesa collection accounts"
           subtitle="Your Paybill or Till — funds settle to you, never through NetPort"
         />
         <Button size="sm" variant="outline" onClick={() => setOpen(true)}>
@@ -1662,7 +1662,7 @@ function BankAccountsSection({
       <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
         <SectionHeader
           icon={Landmark}
-          title="Bank details"
+          guide="bank" title="Bank details"
           subtitle="Your ISP receiving accounts only — shown as pay instructions. Never store subscriber bank passwords or card PAN."
         />
         <Button size="sm" variant="outline" onClick={() => setOpen(true)}>

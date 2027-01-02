@@ -1,6 +1,6 @@
 import { Link } from "react-router-dom";
 import { BrandMark } from "@/components/shared/BrandLogo";
-import { SITE } from "@/config/site";
+import { SITE, companyLine, legalLinks } from "@/config/site";
 import { NAV_LINKS } from "./nav";
 import "./landing.css";
 
@@ -56,22 +56,19 @@ export function SiteFooter() {
         <nav aria-label="Legal">
           <p className="font-bold">Legal</p>
           <ul className="mk-muted mt-4 grid gap-2.5 text-[15px]">
-            <li>
-              <Link to={SITE.routes.privacy} className="hover:text-white">
-                Privacy
-              </Link>
-            </li>
-            <li>
-              <Link to={SITE.routes.terms} className="hover:text-white">
-                Terms
-              </Link>
-            </li>
+            {legalLinks().map((l) => (
+              <li key={l.to}>
+                <Link to={l.to} className="hover:text-white">
+                  {l.label}
+                </Link>
+              </li>
+            ))}
           </ul>
         </nav>
       </div>
       <div className="border-t border-white/20">
         <div className="mk-wrap mk-muted flex flex-col gap-2 py-6 text-sm sm:flex-row sm:justify-between">
-          <p>© {new Date().getFullYear()} {SITE.legalEntity}. Made in Kenya for Kenyan ISPs.</p>
+          <p>© {new Date().getFullYear()} {companyLine() ?? SITE.legalEntity}. Made in Kenya for Kenyan ISPs.</p>
           <p>Prices in Kenyan shillings, before VAT.</p>
         </div>
       </div>

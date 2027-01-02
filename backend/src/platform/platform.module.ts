@@ -7,6 +7,8 @@ import { PlatformPaymentsService } from './platform-payments.service';
 import { PlatformLifecycleService } from './platform-lifecycle.service';
 import { SaasInvoicingService } from './saas-invoicing.service';
 import { RetentionService } from './retention.service';
+import { RecordKeepingService } from './record-keeping.service';
+import { CustomerHoldController, PlatformRecordsController } from './record-keeping.controller';
 import { SaasOpsService } from './saas-ops.service';
 import { SaasBillingController } from './saas-billing.controller';
 import { PlatformPaystackWebhookController } from './platform-paystack-webhook.controller';
@@ -20,8 +22,8 @@ import { IspClosingService } from './isp-closing.service';
 import { SmsStockService } from './sms-stock.service';
 
 @Module({
-  controllers: [PublicPricingController, PlatformController, SaasBillingController, PlatformPaystackWebhookController, PlatformResaleController, BusinessDashboardController, IspClosingController, PlatformClosingController],
-  providers: [IspClosingService, RetentionService, SaasInvoicingService, SaasOpsService, PlatformService, PlatformReceivingService, PlatformPaymentsService, PlatformLifecycleService, AssistantCreditsService, PlatformInsightsService, SmsStockService, BusinessDashboardService],
+  controllers: [PublicPricingController, PlatformController, SaasBillingController, PlatformPaystackWebhookController, PlatformResaleController, BusinessDashboardController, IspClosingController, PlatformClosingController, PlatformRecordsController, CustomerHoldController],
+  providers: [IspClosingService, RetentionService, RecordKeepingService, SaasInvoicingService, SaasOpsService, PlatformService, PlatformReceivingService, PlatformPaymentsService, PlatformLifecycleService, AssistantCreditsService, PlatformInsightsService, SmsStockService, BusinessDashboardService],
   exports: [RetentionService, SaasInvoicingService, SaasOpsService, PlatformService, PlatformReceivingService, PlatformPaymentsService, PlatformLifecycleService, SmsStockService],
 })
 export class PlatformModule {}

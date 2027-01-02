@@ -1,3 +1,4 @@
+import { RefundsLink } from "@/components/landing/RefundsLink";
 import { useEffect, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { CheckCircle2, CreditCard, Landmark, Loader2, Smartphone, XCircle } from "lucide-react";
@@ -105,6 +106,7 @@ export function PayNetPort({
           ))}
         </RadioGroup>
       </fieldset>
+      <RefundsLink />
 
       {method === "stk" && (
         <div className="flex flex-wrap items-end gap-3">

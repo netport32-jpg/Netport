@@ -100,7 +100,7 @@ export function SmsGatewaysSection() {
   return (
     <article className="rounded-xl border border-border bg-card p-6 shadow-xs">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <SectionHeader icon={Radio} title="Your SMS gateways" subtitle="Send through your own SMS provider. Tried top to bottom for the messages each one carries." />
+        <SectionHeader icon={Radio} guide="gateways" title="Your SMS gateways" subtitle="Send through your own SMS provider. Tried top to bottom for the messages each one carries." />
         <Button size="sm" onClick={() => setEditing("new")} disabled={(gateways?.length ?? 0) >= 8}>
           <Plus className="mr-1 h-4 w-4" /> Add gateway
         </Button>

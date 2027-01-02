@@ -124,7 +124,7 @@ export default function TermsPage() {
         <li>copy, resell or rent out NetPort, or reverse engineer it except where the law allows;</li>
         <li>overload the service on purpose, or get around limits on your plan.</li>
       </ul>
-      <p>To report a security issue, write to <a href={`mailto:${SITE.supportEmail}`}>{SITE.supportEmail}</a>. We welcome responsible reports.</p>
+      <p>To report a security issue, write to <a href={`mailto:${SITE.supportEmail}`}>{SITE.supportEmail}</a>. Our <Link to={SITE.routes.security}>security page</Link> says how.</p>
 
       <h2 id="ai">7. AI features and other services</h2>
       <ul>

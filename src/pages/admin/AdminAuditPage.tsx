@@ -1,3 +1,4 @@
+import { GuideLink } from "@/components/admin/settings/SectionHeader";
 import { useState } from "react";
 import { useQuery, keepPreviousData } from "@tanstack/react-query";
 import { Activity, CalendarRange, ChevronLeft, ChevronRight, Download, Search } from "lucide-react";
@@ -84,6 +85,7 @@ export default function AdminAuditPage() {
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Audit log</h1>
+          <GuideLink guide="activityLog" about="Audit log" />
           <p className="text-sm text-muted-foreground">
             Privileged staff actions — refunds, suspensions, settings, role changes.
             {meta ? (

@@ -1,3 +1,4 @@
+import { GuideLink } from "./SectionHeader";
 import { useEffect, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Loader2, Type } from "lucide-react";
@@ -53,6 +54,7 @@ export function BrandFontsSection({ heading, body }: { heading?: string; body?: 
         <div>
           <h2 className="text-base font-semibold">Fonts</h2>
           <p className="text-sm text-muted-foreground">Used in your customer portal, app and this console. Fonts load from NetPort, so pages stay fast.</p>
+          <GuideLink guide="fonts" about="Fonts" className="mt-1" />
         </div>
       </header>
       <div className="grid gap-4 sm:grid-cols-2">

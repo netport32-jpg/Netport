@@ -1,3 +1,4 @@
+import { GuideLink } from "@/components/admin/settings/SectionHeader";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -31,6 +32,7 @@ export default function AdminIpAddressesPage() {
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">IP addresses</h1>
+          <GuideLink guide="ipAddresses" about="IP addresses" />
           <p className="text-sm text-muted-foreground">Your address blocks, which customer holds each static IP, and the next free one. A new static IP applies at the customer's next connection.</p>
         </div>
         {canManage && (

@@ -47,7 +47,7 @@ function SenderName() {
   if (q.isError) return <EmptyState title="Could not load the settings" description={errorMessage(q.error)} action={<Button onClick={() => q.refetch()}>Try again</Button>} />;
   return (
         <form className="rounded-xl border border-border bg-card p-5 shadow-xs" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
-          <SectionHeader icon={SlidersHorizontal} title="Sender name" subtitle="The name people see on SMS through NetPort." />
+          <SectionHeader icon={SlidersHorizontal} guide="notifications" title="Sender name" subtitle="The name people see on SMS through NetPort." />
           <div className="mt-4 grid gap-4 sm:grid-cols-2">
             <div>
               <Label htmlFor="msg-sender">Sender name</Label>
