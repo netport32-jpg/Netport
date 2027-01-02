@@ -109,15 +109,23 @@ BEGIN
   RAISE EXCEPTION '% cannot be %: add a new line instead', TG_TABLE_NAME, CASE TG_OP WHEN 'DELETE' THEN 'deleted' ELSE 'changed' END;
 END $$;--> statement-breakpoint
 CREATE OR REPLACE FUNCTION erase_old_activity(most integer) RETURNS integer LANGUAGE plpgsql SECURITY DEFINER
-  SET search_path = public, pg_temp SET "app.bypass_rls" = 'on' SET "app.old_activity" = 'on' AS $$
-DECLARE n integer;
+  SET search_path = public, pg_temp AS $$
+DECLARE
+  n integer;
+  bypass text := coalesce(current_setting('app.bypass_rls', true), '');
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM record_rules WHERE key = 'activity_log' AND enabled) THEN RETURN 0; END IF;
+  -- Set here, not in the heading: only a superuser may put our own settings there, and the live owner is none.
+  PERFORM set_config('app.bypass_rls', 'on', true), set_config('app.old_activity', 'on', true);
+  IF NOT EXISTS (SELECT 1 FROM record_rules WHERE key = 'activity_log' AND enabled) THEN
+    PERFORM set_config('app.bypass_rls', bypass, true), set_config('app.old_activity', '', true);
+    RETURN 0;
+  END IF;
   DELETE FROM audit_logs WHERE id IN (
     SELECT a.id FROM audit_logs a WHERE a.created_at < now() - interval '2 years'
       AND NOT EXISTS (SELECT 1 FROM legal_holds h WHERE h.tenant_id = a.tenant_id AND h.released_at IS NULL)
     LIMIT least(greatest(most, 0), 5000));
   GET DIAGNOSTICS n = ROW_COUNT;
+  PERFORM set_config('app.bypass_rls', bypass, true), set_config('app.old_activity', '', true);
   RETURN n;
 END $$;--> statement-breakpoint
 REVOKE ALL ON FUNCTION erase_old_activity(integer) FROM PUBLIC;--> statement-breakpoint
