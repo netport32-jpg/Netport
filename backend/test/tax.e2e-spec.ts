@@ -39,9 +39,15 @@ describe('Tax invoices (eTIMS)', () => {
   const paid = async (amount = 1160, over: Record<string, unknown> = {}) => {
     const row = { tenant_id: t.tenantId, customer_id: customer.id, amount, amount_received: amount, provider: 'mpesa', method: 'c2b', status: 'success', provider_receipt: receipt(), paid_at: new Date(Date.now() - 60_000), credited_at: new Date(Date.now() - 60_000), idempotency_key: uniq('tax-'), ...over };
     const k = Object.keys(row);
-    return (await q<{ id: string }>(`insert into payments (${k.join(',')}) values (${k.map((_, i) => `$${i + 1}`).join(',')}) returning id`, Object.values(row)))[0].id;
+    const [p] = await q<{ id: string }>(`insert into payments (${k.join(',')}) values (${k.map((_, i) => `$${i + 1}`).join(',')}) returning id`, Object.values(row));
+    // Every counted payment has its line on the customer's account: other test files check the whole database's books.
+    await q(`insert into customer_credits (tenant_id, customer_id, amount, kind, payment_id) select tenant_id, customer_id, amount_received, 'payment', id from payments where id = $1 and credited_at is not null`, [p.id]);
+    return p.id;
   };
-  const refund = (payment: string, amount: number) => q(`insert into reversal_requests (tenant_id, payment_id, amount, reason, status, decided_at, completed_at) values ($1, $2, $3, 'Test refund', 'completed', now(), now())`, [t.tenantId, payment, amount]);
+  const refund = async (payment: string, amount: number) => {
+    const [r] = await q<{ id: string }>(`insert into reversal_requests (tenant_id, payment_id, amount, reason, status, decided_at, completed_at) values ($1, $2, $3, 'Test refund', 'completed', now(), now()) returning id`, [t.tenantId, payment, amount]);
+    await q(`insert into customer_credits (tenant_id, customer_id, amount, kind, payment_id, reversal_id) select tenant_id, customer_id, -$2::int, 'reversal', id, $3 from payments where id = $1`, [payment, amount, r.id]);
+  };
 
   beforeAll(async () => {
     kra = await new FakeDigiTax().start();
@@ -57,6 +63,8 @@ describe('Tax invoices (eTIMS)', () => {
     customer = await createCustomer(ctx, t, t.planId);
   });
   afterAll(async () => {
+    // Hidden again, as every other test file expects to find it.
+    await q(`update tax_stage set stage = 'hidden'`);
     await ctx.close();
     await kra.stop();
   });
@@ -335,6 +343,7 @@ describe('Tax invoices (eTIMS)', () => {
       const [plan] = await q<{ id: string }>(`insert into plans (tenant_id, name, speed_mbps, price) values ($1, 'Night 50', 50, 800) returning id`, [t.tenantId]);
       const [inv] = await q<{ id: string }>(`insert into invoices (description, period_days, kind, tenant_id, customer_id, plan_id, amount, subtotal, discount, status, due_at, number) select description, period_days, kind, tenant_id, customer_id, $2, 800, 1000, 200, 'paid', now(), $3 from invoices where customer_id = $1 limit 1 returning id`, [customer.id, plan.id, uniq('INV-')]);
       const p = await paid(800, { invoice_id: inv.id });
+      await q(`insert into customer_credits (tenant_id, customer_id, amount, kind, invoice_id) values ($1, $2, -800, 'invoice_settlement', $3)`, [t.tenantId, customer.id, inv.id]);
       await tick();
       expect(await doc(p)).toMatchObject({ status: 'needs_details', problem: expect.stringContaining('Night 50'), discount_cents: '20000', price_cents: '100000' });
       expect((await isp('get').expect(200)).body).toMatchObject({ counts: { toFix: 1 }, canStart: { automatic: false } });

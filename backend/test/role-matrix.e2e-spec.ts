@@ -133,7 +133,10 @@ describe('Ready-made roles: the button and the server agree', () => {
     // Hidden tax invoices answer like an unknown address (see tax.e2e-spec); here they are open.
     await ctx.admin.query(`update tax_stage set stage = 'all'`);
   });
-  afterAll(() => ctx.close());
+  afterAll(async () => {
+    await ctx.admin.query(`update tax_stage set stage = 'hidden'`);
+    await ctx.close();
+  });
 
   it('the console and the server know the same permissions and ready-made roles', () => {
     expect(web.PERMISSIONS.map((p) => p.code).sort()).toEqual([...PERMISSION_CODES].sort());
