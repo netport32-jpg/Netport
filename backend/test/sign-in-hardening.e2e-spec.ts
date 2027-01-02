@@ -280,7 +280,7 @@ describe('sign-in hardening', () => {
 
     it.each([
       ['Cloudflare is down', new Error('offline')],
-      ['our key is wrong', { success: false, 'error-codes': ['invalid-input-secret'] } as Verdict],
+      ['our key is wrong', { success: false, 'error-codes': ['invalid-input-secret'] }],
     ])('lets a few through for each address when %s', async (_why, verdict) => {
       cloudflare(verdict);
       const from = ip();

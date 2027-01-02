@@ -247,6 +247,53 @@ describe('Payment reminders: chosen days, quiet hours and outages (e2e)', () => 
     expect(list.filter((r) => r.eventKey === 'renewal_reminder_3d').every((r) => r.body === 'Own words')).toBe(true);
   });
 
+  it('stays quick for an ISP with thousands of customers, most of them reminded already', async () => {
+    const big = await setupTenant(ctx, { planPrice: 1000 });
+    const noon = at('12:00', -1);
+    await q(
+      `with c as (insert into customers (tenant_id, account_number, full_name, phone, status)
+         select $1, 'B' || g, 'Big ' || g, '2547' || lpad((80000000 + g)::text, 8, '0'), 'active' from generate_series(1, 12600) g returning id, account_number)
+       insert into subscriptions (tenant_id, customer_id, plan_id, status, auto_renew, started_at, expires_at)
+       select $1, id, $2, 'active', true, $3::timestamptz - interval '30 days', $3::timestamptz + case when substr(account_number, 2)::int <= 4900 then interval '0' else interval '20 days' end from c`,
+      [big.tenantId, big.planId, noon],
+    );
+    // 4,500 of the 4,900 that end tomorrow were reached: by themselves, and with the button on Today.
+    await q(
+      `insert into notifications (tenant_id, customer_id, type, title, body, dedupe_key)
+       select s.tenant_id, s.customer_id, 'expiry', 't', 'b', k.key from (select * from subscriptions where tenant_id = $1 and expires_at = $2 order by id limit 4500) s,
+         lateral (values ('expiry:' || s.id || ':' || to_char(s.expires_at at time zone 'Africa/Nairobi', 'YYYY-MM-DD') || ':1d'),
+                         ('manual-remind:' || s.id || ':' || to_char(now() at time zone 'Africa/Nairobi', 'YYYY-MM-DD'))) k(key)`,
+      [big.tenantId, noon],
+    );
+    const reminders = ctx.app.get(RenewalRemindersService);
+    const asked = jest.spyOn(reminders, 'remind').mockResolvedValue(false);
+    const now = new Date(noon.getTime() - 20 * HOUR);
+    const prefs = { ...DEFAULTS, quiet: false } as Parameters<RenewalRemindersService['sendDue']>[1]['prefs'];
+    const steps: Record<string, () => Promise<unknown>> = {
+      sendDue: () => reminders.sendDue(big.tenantId, { prefs, timezone: 'Africa/Nairobi', paybill: '', now }).then(() => asked.mock.calls.length),
+      planned: () => reminders.planned(big.tenantId, now).then((p) => p.reminders),
+      button: () => ctx.http().get('/dashboard/renewals/remind-estimate').query({ window: 'tomorrow' }).set(auth(big.ownerToken)).then((r) => r.body.recipients),
+    };
+    try {
+      // Just after an import the database has not counted the rows yet; later it has. Each must be quick.
+      for (const counted of [false, true]) {
+        if (counted) await q('analyze');
+        for (const [name, step] of Object.entries(steps)) {
+          asked.mockClear();
+          const start = Date.now();
+          expect([name, counted, await step()]).toEqual([name, counted, 400]);
+          // They take 1 to 2 seconds. Before, each needed more than the 15 seconds a query may take.
+          expect([name, counted, Date.now() - start < 8_000]).toEqual([name, counted, true]);
+        }
+      }
+    } finally {
+      asked.mockRestore();
+      // Nothing after this test should carry 12,600 customers along.
+      await q('delete from notifications where tenant_id = $1', [big.tenantId]);
+      await q('delete from subscriptions where tenant_id = $1', [big.tenantId]);
+    }
+  });
+
   it('a message that can wait is queued for the morning, others at once', async () => {
     const m = ctx.app.get(MessagingService);
     await m.queueSms('254700000001', 'later', { jobId: 'quiet-1', notBefore: new Date(Date.now() + HOUR) });

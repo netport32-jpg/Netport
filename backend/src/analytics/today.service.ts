@@ -194,12 +194,14 @@ export class TodayService {
     const day = sql`(date_trunc('day', now() at time zone ${tz}) at time zone ${tz})`;
     const from = window === 'today' ? sql`now()` : sql`${day} + interval '1 day'`;
     const to = window === 'today' ? sql`${day} + interval '1 day'` : sql`${day} + interval '2 days'`;
+    // Read once for everybody: a key made for each customer cannot use the index, which is too slow on a big ISP.
+    const notReached = sql`${subscriptions.id}::text not in (select split_part(n.dedupe_key, ':', 2) from notifications n where n.tenant_id = ${tenantId} and n.dedupe_key like ${`manual-remind:%:${nairobiDate(new Date())}`})`;
     return tx
       .select({ sub: subscriptions, phone: customers.phone, fullName: customers.fullName, accountNumber: customers.accountNumber, planName: plans.name })
       .from(subscriptions)
       .innerJoin(customers, eq(customers.id, subscriptions.customerId))
       .leftJoin(plans, eq(plans.id, subscriptions.planId))
-      .where(and(eq(subscriptions.status, 'active'), gt(subscriptions.expiresAt, sql`${from}`), lt(subscriptions.expiresAt, sql`${to}`), sql`${customers.deletedAt} is null`, sql`not exists (select 1 from notifications n where n.tenant_id = ${tenantId} and n.dedupe_key = 'manual-remind:' || ${subscriptions.id} || ${`:${nairobiDate(new Date())}`}::text)`))
+      .where(and(eq(subscriptions.tenantId, tenantId), eq(subscriptions.status, 'active'), gt(subscriptions.expiresAt, sql`${from}`), lt(subscriptions.expiresAt, sql`${to}`), sql`${customers.deletedAt} is null`, notReached))
       .orderBy(subscriptions.expiresAt, subscriptions.id)
       .limit(2000);
   }

@@ -53,7 +53,7 @@ const unchanged = (p: ReminderPrefs) => p.after.length === 0 && p.before.length 
 
 /** Somebody without internet through no fault of theirs is not asked for money. */
 const inOutage = sql`exists (select 1 from ${incidentAffected} ia join ${incidents} i on i.id = ia.incident_id
-  where ia.customer_id = ${subscriptions.customerId} and i.customer_impact and i.status <> 'resolved')`;
+  where ia.tenant_id = ${subscriptions.tenantId} and ia.customer_id = ${subscriptions.customerId} and i.customer_impact and i.status <> 'resolved')`;
 /** Deleted customers, and those only staff can switch on again: paying would change nothing for them. */
 const remindable = and(isNull(customers.deletedAt), sql`not (${customers.status} = 'suspended' and coalesce(${customers.suspensionReason}, '') in ('abuse', 'other'))`)!;
 
@@ -65,7 +65,11 @@ export interface ReminderTarget {
   planName: string | null;
 }
 
-export const nairobiDate = (d: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Nairobi' }).format(d);
+/** Made once: making one costs far more than using it, and a big ISP needs thousands of dates. */
+const nairobiDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Nairobi' });
+export const nairobiDate = (d: Date) => nairobiDay.format(d);
+/** One end of one package. With the kind of reminder after it, this is written down when one is sent, so it is never sent twice. */
+const endKey = (subId: string, endsAt: Date) => `expiry:${subId}:${nairobiDate(endsAt)}`;
 export const nairobiHuman = (d: Date) =>
   new Intl.DateTimeFormat('en-KE', { timeZone: 'Africa/Nairobi', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(d);
 
@@ -129,7 +133,7 @@ export class RenewalRemindersService {
       eventKey: this.eventFor(window),
       vars: this.vars(t, due, paybill),
       href: '/app/subscription',
-      dedupeKey: dedupeKey ?? `expiry:${t.sub.id}:${nairobiDate(t.sub.expiresAt!)}:${window}`,
+      dedupeKey: dedupeKey ?? `${endKey(t.sub.id, t.sub.expiresAt!)}:${window}`,
       smsTo: t.phone,
     });
   }
@@ -137,7 +141,8 @@ export class RenewalRemindersService {
   /**
    * Which reminder is due at `at` (a moment, or a column of moments), as days left; null for none.
    * A reminder is due from its day until the next chosen one, so one that had to wait still goes
-   * out. Sent ones are left out by the key of `remind`, whatever days are chosen now.
+   * out. Ask `toSend` who is left.
+   * The ISP is named here too: on a big one the separation rule alone is too slow.
    */
   private dueAt(tenantId: string, p: ReminderPrefs, timezone: string, at: SQL) {
     const end = subscriptions.expiresAt;
@@ -161,12 +166,49 @@ export class RenewalRemindersService {
         ),
     ];
     const due = cases.length ? sql<number | null>`(case ${sql.join(cases, sql` `)} end)` : sql<number | null>`null::int`;
-    // Once per period, never an earlier kind after a later one, never two close together.
-    const keys = sql.join(REMINDERS.map((r) => sql`(${r.window}::text, ${r.days}::int)`), sql`, `);
-    const sent = sql`exists (select 1 from (values ${keys}) k(kind, days) join ${notifications} n
-      on n.tenant_id = ${tenantId} and n.dedupe_key = 'expiry:' || ${subscriptions.id} || ':' || to_char(${end} at time zone 'Africa/Nairobi', 'YYYY-MM-DD') || ':' || k.kind
-      where k.days <= ${due} or n.created_at > ${at} - make_interval(hours => ${APART_HOURS}::int))`;
-    return { due, where: and(sql`${due} is not null`, sql`not ${sent}`, sql`not ${inOutage}`, remindable)! };
+    return { due, where: and(eq(subscriptions.tenantId, tenantId), sql`${due} is not null`, sql`not ${inOutage}`)! };
+  }
+
+  /**
+   * Who is left to remind, with their customer. Leaves out what was sent, whatever days are chosen now: once
+   * per period, never an earlier kind after a later one, never two close together.
+   * Customers and keys are looked up as plain lists. Joined in the query above, a big ISP costs a read of
+   * all its notifications, or (just after an import) all its customers, for every single package.
+   */
+  private async toSend<T>(tenantId: string, rows: T[], of: (r: T) => { id: string; customerId: string; endsAt: Date; due: number; at: Date }) {
+    const out: { row: T; customer: { id: string; phone: string; fullName: string; accountNumber: string } }[] = [];
+    for (let i = 0; i < rows.length; i += PAGE) {
+      const page = rows.slice(i, i + PAGE).map((row) => {
+        const { id, customerId, endsAt, due, at } = of(row);
+        return { row, customerId, due, at, key: endKey(id, endsAt) };
+      });
+      const keys = [...new Set(page.map((r) => r.key))].flatMap((key) => REMINDERS.map((k) => `${key}:${k.window}`));
+      const ids = [...new Set(page.map((r) => r.customerId))];
+      const people = await this.db.withTenant(tenantId, (tx) =>
+        tx
+          .select({ id: customers.id, phone: customers.phone, fullName: customers.fullName, accountNumber: customers.accountNumber })
+          .from(customers)
+          .where(and(eq(customers.tenantId, tenantId), sql`${customers.id} = any(${sql.param(ids)}::uuid[])`, remindable)),
+      );
+      const byId = new Map(people.map((c) => [c.id, c]));
+      const found = await this.db.withTenant(tenantId, (tx) =>
+        tx
+          .select({ key: notifications.dedupeKey, at: notifications.createdAt })
+          .from(notifications)
+          .where(and(eq(notifications.tenantId, tenantId), sql`${notifications.dedupeKey} = any(${sql.param(keys)}::text[])`)),
+      );
+      const sentAt = new Map(found.map((n) => [n.key, n.at.getTime()]));
+      for (const r of page) {
+        const customer = byId.get(r.customerId);
+        if (!customer) continue;
+        const sent = REMINDERS.some(({ days, window }) => {
+          const at = sentAt.get(`${r.key}:${window}`);
+          return at !== undefined && (days <= r.due || at > r.at.getTime() - APART_HOURS * 3_600_000);
+        });
+        if (!sent) out.push({ row: r.row, customer });
+      }
+    }
+    return out;
   }
 
   /** Bounds the search by date, so the index on the end of the package is used. */
@@ -184,17 +226,16 @@ export class RenewalRemindersService {
     for (let after = '00000000-0000-0000-0000-000000000000'; ; ) {
       const rows = await this.db.withTenant(tenantId, (tx) =>
         tx
-          .select({ sub: subscriptions, phone: customers.phone, fullName: customers.fullName, accountNumber: customers.accountNumber, planName: plans.name, due })
+          .select({ sub: subscriptions, planName: plans.name, due })
           .from(subscriptions)
-          .innerJoin(customers, eq(customers.id, subscriptions.customerId))
           .leftJoin(plans, eq(plans.id, subscriptions.planId))
           .where(and(gt(subscriptions.id, after), this.endsBetween(o.prefs, o.now, o.now), where))
           .orderBy(asc(subscriptions.id))
           .limit(PAGE),
       );
-      for (const t of rows) {
-        const { window } = REMINDERS.find((r) => r.days === t.due)!;
-        if (await this.remind(tenantId, t, window, o.paybill, undefined, { onlyBilled, now: o.now })) sent++;
+      for (const { row, customer } of await this.toSend(tenantId, rows, (r) => ({ id: r.sub.id, customerId: r.sub.customerId, endsAt: r.sub.expiresAt!, due: r.due!, at: o.now }))) {
+        const { window } = REMINDERS.find((r) => r.days === row.due)!;
+        if (await this.remind(tenantId, { ...customer, sub: row.sub, planName: row.planName }, window, o.paybill, undefined, { onlyBilled, now: o.now })) sent++;
       }
       if (rows.length < PAGE) return sent;
       after = rows[rows.length - 1].sub.id;
@@ -229,16 +270,18 @@ export class RenewalRemindersService {
 
     const { due, where } = this.dueAt(tenantId, prefs, timezone, sql`h.at`);
     const list = sql`unnest(${`{${hours.map((h) => `"${h.toISOString()}"`).join(',')}}`}::timestamptz[]) as h(at)`;
-    const rows = await this.db.withTenant(tenantId, (tx) =>
+    // The last hour a reminder is due in is the one furthest from any sent before.
+    const planned = await this.db.withTenant(tenantId, (tx) =>
       tx
-        .selectDistinct({ id: subscriptions.id, customerId: subscriptions.customerId, autoRenew: subscriptions.autoRenew, due })
+        .select({ id: subscriptions.id, customerId: subscriptions.customerId, autoRenew: subscriptions.autoRenew, endsAt: subscriptions.expiresAt, due, at: sql<Date>`max(h.at)`.mapWith(subscriptions.expiresAt) })
         .from(subscriptions)
-        .innerJoin(customers, eq(customers.id, subscriptions.customerId))
         .leftJoin(plans, eq(plans.id, subscriptions.planId))
         .innerJoin(list, sql`true`)
         .where(and(this.endsBetween(prefs, now, hours[hours.length - 1]), where))
+        .groupBy(subscriptions.id, sql`5`)
         .orderBy(asc(subscriptions.id)),
     );
+    const rows = (await this.toSend(tenantId, planned, (r) => ({ id: r.id, customerId: r.customerId, endsAt: r.endsAt!, due: r.due!, at: r.at }))).map((r) => r.row);
     if (!rows.length) return none;
 
     // Whether something is left to pay is known only per customer: check some, spread over the list.
