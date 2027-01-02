@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
+import { taxOpen } from '../tax/tax-open';
 import { DatabaseService } from '../database/database.service';
 import { csvRow } from '../common/csv';
 import { buildZip, type ZipEntry } from '../common/zip';
@@ -61,6 +62,7 @@ export class DataExportService {
         .filter((n) => !SKIP_TABLES.has(n) && !n.startsWith('__'));
     });
 
+    const withTax = await this.db.withTenant(tenantId, (tx) => taxOpen(tx, tenantId));
     const entries: ZipEntry[] = [];
     const summary: string[] = [];
     let total = 0;
@@ -70,12 +72,14 @@ export class DataExportService {
     entries.push({ name: 'workspace.csv', data: this.toCsv(tenant ? [tenant] : []) });
 
     for (const table of tables) {
+      if (!withTax && table.startsWith('tax_')) continue;
       const rows = await this.db.withTenant(tenantId, async (tx) =>
         rowsOf(await tx.execute(sql`select * from ${sql.identifier(table)} where tenant_id = ${tenantId} limit ${ROW_CAP + 1}`)),
       );
       if (!rows.length) continue;
       const cut = rows.length > ROW_CAP;
       const kept = cut ? rows.slice(0, ROW_CAP) : rows;
+      if (table === 'customers' && !withTax) for (const r of kept) delete r.kra_pin;
       entries.push({ name: `${table}.csv`, data: this.toCsv(kept) });
       summary.push(`${table}.csv: ${kept.length.toLocaleString('en-KE')} rows${cut ? ' (first 100,000 only; ask NetPort support for the rest)' : ''}`);
       total += kept.length;

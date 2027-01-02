@@ -1,3 +1,6 @@
+import { TaxDays } from '../tax/tax-days.service';
+import { TaxPractice } from '../tax/tax-practice.service';
+import { TaxSender } from '../tax/tax-sender.service';
 import { Injectable, Logger, OnApplicationShutdown } from '@nestjs/common';
 import { AlertsService } from '../alerts/alerts.service';
 import { scrubText } from '../common/scrub';
@@ -68,6 +71,8 @@ export const SCHEDULES: { queue: QueueName; name: string; everyMs: number }[] = 
   { queue: QUEUES.billing, name: 'saas-ops', everyMs: 60 * 60_000 },
   { queue: QUEUES.billing, name: 'retention', everyMs: 24 * 60 * 60_000 },
   { queue: QUEUES.billing, name: 'whats-new-digest', everyMs: 60 * 60_000 },
+  { queue: QUEUES.billing, name: 'tax-tick', everyMs: 60_000 },
+  { queue: QUEUES.billing, name: 'tax-days', everyMs: 6 * 60 * 60_000 },
   { queue: QUEUES.notifications, name: 'webhooks-deliver', everyMs: 10_000 },
   { queue: QUEUES.notifications, name: 'push-send', everyMs: 5_000 },
   { queue: QUEUES.notifications, name: 'sms-results', everyMs: 60_000 },
@@ -124,6 +129,9 @@ export class WorkerHost implements OnApplicationShutdown {
     private readonly walletWarnings: WalletWarningsService,
     private readonly smsStock: SmsStockService,
     private readonly referralRewards: ReferralRewardsService,
+    private readonly taxSender: TaxSender,
+    private readonly taxDays: TaxDays,
+    private readonly taxPractice: TaxPractice,
   ) {}
 
   private handlers(): Record<QueueName, Handler> {
@@ -186,6 +194,9 @@ export class WorkerHost implements OnApplicationShutdown {
         if (job.name === 'referral-rewards') return this.referralRewards.run();
         if (job.name === 'saas-ops') return this.saasOps.runHourly();
         if (job.name === 'whats-new-digest') return this.whatsNew.sendDigests();
+        if (job.name === 'tax-tick') return this.taxSender.tick();
+        if (job.name === 'tax-days') return this.taxDays.run();
+        if (job.name === 'tax-practice') return this.taxPractice.execute((job.data as { runId: string }).runId);
         return this.billing.handle(job.name, job.data as Record<string, unknown>);
       },
     };

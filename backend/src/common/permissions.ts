@@ -22,6 +22,8 @@ export const PERMISSION_CODES = [
   'finance.view',
   'invoices.manage',
   'expenses.manage',
+  'tax.view',
+  'tax.manage',
   'tickets.view',
   'tickets.respond',
   'tickets.resolve',
@@ -133,6 +135,8 @@ export const PRESET_ROLES: { slug: PresetRoleSlug; name: string; description: st
       'finance.view',
       'invoices.manage',
       'expenses.manage',
+      'tax.view',
+      'tax.manage',
       'compensation.approve',
       'compliance.export',
       'billing.manage',
@@ -201,6 +205,7 @@ export const IMPLIED_PERMISSIONS: Readonly<Partial<Record<PermissionCode, readon
   'customers.view': ['customers.search'],
   'equipment.manage': ['equipment.view'],
   'messages.resend': ['messages.view'],
+  'tax.manage': ['tax.view'],
 };
 
 /** The five parts "Change business settings" was split into, one per tab of Business settings. */
@@ -240,6 +245,7 @@ export const MFA_REQUIRED_PERMISSIONS: readonly PermissionCode[] = [
   'customers.import',
   'customers.bulk',
   'billing.manage',
+  'tax.manage',
   'messages.wallet',
   'messages.gateways',
   'staff.manage',

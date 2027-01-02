@@ -42,7 +42,7 @@ export type TenantWallet = SmsWallet & { tenantId: string };
 /** One fault at one ISP, still going on. */
 export interface IspProblem {
   key: string;
-  area: "payments" | "sms" | "email" | "routers" | "jobs" | "sign_in";
+  area: "payments" | "sms" | "email" | "routers" | "jobs" | "sign_in" | "tax";
   level: "urgent" | "warning";
   title: string;
   since: string | null;

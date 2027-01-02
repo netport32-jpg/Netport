@@ -6,7 +6,7 @@ import { DatabaseService } from '../database/database.service';
 import { jobRuns } from '../queues/pulse';
 import { SCHEDULES } from '../queues/worker.host';
 
-export type ProblemArea = 'payments' | 'sms' | 'email' | 'routers' | 'jobs' | 'sign_in';
+export type ProblemArea = 'payments' | 'sms' | 'email' | 'routers' | 'jobs' | 'sign_in' | 'tax';
 export interface Problem {
   key: string;
   area: ProblemArea;
@@ -99,6 +99,9 @@ export class ProblemsService {
           with good as (select endpoint_id, max(created_at) as at from webhook_deliveries where tenant_id = ${tenantId} and status = 'delivered' group by 1)
           select min(w.created_at) as since, count(*)::int as times, null::int as customers from webhook_deliveries w left join good on good.endpoint_id = w.endpoint_id
           where w.tenant_id = ${tenantId} and w.status = 'failed' and w.created_at > ${since} and w.created_at > coalesce(good.at, '-infinity')`),
+        taxStopped: await one(sql`select min(connection_problem_at) as since, count(*)::int as times, null::int as customers from tax_sellers where tenant_id = ${tenantId} and mode = 'automatic' and connection_problem is not null`),
+        taxRefused: await one(sql`select min(updated_at) as since, count(*)::int as times, count(distinct customer_id)::int as customers from tax_documents where tenant_id = ${tenantId} and environment = 'live' and status = 'refused'`),
+        taxLate: await one(sql`select min(created_at) as since, count(*)::int as times, count(distinct customer_id)::int as customers from tax_documents where tenant_id = ${tenantId} and environment = 'live' and status in ('waiting', 'sent') and created_at < now() - interval '1 day'`),
         locked: await one(sql`select min(updated_at) as since, count(*)::int as times, 0 as customers from staff_users where tenant_id = ${tenantId} and locked_until > now()`),
       };
     });
@@ -124,6 +127,9 @@ export class ProblemsService {
     if (f.commands.times) add('routers.commands', 'routers', 'urgent', f.commands, 'A router refused to switch customers on or off', 'Customers may have paid and still be off. Open the router, press Test, then sync it.');
     if (f.stuck.times) add('jobs.stuck', 'jobs', 'urgent', f.stuck, `Work has been waiting for more than ${STUCK_MIN} minutes`, "Check that NetPort's background worker runs in Render.");
     if (f.webhooks.times) add('jobs.webhooks', 'jobs', 'warning', f.webhooks, "The ISP's own system does not take our updates", 'Ask whoever built that system to check its address. The ISP can send missed ones again under Developers.');
+    if (f.taxStopped.times) add('tax.stopped', 'tax', 'urgent', f.taxStopped, 'The tax provider does not accept the key of this ISP', 'Tax invoices wait. Ask the ISP to make a new key with the provider and connect it under Tax & eTIMS.');
+    if (f.taxRefused.times) add('tax.refused', 'tax', 'warning', f.taxRefused, `KRA refused ${some(f.taxRefused.times, 'tax invoice', 'tax invoices')}`, 'The ISP sees the reason of each one under Tax & eTIMS and can send it again.');
+    if (f.taxLate.times) add('tax.late', 'tax', 'warning', f.taxLate, `${some(f.taxLate.times, 'tax invoice has', 'tax invoices have')} waited for more than a day`, 'Look at Tax & eTIMS in the platform: a pause, a first invoice to approve, or the provider is away.');
     if (f.locked.times) add('sign_in.locked', 'sign_in', 'warning', { ...f.locked, times: null as unknown as number }, `${some(f.locked.times, 'team member is', 'team members are')} locked out after wrong passwords`, 'It ends by itself within minutes. If they did not try to sign in, tell the owner: someone may be guessing.');
 
     const notChecked: string[] = [];

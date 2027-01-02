@@ -76,6 +76,8 @@ export const customers = pgTable(
     termsAcceptedAt: ts('terms_accepted_at'),
     avatarUrl: text('avatar_url'),
     notes: text('notes'),
+    /** For tax invoices a business wants in its own name (src/tax). Empty unless the ISP uses them. */
+    kraPin: text('kra_pin'),
     /** Payment routing override: this customer always pays into this account (MASTER_PLAN §4.7). */
     collectionAccountId: uuid('collection_account_id').references(() => tenantCollectionAccounts.id, { onDelete: 'set null' }),
     /** Argon2id hash; null until the subscriber sets a password (invite / import / reset). */

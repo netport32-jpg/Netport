@@ -8,7 +8,7 @@ timestamps are `timestamptz` (displayed in Africa/Nairobi). "RLS" = row-level se
 (policy: `tenant_id >= app_rls_lo() AND tenant_id <= app_rls_hi()`, which Postgres can answer from a
 tenant index; tables where `tenant_id` may be NULL use `app_rls_bypass() OR tenant_id = app_current_tenant()`).
 
-Tables: 160. RLS-protected: 151.
+Tables: 169. RLS-protected: 160.
 
 ## Tables
 
@@ -860,6 +860,7 @@ Tables: 160. RLS-protected: 151.
 | `suspension_reason` | text | yes |  |
 | `suspension_note` | text | yes |  |
 | `suspended_at` | timestamp with time zone | yes |  |
+| `kra_pin` | text | yes |  |
 
 - FK: `FOREIGN KEY (collection_account_id) REFERENCES tenant_collection_accounts(id) ON DELETE SET NULL`
 - FK: `FOREIGN KEY (map_node_id) REFERENCES map_nodes(id) ON DELETE SET NULL`
@@ -2018,6 +2019,7 @@ Tables: 160. RLS-protected: 151.
 - FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
 - Index: `UNIQUE INDEX payments_checkout_uq (checkout_request_id) WHERE (checkout_request_id IS NOT NULL)`
 - Index: `INDEX payments_claimed_idx (tenant_id, claimed_reference) WHERE (claimed_reference IS NOT NULL)`
+- Index: `INDEX payments_credited_idx (tenant_id, credited_at) WHERE (credited_at IS NOT NULL)`
 - Index: `INDEX payments_customer_idx (customer_id, created_at)`
 - Index: `INDEX payments_duplicate_of_id_fk_idx (duplicate_of_id) WHERE (duplicate_of_id IS NOT NULL)`
 - Index: `INDEX payments_held_against_id_fk_idx (held_against_id) WHERE (held_against_id IS NOT NULL)`
@@ -3407,6 +3409,224 @@ Tables: 160. RLS-protected: 151.
 - FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
 - Index: `INDEX support_access_open_idx (status, expires_at)`
 - Index: `INDEX support_access_tenant_idx (tenant_id, created_at)`
+
+### `tax_day_checks` (RLS)
+
+| Column | Type | Null | Default |
+| --- | --- | --- | --- |
+| `seller_id` | uuid |  |  |
+| `tenant_id` | uuid | yes |  |
+| `day` | date |  |  |
+| `payments` | integer |  |  |
+| `invoices` | integer |  |  |
+| `credit_notes` | integer |  |  |
+| `paid_cents` | bigint |  |  |
+| `invoiced_cents` | bigint |  |  |
+| `credited_cents` | bigint |  |  |
+| `with_provider` | boolean |  |  |
+| `differences` | jsonb |  | `'[]'::jsonb` |
+| `checked_at` | timestamp with time zone |  | `now()` |
+
+- FK: `FOREIGN KEY (seller_id) REFERENCES tax_sellers(id) ON DELETE CASCADE`
+- FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
+- Index: `INDEX tax_day_checks_tenant_id_fk_idx (tenant_id)`
+
+### `tax_documents` (RLS)
+
+| Column | Type | Null | Default |
+| --- | --- | --- | --- |
+| `id` | uuid |  | `gen_random_uuid()` |
+| `tenant_id` | uuid | yes |  |
+| `seller_id` | uuid |  |  |
+| `environment` | text |  |  |
+| `kind` | text |  |  |
+| `number` | text |  |  |
+| `source_key` | text |  |  |
+| `payment_id` | uuid | yes |  |
+| `platform_payment_id` | uuid | yes |  |
+| `buyer_tenant_id` | uuid | yes |  |
+| `customer_id` | uuid | yes |  |
+| `run_id` | uuid | yes |  |
+| `original_id` | uuid | yes |  |
+| `reason` | text | yes |  |
+| `sold_at` | timestamp with time zone |  |  |
+| `line_key` | text |  |  |
+| `description` | text |  |  |
+| `price_cents` | bigint |  |  |
+| `discount_cents` | bigint |  | `0` |
+| `amount_cents` | bigint |  |  |
+| `tax_code` | text | yes |  |
+| `class_code` | text | yes |  |
+| `tax_cents` | bigint | yes |  |
+| `pay_code` | text |  |  |
+| `buyer_name` | text | yes |  |
+| `buyer_pin` | text | yes |  |
+| `seller_name` | text | yes |  |
+| `seller_pin` | text | yes |  |
+| `seller_address` | text | yes |  |
+| `status` | text |  | `'waiting'::text` |
+| `problem` | text | yes |  |
+| `tries` | integer |  | `0` |
+| `next_try_at` | timestamp with time zone |  | `now()` |
+| `claimed_until` | timestamp with time zone | yes |  |
+| `unsure` | boolean |  | `false` |
+| `first_sent_at` | timestamp with time zone | yes |  |
+| `provider_id` | text | yes |  |
+| `by_hand` | boolean |  | `false` |
+| `kra_number` | text | yes |  |
+| `kra_serial` | text | yes |  |
+| `kra_signature` | text | yes |  |
+| `kra_internal` | text | yes |  |
+| `kra_url` | text | yes |  |
+| `accepted_at` | timestamp with time zone | yes |  |
+| `amount_differs` | boolean |  | `false` |
+| `created_at` | timestamp with time zone |  | `now()` |
+| `updated_at` | timestamp with time zone |  | `now()` |
+
+- FK: `FOREIGN KEY (buyer_tenant_id) REFERENCES tenants(id) ON DELETE SET NULL`
+- FK: `FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE SET NULL`
+- FK: `FOREIGN KEY (original_id) REFERENCES tax_documents(id)`
+- FK: `FOREIGN KEY (payment_id) REFERENCES payments(id)`
+- FK: `FOREIGN KEY (platform_payment_id) REFERENCES platform_payments(id) ON DELETE SET NULL`
+- FK: `FOREIGN KEY (run_id) REFERENCES tax_practice_runs(id) ON DELETE CASCADE`
+- FK: `FOREIGN KEY (seller_id) REFERENCES tax_sellers(id) ON DELETE CASCADE`
+- FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
+- Index: `INDEX tax_documents_buyer_tenant_id_fk_idx (buyer_tenant_id, sold_at) WHERE (buyer_tenant_id IS NOT NULL)`
+- Index: `INDEX tax_documents_customer_id_fk_idx (customer_id, sold_at) WHERE (customer_id IS NOT NULL)`
+- Index: `INDEX tax_documents_due_idx (seller_id, next_try_at) WHERE (status = ANY (ARRAY['waiting'::text, 'sent'::text]))`
+- Index: `INDEX tax_documents_list_idx (seller_id, environment, sold_at)`
+- Index: `UNIQUE INDEX tax_documents_number_uq (seller_id, number)`
+- Index: `INDEX tax_documents_open_idx (seller_id, status) WHERE (status <> 'accepted'::text)`
+- Index: `INDEX tax_documents_original_id_fk_idx (original_id) WHERE (original_id IS NOT NULL)`
+- Index: `INDEX tax_documents_payment_id_fk_idx (payment_id) WHERE (payment_id IS NOT NULL)`
+- Index: `INDEX tax_documents_platform_payment_id_fk_idx (platform_payment_id) WHERE (platform_payment_id IS NOT NULL)`
+- Index: `INDEX tax_documents_run_id_fk_idx (run_id) WHERE (run_id IS NOT NULL)`
+- Index: `UNIQUE INDEX tax_documents_source_uq (seller_id, source_key)`
+- Index: `INDEX tax_documents_tenant_id_fk_idx (tenant_id)`
+
+### `tax_lines` (RLS)
+
+| Column | Type | Null | Default |
+| --- | --- | --- | --- |
+| `seller_id` | uuid |  |  |
+| `tenant_id` | uuid | yes |  |
+| `line_key` | text |  |  |
+| `tax_code` | text |  |  |
+| `class_code` | text |  |  |
+| `confirmed_by` | text |  |  |
+| `confirmed_at` | timestamp with time zone |  | `now()` |
+
+- FK: `FOREIGN KEY (seller_id) REFERENCES tax_sellers(id) ON DELETE CASCADE`
+- FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
+- Index: `INDEX tax_lines_tenant_id_fk_idx (tenant_id)`
+
+### `tax_practice_receipts` (RLS)
+
+| Column | Type | Null | Default |
+| --- | --- | --- | --- |
+| `run_id` | uuid |  |  |
+| `reference` | text |  |  |
+| `id` | text |  |  |
+| `kind` | text |  |  |
+| `original_id` | text | yes |  |
+| `amount_cents` | bigint |  |  |
+| `tax_cents` | bigint |  |  |
+| `sale_date` | date |  |  |
+| `ready_at` | timestamp with time zone |  |  |
+
+- FK: `FOREIGN KEY (run_id) REFERENCES tax_practice_runs(id) ON DELETE CASCADE`
+
+### `tax_practice_runs` (RLS)
+
+| Column | Type | Null | Default |
+| --- | --- | --- | --- |
+| `id` | uuid |  | `gen_random_uuid()` |
+| `status` | text |  | `'running'::text` |
+| `payments` | integer |  |  |
+| `results` | jsonb | yes |  |
+| `by_name` | text |  |  |
+| `started_at` | timestamp with time zone |  | `now()` |
+| `finished_at` | timestamp with time zone | yes |  |
+
+- Index: `UNIQUE INDEX tax_practice_runs_one_uq (status) WHERE (status = 'running'::text)`
+
+### `tax_proofs` (RLS)
+
+| Column | Type | Null | Default |
+| --- | --- | --- | --- |
+| `key` | text |  |  |
+| `confirmed` | boolean |  |  |
+| `note` | text |  |  |
+| `by_name` | text |  |  |
+| `updated_at` | timestamp with time zone |  | `now()` |
+
+### `tax_sellers` (RLS)
+
+| Column | Type | Null | Default |
+| --- | --- | --- | --- |
+| `id` | uuid |  | `gen_random_uuid()` |
+| `tenant_id` | uuid | yes |  |
+| `kind` | text |  |  |
+| `allowed` | boolean |  | `false` |
+| `mode` | text |  | `'off'::text` |
+| `start_date` | date | yes |  |
+| `kra_pin` | text | yes |  |
+| `registered_name` | text | yes |  |
+| `address` | text | yes |  |
+| `branch` | text | yes |  |
+| `vat_registered` | boolean | yes |  |
+| `charges_excise` | boolean | yes |  |
+| `excise_cleared` | boolean |  | `false` |
+| `hotspot_sales` | text | yes |  |
+| `environment` | text | yes |  |
+| `api_key_enc` | text | yes |  |
+| `api_key_last4` | text | yes |  |
+| `callback_token` | text |  | `replace(((gen_random_uuid())::text \|\| (gen_random_uuid())::text), '-'::text, ''::text)` |
+| `connected_at` | timestamp with time zone | yes |  |
+| `connected_name` | text | yes |  |
+| `connection_problem` | text | yes |  |
+| `connection_problem_at` | timestamp with time zone | yes |  |
+| `steps` | jsonb |  | `'{}'::jsonb` |
+| `number_prefix` | text |  |  |
+| `next_number` | integer |  | `1` |
+| `first_live_at` | timestamp with time zone | yes |  |
+| `first_approved_at` | timestamp with time zone | yes |  |
+| `first_approved_by` | text | yes |  |
+| `rest_until` | timestamp with time zone | yes |  |
+| `failed_tries` | integer |  | `0` |
+| `told_at` | timestamp with time zone | yes |  |
+| `created_at` | timestamp with time zone |  | `now()` |
+| `updated_at` | timestamp with time zone |  | `now()` |
+
+- FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
+- Index: `UNIQUE INDEX tax_sellers_callback_uq (callback_token)`
+- Index: `UNIQUE INDEX tax_sellers_isp_uq (tenant_id) WHERE (tenant_id IS NOT NULL)`
+- Index: `UNIQUE INDEX tax_sellers_own_uq (kind) WHERE (tenant_id IS NULL)`
+
+### `tax_stage` (RLS)
+
+| Column | Type | Null | Default |
+| --- | --- | --- | --- |
+| `id` | text |  | `'main'::text` |
+| `stage` | text |  | `'hidden'::text` |
+| `paused` | boolean |  | `false` |
+| `pause_reason` | text | yes |  |
+| `paused_at` | timestamp with time zone | yes |  |
+| `first_week_limit` | integer |  | `100` |
+| `updated_at` | timestamp with time zone |  | `now()` |
+
+### `tax_stage_log` (RLS)
+
+| Column | Type | Null | Default |
+| --- | --- | --- | --- |
+| `id` | uuid |  | `gen_random_uuid()` |
+| `what` | text |  |  |
+| `from_value` | text | yes |  |
+| `to_value` | text |  |  |
+| `reason` | text |  |  |
+| `missing` | jsonb |  | `'[]'::jsonb` |
+| `by_name` | text |  |  |
+| `created_at` | timestamp with time zone |  | `now()` |
 
 ### `tenant_android_apps` (RLS)
 

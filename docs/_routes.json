@@ -2017,6 +2017,18 @@
   },
   {
     "method": "GET",
+    "path": "/me/tax",
+    "controller": "MeTaxController",
+    "access": "subscriber"
+  },
+  {
+    "method": "PUT",
+    "path": "/me/tax/pin",
+    "controller": "MeTaxController",
+    "access": "subscriber"
+  },
+  {
+    "method": "GET",
     "path": "/me/terms",
     "controller": "MeController",
     "access": "subscriber"
@@ -3187,6 +3199,138 @@
   },
   {
     "method": "GET",
+    "path": "/platform/tax",
+    "controller": "PlatformTaxController",
+    "access": "platform_owner"
+  },
+  {
+    "method": "PUT",
+    "path": "/platform/tax/isps/:id",
+    "controller": "PlatformTaxController",
+    "access": "platform_owner"
+  },
+  {
+    "method": "PUT",
+    "path": "/platform/tax/limit",
+    "controller": "PlatformTaxController",
+    "access": "platform_owner"
+  },
+  {
+    "method": "DELETE",
+    "path": "/platform/tax/own/connection",
+    "controller": "PlatformTaxController",
+    "access": "platform_owner"
+  },
+  {
+    "method": "PUT",
+    "path": "/platform/tax/own/connection",
+    "controller": "PlatformTaxController",
+    "access": "platform_owner"
+  },
+  {
+    "method": "GET",
+    "path": "/platform/tax/own/days",
+    "controller": "PlatformTaxController",
+    "access": "platform_owner"
+  },
+  {
+    "method": "PUT",
+    "path": "/platform/tax/own/details",
+    "controller": "PlatformTaxController",
+    "access": "platform_owner"
+  },
+  {
+    "method": "GET",
+    "path": "/platform/tax/own/documents",
+    "controller": "PlatformTaxController",
+    "access": "platform_owner"
+  },
+  {
+    "method": "GET",
+    "path": "/platform/tax/own/documents.csv",
+    "controller": "PlatformTaxController",
+    "access": "platform_owner"
+  },
+  {
+    "method": "GET",
+    "path": "/platform/tax/own/documents/:id",
+    "controller": "PlatformTaxController",
+    "access": "platform_owner"
+  },
+  {
+    "method": "POST",
+    "path": "/platform/tax/own/documents/:id/by-hand",
+    "controller": "PlatformTaxController",
+    "access": "platform_owner"
+  },
+  {
+    "method": "POST",
+    "path": "/platform/tax/own/documents/:id/retry",
+    "controller": "PlatformTaxController",
+    "access": "platform_owner"
+  },
+  {
+    "method": "GET",
+    "path": "/platform/tax/own/lines",
+    "controller": "PlatformTaxController",
+    "access": "platform_owner"
+  },
+  {
+    "method": "PUT",
+    "path": "/platform/tax/own/lines",
+    "controller": "PlatformTaxController",
+    "access": "platform_owner"
+  },
+  {
+    "method": "PUT",
+    "path": "/platform/tax/own/mode",
+    "controller": "PlatformTaxController",
+    "access": "platform_owner"
+  },
+  {
+    "method": "PUT",
+    "path": "/platform/tax/own/steps",
+    "controller": "PlatformTaxController",
+    "access": "platform_owner"
+  },
+  {
+    "method": "POST",
+    "path": "/platform/tax/own/test",
+    "controller": "PlatformTaxController",
+    "access": "platform_owner"
+  },
+  {
+    "method": "PUT",
+    "path": "/platform/tax/pause",
+    "controller": "PlatformTaxController",
+    "access": "platform_owner"
+  },
+  {
+    "method": "POST",
+    "path": "/platform/tax/practice",
+    "controller": "PlatformTaxController",
+    "access": "platform_owner"
+  },
+  {
+    "method": "PUT",
+    "path": "/platform/tax/proofs",
+    "controller": "PlatformTaxController",
+    "access": "platform_owner"
+  },
+  {
+    "method": "POST",
+    "path": "/platform/tax/sellers/:id/approve-first",
+    "controller": "PlatformTaxController",
+    "access": "platform_owner"
+  },
+  {
+    "method": "PUT",
+    "path": "/platform/tax/stage",
+    "controller": "PlatformTaxController",
+    "access": "platform_owner"
+  },
+  {
+    "method": "GET",
     "path": "/platform/tenants",
     "controller": "PlatformController",
     "access": "platform_owner"
@@ -4171,6 +4315,114 @@
   },
   {
     "method": "GET",
+    "path": "/tax",
+    "controller": "TaxController",
+    "access": "staff: tax.view"
+  },
+  {
+    "method": "DELETE",
+    "path": "/tax/connection",
+    "controller": "TaxController",
+    "access": "staff: tax.manage"
+  },
+  {
+    "method": "PUT",
+    "path": "/tax/connection",
+    "controller": "TaxController",
+    "access": "staff: tax.manage"
+  },
+  {
+    "method": "GET",
+    "path": "/tax/customers/:id",
+    "controller": "TaxController",
+    "access": "staff: tax.view"
+  },
+  {
+    "method": "PUT",
+    "path": "/tax/customers/:id/pin",
+    "controller": "TaxController",
+    "access": "staff: tax.manage"
+  },
+  {
+    "method": "GET",
+    "path": "/tax/days",
+    "controller": "TaxController",
+    "access": "staff: tax.view"
+  },
+  {
+    "method": "PUT",
+    "path": "/tax/details",
+    "controller": "TaxController",
+    "access": "staff: tax.manage"
+  },
+  {
+    "method": "GET",
+    "path": "/tax/documents",
+    "controller": "TaxController",
+    "access": "staff: tax.view"
+  },
+  {
+    "method": "GET",
+    "path": "/tax/documents.csv",
+    "controller": "TaxController",
+    "access": "staff: tax.view"
+  },
+  {
+    "method": "GET",
+    "path": "/tax/documents/:id",
+    "controller": "TaxController",
+    "access": "staff: tax.view"
+  },
+  {
+    "method": "POST",
+    "path": "/tax/documents/:id/by-hand",
+    "controller": "TaxController",
+    "access": "staff: tax.manage"
+  },
+  {
+    "method": "POST",
+    "path": "/tax/documents/:id/retry",
+    "controller": "TaxController",
+    "access": "staff: tax.manage"
+  },
+  {
+    "method": "GET",
+    "path": "/tax/from-netport",
+    "controller": "TaxController",
+    "access": "staff: billing.manage"
+  },
+  {
+    "method": "GET",
+    "path": "/tax/lines",
+    "controller": "TaxController",
+    "access": "staff: tax.view"
+  },
+  {
+    "method": "PUT",
+    "path": "/tax/lines",
+    "controller": "TaxController",
+    "access": "staff: tax.manage"
+  },
+  {
+    "method": "PUT",
+    "path": "/tax/mode",
+    "controller": "TaxController",
+    "access": "staff: tax.manage"
+  },
+  {
+    "method": "PUT",
+    "path": "/tax/steps",
+    "controller": "TaxController",
+    "access": "staff: tax.manage"
+  },
+  {
+    "method": "POST",
+    "path": "/tax/test",
+    "controller": "TaxController",
+    "access": "staff: tax.manage"
+  },
+  {
+    "method": "GET",
     "path": "/tenant/android-app",
     "controller": "TwaController",
     "access": "staff: settings.app"
@@ -4647,6 +4899,12 @@
     "method": "POST",
     "path": "/webhooks/sms/platform/:token/dlr",
     "controller": "SmsWebhooksController",
+    "access": "public"
+  },
+  {
+    "method": "POST",
+    "path": "/webhooks/tax/:token",
+    "controller": "TaxWebhookController",
     "access": "public"
   },
   {

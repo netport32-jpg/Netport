@@ -73,6 +73,10 @@ Paths avoid forbidden Daraja words (`mpesa`, `safaricom`, `query`, …):
 
 STK matched by `CheckoutRequestID`. Paybill C2B by `AccountReference` / BillRef. Till Buy Goods → suspense queue.
 
+## Tax invoices
+
+`/tax` (staff, `tax.view` / `tax.manage`), `/me/tax` (customer) and `/platform/tax` (NetPort). Until NetPort opens them for an ISP, `/tax` answers 404 and `/me/tax` answers `{ available: false }`.
+
 ## Errors
 
 `{ statusCode, error, message, details?, requestId? }` with stable `error` codes (`MISSING_PERMISSION`, `EMAIL_NOT_VERIFIED`, `TENANT_NOT_FOUND`, …).

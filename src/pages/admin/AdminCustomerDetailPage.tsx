@@ -1,3 +1,4 @@
+import { CustomerTaxCard } from "@/components/tax/CustomerTaxCards";
 import { CustomerHoldCard } from "@/components/admin/customers/CustomerHoldCard";
 import { useState } from "react";
 import { useParams, Link, useNavigate } from "react-router-dom";
@@ -559,6 +560,7 @@ export default function AdminCustomerDetailPage() {
         canRequest={canAny(["customers.edit", "tickets.respond", "jobs.manage", "jobs.work", "network.manage"])}
       />
       <CustomerKycCard customerId={customer.id} kyc={customer.kyc} canEdit={canEdit} />
+      {can("tax.view") && <CustomerTaxCard customerId={customer.id} canEdit={can("tax.manage")} />}
       {can("settings.rules") && <CustomerHoldCard customerId={customer.id} />}
       <MarketingConsentCard customerId={customer.id} canEdit={canEdit} />
       <CustomerFieldsCard customerId={customer.id} values={customer.customFields ?? {}} externalRef={customer.externalRef} sourceSystem={customer.sourceSystem} canEdit={canEdit} />

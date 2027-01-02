@@ -57,7 +57,7 @@ async function ensure() {
     // Money records are facts: the app may only add them, and may not remove payments or bills.
     // Triggers refuse it too (migrations 0047 and 0058); the GRANT above gives the rights back each time.
     const only = {
-      'UPDATE, DELETE': ['payment_decisions', 'customer_credits', 'payment_events', 'audit_logs', 'tenant_message_ledger', 'assistant_ledger', 'service_extensions'],
+      'UPDATE, DELETE': ['payment_decisions', 'customer_credits', 'payment_events', 'audit_logs', 'tenant_message_ledger', 'assistant_ledger', 'service_extensions', 'tax_stage_log'],
       DELETE: ['payments', 'invoices', 'reversal_requests', 'mpesa_callbacks', 'platform_invoices', 'platform_payments'],
     };
     // Before migration 0058 has run, the old rights stay as they were.

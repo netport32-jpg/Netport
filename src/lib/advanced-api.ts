@@ -32,6 +32,8 @@ export interface AuditQuery {
 
 export const advancedApi = {
   // ---------- Roles ----------
+  /** What this ISP can give: a part NetPort has not opened yet is not in it. */
+  permissionCodes: async () => (await api.list<{ code: string }>("/permissions")).map((p) => p.code),
   listRoles: () => api.list<StaffRole>("/roles"),
   listPermissions: () => api.list<PermissionCatalogueEntry>("/permissions"),
   cloneRole: (sourceRoleId: UUID, name: string, description?: string) =>

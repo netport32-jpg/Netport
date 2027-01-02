@@ -49,7 +49,7 @@ const RULES: Rule[] = [
 /** Kept seven years. Nothing in NetPort removes them by age; a test checks that no rule above ever names one. */
 export const MONEY_TABLES = [
   'payments', 'payment_events', 'payment_decisions', 'invoices', 'customer_credits', 'reversal_requests', 'mpesa_callbacks', 'expenses', 'sales_documents',
-  'platform_invoices', 'platform_payments', 'tenant_message_ledger', 'assistant_ledger', 'service_extensions',
+  'platform_invoices', 'platform_payments', 'tenant_message_ledger', 'assistant_ledger', 'service_extensions', 'tax_documents', 'tax_day_checks',
 ];
 export const RULE_TABLES = RULES.map((r) => r.table);
 

@@ -1,6 +1,6 @@
 import { assertPlatformRole } from '../platform/platform-roles';
 import type { PlatformRole } from '../database/schema';
-import { CanActivate, ExecutionContext, Injectable } from '@nestjs/common';
+import { CanActivate, ExecutionContext, Injectable, NotFoundException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import type { Request } from 'express';
 import { ANY_PERMISSIONS, IS_PUBLIC, PERMISSIONS, PLATFORM_ROLES, PRINCIPALS, STEP_UP } from '../common/decorators';
@@ -68,6 +68,8 @@ export class AuthGuard implements CanActivate {
     if (required && required.length > 0) {
       if (principal.type !== 'staff' || !hasAllPermissions(principal.permissions, required)) {
         const missing = principal.type === 'staff' ? required.filter((c) => !principal.permissions.has(c)) : required;
+        // The same words as for an address that does not exist.
+        if (principal.type === 'staff' && (await this.loader.isHidden(missing, principal.tenantId))) throw new NotFoundException(`Cannot ${req.method} ${req.url}`);
         throw forbidden(`Missing permission: ${missing.join(', ')}`, 'MISSING_PERMISSION');
       }
     }

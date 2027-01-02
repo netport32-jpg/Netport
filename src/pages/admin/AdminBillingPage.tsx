@@ -7,6 +7,7 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import { Money } from "@/components/ui/money";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { TaxInvoicesFromNetport } from "@/components/tax/CustomerTaxCards";
 import { CloseAccountCard } from "@/components/admin/billing/CloseAccountCard";
 import { PayNetPort } from "@/components/admin/billing/PayNetPort";
 import { PayAheadCard } from "@/components/admin/billing/PayAheadCard";
@@ -253,6 +254,8 @@ export default function AdminBillingPage() {
           </Table>
         )}
       </section>
+
+      <TaxInvoicesFromNetport />
 
       {!session?.support && <CloseAccountCard />}
     </div>

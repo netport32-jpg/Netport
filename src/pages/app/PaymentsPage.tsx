@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Receipt, Smartphone, Building2, Share2, Ticket, Wallet, Loader2 } from "lucide-react";
+import { MyTaxInvoices } from "@/components/tax/CustomerTaxCards";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
 import { Money } from "@/components/ui/money";
@@ -186,6 +187,8 @@ export default function PaymentsPage() {
           </ul>
         )}
       </section>
+
+      <MyTaxInvoices />
     </div>
   );
 }

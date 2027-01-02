@@ -183,6 +183,7 @@ export class RecycleService {
             locationSource: null,
             avatarUrl: null,
             notes: null,
+            kraPin: null,
             passwordHash: null,
             idType: null,
             idNumberEnc: null,

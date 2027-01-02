@@ -7,7 +7,7 @@ import { errorMessage } from "@/lib/api";
 import { formatDate } from "@/lib/format";
 import { platformApi, type IspProblem } from "@/lib/platform-api";
 
-const AREA: Record<IspProblem["area"], string> = { payments: "Payments", sms: "SMS", email: "Email", routers: "Routers", jobs: "Background work", sign_in: "Sign-in" };
+const AREA: Record<IspProblem["area"], string> = { payments: "Payments", sms: "SMS", email: "Email", routers: "Routers", jobs: "Background work", sign_in: "Sign-in", tax: "Tax invoices" };
 
 export const useProblems = (tenantId: string) =>
   useQuery({ queryKey: ["plat", "problems", tenantId], queryFn: () => platformApi.tenantProblems(tenantId), enabled: !!tenantId, refetchInterval: 60_000 });

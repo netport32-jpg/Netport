@@ -77,6 +77,8 @@ const AdminRequestsPage = lazy(() => import("@/pages/admin/AdminRequestsPage"));
 const AdminCustomerDetailPage = lazy(() => import("@/pages/admin/AdminCustomerDetailPage"));
 const AdminPlansPage = lazy(() => import("@/pages/admin/AdminPlansPage"));
 const AdminDocumentsPage = lazy(() => import("@/pages/admin/AdminDocumentsPage"));
+const AdminTaxPage = lazy(() => import("@/pages/admin/AdminTaxPage"));
+const PlatformTaxPage = lazy(() => import("@/pages/platform/PlatformTaxPage"));
 const AdminExpensesPage = lazy(() => import("@/pages/admin/AdminExpensesPage"));
 const AdminDevelopersPage = lazy(() => import("@/pages/admin/AdminDevelopersPage"));
 const AdminDataPage = lazy(() => import("@/pages/admin/AdminDataPage"));
@@ -320,6 +322,7 @@ const App = () => (
                 <Route path="payments" element={<PermissionRoute permission="payments.view"><AdminPaymentsPage /></PermissionRoute>} />
                 <Route path="invoices" element={<PermissionRoute permission="finance.view"><AdminDocumentsPage /></PermissionRoute>} />
                 <Route path="expenses" element={<PermissionRoute permission="finance.view"><AdminExpensesPage /></PermissionRoute>} />
+                <Route path="tax" element={<AdminTaxPage />} />
                 <Route path="billing" element={<PermissionRoute permission="billing.manage"><AdminBillingPage /></PermissionRoute>} />
                 <Route path="billing/sms" element={<PermissionRoute permission={["billing.manage", "messages.wallet"]} any><AdminSmsCreditsPage /></PermissionRoute>} />
                 <Route path="messages" element={<PermissionRoute permission="messages.view"><AdminMessagesPage /></PermissionRoute>} />
@@ -380,6 +383,7 @@ const App = () => (
                 <Route path="billing" element={<PlatformBillingPage />} />
                 <Route path="records" element={<PlatformRecordsPage />} />
                 <Route path="receiving" element={<PlatformReceivingPage />} />
+                <Route path="tax" element={<PlatformTaxPage />} />
                 <Route path="messaging" element={<PlatformMessagingPage />} />
                 <Route path="assistant" element={<PlatformAssistantPage />} />
                 <Route path="plans" element={<PlatformPlansPage />} />

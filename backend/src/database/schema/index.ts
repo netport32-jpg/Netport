@@ -21,3 +21,4 @@ export * from './developer';
 export * from './payment-gateways';
 export * from './files';
 export * from './records';
+export * from './tax';

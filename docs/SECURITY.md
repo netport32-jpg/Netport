@@ -130,6 +130,16 @@ Staff routes use **AND** of `@RequirePermissions(...)`. Privilege escalation (gr
 - **Migration:** `decryptSecret(payload, tenantId)` tries tenant AAD → global AAD → no AAD (legacy pre-AAD ciphertext), then the previous key if `DATA_ENCRYPTION_KEY_PREVIOUS` is set. Re-saving a secret upgrades it to tenant-bound AAD.
 - One OAuth token per shortcode, Redis lock (new token invalidates old).
 
+### Tax invoices (eTIMS)
+
+- **Hidden means not there.** One SQL function, `tax_open(isp)`, decides who sees them. For anyone else the addresses give the same 404 as an address that does not exist, and `tax.*` is missing from their session, roles and permission list. Menus, guides, search and the data download do not mention it.
+- Only NetPort's **owner** moves the stage, allows an ISP, or approves a seller's first real invoice; each asks for the second step again and is written to `tax_stage_log`, which cannot be changed.
+- The provider's key is encrypted for its ISP, shown as its last four characters only, and refused when its KRA PIN is not the one filled in. Saving, removing it and switching on or off ask for the second step again.
+- The provider's callback (`/webhooks/tax/:token`) carries no trust: it only makes us ask the provider sooner. What counts is the answer to our own question.
+- **Never twice:** a payment can have one invoice (`unique (seller, source_key)`). Before sending we write that the outcome is unknown, and after a lost answer we look the number up before sending again.
+- An accepted invoice cannot be changed or deleted in the database (`tax_document_kept`). Only a credit note corrects it.
+- The printed code to scan is drawn only for an https address under `kra.go.ke`.
+
 ## Records that are never changed
 
 Migration `0058_money_records.sql`. The database refuses these, also for the server's own user:

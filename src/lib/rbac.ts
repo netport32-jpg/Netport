@@ -30,6 +30,8 @@ export type PermissionCode =
   | "finance.view"
   | "invoices.manage"
   | "expenses.manage"
+  | "tax.view"
+  | "tax.manage"
   | "tickets.view"
   | "tickets.respond"
   | "tickets.resolve"
@@ -121,6 +123,8 @@ export const PERMISSIONS: PermissionDef[] = [
   { code: "finance.view",         module: "finance",   label: "See revenue figures",   description: "Revenue, churn and MRR figures, expenses, VAT and what you owe NetPort." },
   { code: "invoices.manage",      module: "finance",   label: "Write invoices and quotes", description: "Create, edit, send and mark paid the invoices and quotes you write yourself (installation, equipment, corporate links)." },
   { code: "expenses.manage",      module: "finance",   label: "Record expenses",       description: "Add, edit and remove business expenses. Seeing them needs See revenue figures." },
+  { code: "tax.view", module: "finance", label: "See tax invoices", description: "Tax invoices sent to KRA, their state, and the file for the accountant." },
+  { code: "tax.manage", module: "finance", label: "Manage tax invoices", description: "Set up tax invoices, choose tax codes, send refused ones again and switch sending on or off." },
   { code: "plans.view",           module: "finance",   label: "See packages",          description: "Browse the package catalogue and prices." },
   { code: "plans.manage",         module: "finance",   label: "Change packages",       description: "Create, edit and retire packages." },
   { code: "compensation.manage",  module: "finance",   label: "Plan compensation",     description: "Choose who gets extra time or credit after an outage or as goodwill, preview the cost and ask for approval." },
@@ -190,6 +194,7 @@ export const IMPLIED_PERMISSIONS: Partial<Record<PermissionCode, PermissionCode[
   "customers.view": ["customers.search"],
   "equipment.manage": ["equipment.view"],
   "messages.resend": ["messages.view"],
+  "tax.manage": ["tax.view"],
 };
 
 /** One per tab of Business settings. */
@@ -244,6 +249,7 @@ export const PRESET_ROLES: PresetRoleDef[] = [
       "finance.view",
       "invoices.manage",
       "expenses.manage",
+      "tax.view", "tax.manage",
       "compensation.approve", "compliance.export",
       "billing.manage",
       "analytics.view",

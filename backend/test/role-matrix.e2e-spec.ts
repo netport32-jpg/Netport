@@ -29,6 +29,7 @@ const PAGE: Record<string, string> = {
   '/admin/payments': '/payments',
   '/admin/invoices': '/finance/documents',
   '/admin/expenses': '/finance/expenses',
+  '/admin/tax': '/tax',
   '/admin/plans': '/plans',
   '/admin/compensation': '/compensation',
   '/admin/tickets': '/tickets',
@@ -95,6 +96,8 @@ const BUTTONS: [file: string, perms: string[], method: 'get' | 'post' | 'put' | 
   [`${P}AdminDocumentsPage.tsx`, ['invoices.manage'], 'post', '/finance/documents'],
   [`${P}AdminExpensesPage.tsx`, ['expenses.manage'], 'post', '/finance/expenses'],
   [`${P}AdminExpensesPage.tsx`, ['settings.payments'], 'put', '/finance/tax'],
+  [`${P}AdminTaxPage.tsx`, ['tax.manage'], 'put', '/tax/details'],
+  [`${P}AdminTaxPage.tsx`, ['tax.manage'], 'post', '/tax/test'],
   [`${P}AdminCompensationPage.tsx`, ['compensation.manage'], 'post', '/compensation/preview'],
   [`${P}AdminCompensationPage.tsx`, ['compensation.approve'], 'post', `/compensation/${ID}/decide`],
   [`${P}AdminCompensationPage.tsx`, ['settings.rules'], 'put', '/compensation/policy'],
@@ -127,6 +130,8 @@ describe('Ready-made roles: the button and the server agree', () => {
   beforeAll(async () => {
     ctx = await createTestContext();
     t = await setupTenant(ctx);
+    // Hidden tax invoices answer like an unknown address (see tax.e2e-spec); here they are open.
+    await ctx.admin.query(`update tax_stage set stage = 'all'`);
   });
   afterAll(() => ctx.close());
 

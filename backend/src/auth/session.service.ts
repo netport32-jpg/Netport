@@ -24,6 +24,7 @@ import { BLOCKED_MESSAGE, signInAccess } from './pay-only.rules';
 import { signAccessToken } from './tokens';
 import { MfaService } from './mfa/mfa.service';
 import { withImpliedPermissions } from '../common/permissions';
+import { shownCodes } from '../tax/tax-open';
 
 export interface SessionUser {
   id: string;
@@ -551,6 +552,7 @@ export class SessionService {
           .from(staffRoleAssignments)
           .innerJoin(staffRolePermissions, eq(staffRolePermissions.roleId, staffRoleAssignments.roleId))
           .where(eq(staffRoleAssignments.staffId, id));
+        const shown = await shownCodes(tx, t.id, perms, (p) => p.code);
         return {
           ...base,
           role: 'staff',
@@ -565,7 +567,7 @@ export class SessionService {
             createdAt: u.createdAt.toISOString(),
           },
           tenant: t,
-          permissions: [...withImpliedPermissions(perms.map((p) => p.code))].sort(),
+          permissions: [...withImpliedPermissions(shown.map((p) => p.code))].sort(),
           staffRoles: roles,
           // Filled in after this transaction (the MFA lookups use their own).
           security: { mfaEnrolled: false, mfaRequired: false, mfaSetupBy: u.mfaGraceUntil?.toISOString() ?? null, homeRoute: u.homeRoute },

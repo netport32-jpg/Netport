@@ -15,6 +15,18 @@ export interface ReleaseNote {
 
 export const RELEASES: ReleaseNote[] = [
   {
+    // For NetPort only: ISPs hear of it when the owner opens it for them.
+    id: '2027-01-tax-invoices-netport',
+    date: '2027-01-04T09:00:00+03:00',
+    title: 'Tax invoices (eTIMS), hidden until you open them',
+    audience: 'platform',
+    items: [
+      { text: 'KRA tax invoices for each payment are built in. No ISP or customer can see them, and nothing is sent.', link: '/platform/tax' },
+      { text: 'Open them step by step: practice, NetPort itself, the ISPs you choose, then everyone. Each step shows what must be ready first.', link: '/platform/tax' },
+      { text: 'You check the first real invoice of every seller yourself, and one button stops all sending.', link: '/platform/tax' },
+    ],
+  },
+  {
     id: '2027-01-daily-work',
     date: '2027-01-03T18:00:00+03:00',
     title: 'Change many customers at once, moving house, and finer permissions',

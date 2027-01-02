@@ -336,6 +336,8 @@
 | PATCH | `/me/subscription` | subscriber |
 | POST | `/me/subscription/pause` | subscriber |
 | POST | `/me/subscription/resume` | subscriber |
+| GET | `/me/tax` | subscriber |
+| PUT | `/me/tax/pin` | subscriber |
 | GET | `/me/terms` | subscriber |
 | POST | `/me/terms/accept` | subscriber |
 | GET | `/me/tickets` | subscriber |
@@ -531,6 +533,28 @@
 | POST | `/platform/support-access/:id/end` | platform_owner |
 | POST | `/platform/support-access/:id/session` | platform_owner |
 | POST | `/platform/support-access/incident` | platform_owner |
+| GET | `/platform/tax` | platform_owner |
+| PUT | `/platform/tax/isps/:id` | platform_owner |
+| PUT | `/platform/tax/limit` | platform_owner |
+| DELETE | `/platform/tax/own/connection` | platform_owner |
+| PUT | `/platform/tax/own/connection` | platform_owner |
+| GET | `/platform/tax/own/days` | platform_owner |
+| PUT | `/platform/tax/own/details` | platform_owner |
+| GET | `/platform/tax/own/documents` | platform_owner |
+| GET | `/platform/tax/own/documents.csv` | platform_owner |
+| GET | `/platform/tax/own/documents/:id` | platform_owner |
+| POST | `/platform/tax/own/documents/:id/by-hand` | platform_owner |
+| POST | `/platform/tax/own/documents/:id/retry` | platform_owner |
+| GET | `/platform/tax/own/lines` | platform_owner |
+| PUT | `/platform/tax/own/lines` | platform_owner |
+| PUT | `/platform/tax/own/mode` | platform_owner |
+| PUT | `/platform/tax/own/steps` | platform_owner |
+| POST | `/platform/tax/own/test` | platform_owner |
+| PUT | `/platform/tax/pause` | platform_owner |
+| POST | `/platform/tax/practice` | platform_owner |
+| PUT | `/platform/tax/proofs` | platform_owner |
+| POST | `/platform/tax/sellers/:id/approve-first` | platform_owner |
+| PUT | `/platform/tax/stage` | platform_owner |
 | GET | `/platform/tenants` | platform_owner |
 | POST | `/platform/tenants` | platform_owner |
 | DELETE | `/platform/tenants/:id` | platform_owner |
@@ -695,6 +719,24 @@
 | POST | `/support-access/:id/end` | staff: settings.rules |
 | GET | `/support-access/active` | staff |
 | POST | `/support-access/session/leave` | staff |
+| GET | `/tax` | staff: tax.view |
+| DELETE | `/tax/connection` | staff: tax.manage |
+| PUT | `/tax/connection` | staff: tax.manage |
+| GET | `/tax/customers/:id` | staff: tax.view |
+| PUT | `/tax/customers/:id/pin` | staff: tax.manage |
+| GET | `/tax/days` | staff: tax.view |
+| PUT | `/tax/details` | staff: tax.manage |
+| GET | `/tax/documents` | staff: tax.view |
+| GET | `/tax/documents.csv` | staff: tax.view |
+| GET | `/tax/documents/:id` | staff: tax.view |
+| POST | `/tax/documents/:id/by-hand` | staff: tax.manage |
+| POST | `/tax/documents/:id/retry` | staff: tax.manage |
+| GET | `/tax/from-netport` | staff: billing.manage |
+| GET | `/tax/lines` | staff: tax.view |
+| PUT | `/tax/lines` | staff: tax.manage |
+| PUT | `/tax/mode` | staff: tax.manage |
+| PUT | `/tax/steps` | staff: tax.manage |
+| POST | `/tax/test` | staff: tax.manage |
 | GET | `/tenant/android-app` | staff: settings.app |
 | PUT | `/tenant/android-app` | staff: settings.app |
 | GET | `/tenant/bank-accounts` | staff: settings.payments |
@@ -775,6 +817,7 @@
 | POST | `/webhooks/sms/:token/inbound` | public |
 | POST | `/webhooks/sms/platform/:token` | public |
 | POST | `/webhooks/sms/platform/:token/dlr` | public |
+| POST | `/webhooks/tax/:token` | public |
 | GET | `/webhooks/whatsapp` | public |
 | POST | `/webhooks/whatsapp` | public |
 | POST | `/webhooks/whatsapp/d360/:token` | public |

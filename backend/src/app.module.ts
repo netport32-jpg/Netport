@@ -38,6 +38,7 @@ import { FeedbackModule } from './feedback/feedback.module';
 import { StatusModule } from './status/status.module';
 import { WhatsNewModule } from './whats-new/whats-new.module';
 import { NotificationsModule } from './notifications/notifications.module';
+import { TaxModule } from './tax/tax.module';
 import { WorkerModule } from './queues/worker.module';
 import { PlansModule } from './plans/plans.module';
 import { AnalyticsModule } from './analytics/analytics.module';
@@ -83,6 +84,7 @@ export const DOMAIN_MODULES = [
   FeedbackModule,
   StatusModule,
   WhatsNewModule,
+  TaxModule,
   WorkerModule,
 ];
 

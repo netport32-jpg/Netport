@@ -8,6 +8,7 @@ import { supportPermissions } from '../support-access/support-access.rules';
 import { signInAccess } from './pay-only.rules';
 import type { AccessClaims } from './tokens';
 import { withImpliedPermissions } from '../common/permissions';
+import { isTaxCode, shownCodes, taxOpen } from '../tax/tax-open';
 import { whyOver } from '../config/session-limits';
 
 /** Resolves a verified access token into a live principal, re-checking status and revocation in the DB. */
@@ -51,6 +52,11 @@ export class PrincipalLoader {
     // The same answer for a sign-in that ran out: the browser then asks to renew, and hears why it may not.
     if (!s || s.revokedAt || s.expiresAt < new Date() || whyOver(s, s.at)) throw unauthorized('Session revoked', 'SESSION_REVOKED');
     return s;
+  }
+
+  /** A missing permission that this ISP must not even hear of. */
+  async isHidden(missing: readonly string[], tenantId: string): Promise<boolean> {
+    return missing.some(isTaxCode) && !(await this.db.withTenant(tenantId, (tx) => taxOpen(tx, tenantId)));
   }
 
   async load(claims: AccessClaims): Promise<Principal> {
@@ -103,6 +109,7 @@ export class PrincipalLoader {
           .from(staffRoleAssignments)
           .innerJoin(staffRolePermissions, eq(staffRolePermissions.roleId, staffRoleAssignments.roleId))
           .where(eq(staffRoleAssignments.staffId, u.id));
+        const held = await shownCodes(tx, tenantId, rows, (r) => r.code);
         await tx
           .update(staffUsers)
           .set({ lastSeenAt: sql`now()` })
@@ -115,7 +122,7 @@ export class PrincipalLoader {
           email: u.email ?? '',
           name: u.fullName,
           isOwner: u.isOwner,
-          permissions: withImpliedPermissions(rows.map((r) => r.code)),
+          permissions: withImpliedPermissions(held.map((r) => r.code)),
           stepUpAt: s.stepUpAt,
           tenantStatus: tenant.status,
           tenantClosed: !!tenant.closedAt,

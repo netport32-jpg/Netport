@@ -108,6 +108,8 @@ const PUBLIC_ROUTES = new Set([
   'POST /webhooks/whatsapp',
   // Bounce and spam reports from Resend: signed with the webhook secret, refused without one (src/messaging).
   'POST /webhooks/resend',
+  // Only makes us ask the tax provider sooner; nothing in the message is believed.
+  'POST /webhooks/tax/:token',
   // Android app (src/twa): build manifest and app-link proof. Branding and certificate fingerprints only, no secrets.
   'GET /public/twa/:file',
   'GET /.well-known/assetlinks.json',

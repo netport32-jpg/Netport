@@ -21,6 +21,11 @@ export default function AdminRolesPage() {
   const { can } = useAdminPermissions();
   const { data: roles } = useQuery({ queryKey: ["adv", "roles"], queryFn: advancedApi.listRoles });
 
+  const offered = useQuery({ queryKey: ["adv", "permissions"], queryFn: advancedApi.permissionCodes });
+  /** Tax invoices are listed only once NetPort opened them for this ISP. */
+  const inModule = (mod: PermissionModule) => PERMISSIONS_BY_MODULE[mod].filter((p) => !p.code.startsWith("tax.") || offered.data?.includes(p.code));
+  const offeredCount = (Object.keys(PERMISSIONS_BY_MODULE) as PermissionModule[]).reduce((a, m) => a + inModule(m).length, 0);
+
   const [activeId, setActiveId] = useState<string | null>(null);
   const active = roles?.find((r) => r.id === activeId) ?? roles?.[0];
   const [draft, setDraft] = useState<Set<PermissionCode> | null>(null);
@@ -90,7 +95,7 @@ export default function AdminRolesPage() {
 
   const toggleModule = (mod: PermissionModule, on: boolean) => {
     const next = new Set(current);
-    PERMISSIONS_BY_MODULE[mod].forEach((p) => (on ? next.add(p.code) : next.delete(p.code)));
+    inModule(mod).forEach((p) => (on ? next.add(p.code) : next.delete(p.code)));
     setDraft(next);
   };
 
@@ -132,7 +137,7 @@ export default function AdminRolesPage() {
                 <h2 className="font-display text-lg font-bold">{active.name}</h2>
                 <p className="text-xs text-muted-foreground">{active.description}</p>
                 <p className="mt-1 text-[10px] text-muted-foreground">
-                  {current.size} of {Object.values(PERMISSIONS_BY_MODULE).flat().length} permissions
+                  {current.size} of {offeredCount} permissions
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -164,7 +169,7 @@ export default function AdminRolesPage() {
 
             <div className="mt-4 grid gap-4 md:grid-cols-2">
               {(Object.keys(PERMISSIONS_BY_MODULE) as PermissionModule[]).map((mod) => {
-                const perms = PERMISSIONS_BY_MODULE[mod];
+                const perms = inModule(mod);
                 const allOn = perms.every((p) => current.has(p.code));
                 const someOn = perms.some((p) => current.has(p.code));
                 return (

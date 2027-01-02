@@ -3,6 +3,7 @@ import { Injectable } from '@nestjs/common';
 import { and, asc, desc, eq, gte, inArray, isNotNull, lt, sql } from 'drizzle-orm';
 import { currentStore } from '../common/context';
 import { DatabaseService, type Tx } from '../database/database.service';
+import { isTaxCode, shownCodes, taxOpen } from '../tax/tax-open';
 import { auditLogs, mfaFactors, permissions, staffRoleAssignments, staffRolePermissions, staffRoles, staffUsers, tenants } from '../database/schema';
 import { badRequest, conflict, forbidden, notFound } from '../common/errors';
 import type { StaffPrincipal } from '../common/principal';
@@ -93,7 +94,7 @@ export class StaffService {
     if (roles.length !== new Set(roleIds).size) throw badRequest('ROLE_NOT_FOUND', 'One or more roles do not exist');
     if (actor.isOwner) return;
     const perms = await tx.selectDistinct({ code: staffRolePermissions.permissionCode }).from(staffRolePermissions).where(inArray(staffRolePermissions.roleId, roleIds));
-    const beyond = perms.map((p) => p.code).filter((c) => !actor.permissions.has(c));
+    const beyond = (await shownCodes(tx, actor.tenantId, perms, (p) => p.code)).map((p) => p.code).filter((c) => !actor.permissions.has(c));
     if (beyond.length) throw forbidden(`You can't grant permissions you don't have: ${beyond.join(', ')}`, 'PRIVILEGE_ESCALATION');
   }
 
@@ -108,7 +109,7 @@ export class StaffService {
       .from(staffRoleAssignments)
       .innerJoin(staffRolePermissions, eq(staffRolePermissions.roleId, staffRoleAssignments.roleId))
       .where(eq(staffRoleAssignments.staffId, staffId));
-    if (perms.some((p) => !actor.permissions.has(p.code))) throw forbidden('This person has permissions you do not have. Ask the owner or an administrator.', 'PRIVILEGE_ESCALATION');
+    if ((await shownCodes(tx, actor.tenantId, perms, (p) => p.code)).some((p) => !actor.permissions.has(p.code))) throw forbidden('This person has permissions you do not have. Ask the owner or an administrator.', 'PRIVILEGE_ESCALATION');
   }
 
   private async setRoles(tx: Tx, tenantId: string, staffId: string, roleIds: string[]) {
@@ -295,10 +296,11 @@ export class StaffService {
 
   // ---------------- Roles ----------------
 
-  async listRoles() {
+  async listRoles(tenantId: string) {
     return this.db.tx(async (tx) => {
       const rows = await tx.select().from(staffRoles).orderBy(desc(staffRoles.isPreset), asc(staffRoles.name));
-      const perms = rows.length ? await tx.select().from(staffRolePermissions).where(inArray(staffRolePermissions.roleId, rows.map((r) => r.id))) : [];
+      const all = rows.length ? await tx.select().from(staffRolePermissions).where(inArray(staffRolePermissions.roleId, rows.map((r) => r.id))) : [];
+      const perms = await shownCodes(tx, tenantId, all, (p) => p.permissionCode);
       return rows.map((r) => toRoleDto(r, perms.filter((p) => p.roleId === r.id).map((p) => p.permissionCode)));
     });
   }
@@ -309,7 +311,8 @@ export class StaffService {
       if (!src) throw notFound('Role', 'ROLE_NOT_FOUND');
       const [dupe] = await tx.select({ id: staffRoles.id }).from(staffRoles).where(sql`lower(${staffRoles.name}) = ${name.toLowerCase()}`);
       if (dupe) throw conflict('ROLE_NAME_TAKEN', `A role named "${name}" already exists`);
-      const perms = (await tx.select().from(staffRolePermissions).where(eq(staffRolePermissions.roleId, src.id))).map((p) => p.permissionCode);
+      // A right this ISP cannot see is not copied either: nobody would know that the new role has it.
+      const perms = (await shownCodes(tx, actor.tenantId, await tx.select().from(staffRolePermissions).where(eq(staffRolePermissions.roleId, src.id)), (p) => p.permissionCode)).map((p) => p.permissionCode);
       const copied = withoutLegacy(perms);
       if (!actor.isOwner) {
         const beyond = copied.filter((c) => !actor.permissions.has(c));
@@ -344,26 +347,30 @@ export class StaffService {
         }
       }
       const [u] = await tx.update(staffRoles).set({ limits: { ...r.limits, ...limits } }).where(eq(staffRoles.id, roleId)).returning();
-      const perms = await tx.select().from(staffRolePermissions).where(eq(staffRolePermissions.roleId, roleId));
+      const perms = await shownCodes(tx, actor.tenantId, await tx.select().from(staffRolePermissions).where(eq(staffRolePermissions.roleId, roleId)), (p) => p.permissionCode);
       return toRoleDto(u, perms.map((p) => p.permissionCode));
     });
   }
 
   async setRolePermissions(actor: StaffPrincipal, roleId: string, codes: string[]) {
-    const unknown = codes.filter((c) => !(PERMISSION_CODES as readonly string[]).includes(c));
-    if (unknown.length) throw badRequest('UNKNOWN_PERMISSION', `Unknown permission: ${unknown.join(', ')}`);
     return this.db.tx(async (tx) => {
+      const taxHidden = !(await taxOpen(tx, actor.tenantId));
+      const unknown = codes.filter((c) => !(PERMISSION_CODES as readonly string[]).includes(c) || (taxHidden && isTaxCode(c)));
+      if (unknown.length) throw badRequest('UNKNOWN_PERMISSION', `Unknown permission: ${unknown.join(', ')}`);
       const [r] = await tx.select().from(staffRoles).where(eq(staffRoles.id, roleId)).for('update');
       if (!r) throw notFound('Role', 'ROLE_NOT_FOUND');
       if (r.isPreset && r.slug === 'super_admin') throw forbidden('Super Admin always has every permission', 'ROLE_PROTECTED');
+      const held = (await tx.select({ code: staffRolePermissions.permissionCode }).from(staffRolePermissions).where(eq(staffRolePermissions.roleId, roleId))).map((p) => p.code);
+      // What the editor could not see stays as it was.
+      const unseen = taxHidden ? held.filter(isTaxCode) : [];
       if (!actor.isOwner) {
-        const held = (await tx.select({ code: staffRolePermissions.permissionCode }).from(staffRolePermissions).where(eq(staffRolePermissions.roleId, roleId))).map((p) => p.code);
-        const beyond = withoutLegacy([...codes, ...held]).filter((c) => !actor.permissions.has(c));
+        const beyond = withoutLegacy([...codes, ...held]).filter((c) => !unseen.includes(c) && !actor.permissions.has(c));
         if (beyond.length) throw forbidden(`You can't grant permissions you don't have: ${beyond.join(', ')}`, 'PRIVILEGE_ESCALATION');
       }
       await tx.delete(staffRolePermissions).where(eq(staffRolePermissions.roleId, roleId));
       const unique = [...new Set(codes)];
-      if (unique.length) await tx.insert(staffRolePermissions).values(unique.map((permissionCode) => ({ tenantId: actor.tenantId, roleId, permissionCode })));
+      const saved = [...unique, ...unseen];
+      if (saved.length) await tx.insert(staffRolePermissions).values(saved.map((permissionCode) => ({ tenantId: actor.tenantId, roleId, permissionCode })));
       const [u] = await tx.update(staffRoles).set({ updatedAt: new Date() }).where(eq(staffRoles.id, roleId)).returning();
       return toRoleDto(u, unique);
     });
@@ -381,8 +388,8 @@ export class StaffService {
     });
   }
 
-  async permissionCatalogue() {
-    return this.db.tx((tx) => tx.select().from(permissions).orderBy(asc(permissions.module), asc(permissions.code)));
+  async permissionCatalogue(tenantId: string) {
+    return this.db.tx(async (tx) => shownCodes(tx, tenantId, await tx.select().from(permissions).orderBy(asc(permissions.module), asc(permissions.code)), (p) => p.code));
   }
 
   // ---------------- Audit ----------------

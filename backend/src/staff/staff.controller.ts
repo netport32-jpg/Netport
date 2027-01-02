@@ -117,14 +117,14 @@ export class StaffController {
 
   @RequirePermissions('staff.view')
   @Get('roles')
-  async roles() {
-    return listOf(await this.staff.listRoles());
+  async roles(@CurrentStaff() s: StaffPrincipal) {
+    return listOf(await this.staff.listRoles(s.tenantId));
   }
 
   @RequirePermissions('roles.manage')
   @Get('permissions')
-  async permissions() {
-    return listOf(await this.staff.permissionCatalogue());
+  async permissions(@CurrentStaff() s: StaffPrincipal) {
+    return listOf(await this.staff.permissionCatalogue(s.tenantId));
   }
 
   @RequirePermissions('roles.manage')
