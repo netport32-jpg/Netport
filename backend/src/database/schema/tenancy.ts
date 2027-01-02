@@ -263,9 +263,11 @@ export interface ConnectionPrefs {
   remindAfterHours: number;
   /** Take requests from people without an invite. */
   websiteForm: boolean;
+  /** Moving house: how much of a paid fee comes back when the customer cancels before the visit. */
+  moveRefundPercent: number;
 }
 
-export const DEFAULT_CONNECTION_PREFS: ConnectionPrefs = { payWhen: 'after_install', remindAfterHours: 2, websiteForm: true };
+export const DEFAULT_CONNECTION_PREFS: ConnectionPrefs = { payWhen: 'after_install', remindAfterHours: 2, websiteForm: true, moveRefundPercent: 100 };
 
 /** Which automatic payment reminders go out, and when nothing that can wait is sent. */
 export interface ReminderPrefs {

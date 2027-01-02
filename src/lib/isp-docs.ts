@@ -481,7 +481,7 @@ export const ISP_DOC_GUIDES: DocGuide[] = [
     summary: "From the first call to the first payment, without losing anyone on the way.",
     chapter: "customers",
     minutes: 5,
-    updated: "2026-12-31",
+    updated: "2027-01-02",
     where: { label: "Open New requests", to: "/admin/requests" },
     sections: [
       {
@@ -501,7 +501,7 @@ export const ISP_DOC_GUIDES: DocGuide[] = [
           "Ready to go? Press Book visit and choose the package, time and technician. This makes the customer, the first invoice and the installation job.",
           "The technician finishes the job from Field jobs with the customer's confirmation.",
         ],
-        points: ["Booking needs two permissions: Change customer details and Plan field jobs."],
+        points: ["To work on requests you need Manage new requests and moves. Booking also needs Plan field jobs."],
       },
       {
         heading: "How they pay",
@@ -512,10 +512,105 @@ export const ISP_DOC_GUIDES: DocGuide[] = [
           "Prompt missed? Open the request and press Send M-Pesa prompt.",
         ],
       },
+      {
+        heading: "Your rules for new requests and moves",
+        intro: "Settings → Business settings → Service rules → New requests.",
+        points: [
+          "Choose when new customers pay, after how many hours a waiting request is marked Too long, and if your request form is open.",
+          "When a customer cancels a move they paid for: the share of the fee that goes back to their NetPort credit, from 0 to 100%. Customers see this rule before they agree to a fee.",
+        ],
+      },
     ],
     fixes: [
       { problem: "Booking says the customer already exists.", fix: "That phone number already belongs to a customer. Find them under All customers and create a field job from their page, then cancel the request." },
       { problem: "Finished the job but no prompt went out.", fix: "A prompt is sent only when the customer confirmed the job. If it was closed without them, they got an SMS with a link instead. You can still press Send M-Pesa prompt." },
+    ],
+  },
+  {
+    slug: "many-customers",
+    title: "Changing many customers at once",
+    summary: "Move a whole area to a new package, give days after an outage, or message a group. Up to 500 at a time.",
+    chapter: "customers",
+    minutes: 5,
+    updated: "2027-01-02",
+    where: { label: "Open Change many customers", to: "/admin/customers/changes" },
+    sections: [
+      {
+        heading: "Make a change",
+        steps: [
+          "Customers → All customers. Tick the people you want, or use the filters, then press Change them. You can also open Change many customers → Start a change.",
+          "Choose what should happen: package, area, expiry date, suspend, reactivate or a message.",
+          "Press See what will change. Each customer is listed with now and after. People who can't be changed are left out, with the reason.",
+          "Write why, then confirm.",
+        ],
+        points: [
+          "More than 50 customers, or giving away free days, needs a yes from someone else. If you are the only person here who may do it, you can approve it yourself. That is written in the activity log.",
+          "A request nobody answers in 3 days ends by itself.",
+          "The work goes on if you close the page. Nobody is changed twice.",
+        ],
+      },
+      {
+        heading: "What each change does",
+        points: [
+          "New package at the next renewal: paid days stay, and they pay the new price when they renew. Now: the new speed starts today for the days left. Nobody is charged either way.",
+          "Expiry date: only adds time. Nobody's date moves earlier.",
+          "Suspend for not paying: a payment reconnects them. For abuse or another reason, only staff can.",
+          "Message: for service news only. Each SMS uses your message balance, and you see the cost first.",
+        ],
+      },
+      {
+        heading: "Undo",
+        points: [
+          "Open the change and press Undo within 24 hours. Customers who paid, or were changed again since, keep what they have now.",
+          "A message can't be taken back.",
+        ],
+      },
+    ],
+    fixes: [
+      { problem: "It says someone changed and shows the list again.", fix: "A customer paid or was edited after you looked. Check the new list and confirm again." },
+      { problem: "It says that is more than 500 customers.", fix: "Add a filter, for example one area or one package, and do it in parts." },
+      { problem: "You don't see Change many customers.", fix: "Your role needs Change many customers at once, and the permission for the change itself. Ask your owner." },
+    ],
+  },
+  {
+    slug: "moving-house",
+    title: "When a customer moves house",
+    summary: "They ask in the app, you say if you cover the new place and for what fee, and the address changes when the technician is done.",
+    chapter: "customers",
+    minutes: 5,
+    updated: "2027-01-02",
+    where: { label: "Open Moving house", to: "/admin/requests?stage=moves" },
+    sections: [
+      {
+        heading: "How it goes",
+        steps: [
+          "In their app the customer opens Account → Moving house, and gives the new area, the day, a phone number and, if they like, a pin on the map.",
+          "You find it in Customers → New requests → Moving house. Check the new place.",
+          "Press We cover it and write your fee. Write 0 if it is free. Or press Not covered: they stay where they are.",
+          "With a fee, the customer must agree to it in the app first. Free moves go straight on.",
+          "Press Book visit and choose the time and technician. This makes a field job.",
+          "When the technician finishes the job, the address, area and map pin change by themselves.",
+        ],
+        points: [
+          "Until the job is finished nothing changes: the old address stays and their internet keeps working there.",
+          "Their paid days stay. If the line is down between the two homes, press Pause the plan: the days left are added back.",
+          "One open move per customer.",
+        ],
+      },
+      {
+        heading: "The fee, and money back",
+        points: [
+          "The fee is an ordinary invoice, due in 14 days. Credit on their account pays it first. You can book before it is paid; the page warns you.",
+          "If the customer cancels, they get back the share you set in Settings → Service rules → New requests. At the start that is all of it.",
+          "If you cancel, they get all of it. Money goes to their NetPort credit and pays their next bill.",
+          "The customer sees your refund rule before they agree. Changing the rule later doesn't change moves you already priced.",
+          "Once the technician is on the way, a move can't be cancelled.",
+        ],
+      },
+    ],
+    fixes: [
+      { problem: "The technician finished but the address is still the old one.", fix: "Wait five minutes: NetPort checks again by itself. If the job was closed as not done, the move goes back and you can book a new visit." },
+      { problem: "The customer calls and has no app.", fix: "They can sign in on any phone's browser with your portal link. They don't need to install anything." },
     ],
   },
   {
@@ -823,12 +918,21 @@ export const ISP_DOC_GUIDES: DocGuide[] = [
         heading: "Ready-made roles",
         points: [
           "Super Admin: everything. Keep it for owners.",
-          "Customer Service: customers, tickets, chats, short goodwill extensions and home locations.",
+          "Customer Service: customers, new requests and moves, tickets, chats, short goodwill extensions and home locations.",
           "Accounting: payments, refunds, invoices, expenses, reports and paying NetPort. Finds customers by search only.",
           "Marketing: campaigns, promo codes, referrals, messages, agents and the hotspot login page.",
           "Technical Support: routers, outages, equipment, field jobs and home locations. Finds customers by search only.",
         ],
         tip: "Copy a ready-made role and adjust it, rather than starting from nothing.",
+      },
+      {
+        heading: "Settings, in five parts",
+        points: [
+          "Business and brand, Payment accounts, Customer app, Automatic messages and Service rules are separate permissions. Someone who changes your logo no longer needs to reach your payment accounts.",
+          "Roles that could change settings before keep all five.",
+          "People see only the settings their role may change.",
+          "Changing many customers at once, and working on new requests, are permissions of their own too.",
+        ],
       },
       {
         heading: "Invite and remove people",

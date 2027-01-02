@@ -43,13 +43,13 @@ export class StatusController {
     return this.status.ispPage(await this.resolver.require(req));
   }
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('settings.app')
   @Get('status-page/settings')
   settings(@CurrentStaff() s: StaffPrincipal) {
     return this.status.settings(s.tenantId);
   }
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('settings.app')
   @Audit('status_page.update', 'tenant_settings')
   @Put('status-page/settings')
   save(@CurrentStaff() s: StaffPrincipal, @Body(zBody(prefsSchema)) b: z.infer<typeof prefsSchema>) {

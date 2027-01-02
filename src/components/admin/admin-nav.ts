@@ -2,7 +2,7 @@ import {
   LayoutDashboard, Users, Wallet, LifeBuoy, Network, Wifi, Megaphone, BarChart3, UserCog, Settings, MessagesSquare, Receipt,
   Coins, Lightbulb, BookOpen, type LucideIcon,
 } from "lucide-react";
-import type { PermissionCode } from "@/lib/rbac";
+import { SETTINGS_PARTS, type PermissionCode } from "@/lib/rbac";
 import { SEE_INCIDENTS } from "@/lib/incidents-api";
 import { SEE_COMPENSATION, SEE_JOBS } from "@/lib/operations-api";
 
@@ -27,7 +27,8 @@ export const ADMIN_NAV: NavSection[] = [
     items: [
       { to: "/admin/queue", label: "Find a customer", perm: "customers.search" },
       { to: "/admin/customers", label: "All customers", perm: "customers.view" },
-      { to: "/admin/requests", label: "New requests", perm: "customers.view" },
+      { to: "/admin/customers/changes", label: "Change many customers", perm: "customers.bulk" },
+      { to: "/admin/requests", label: "New requests", perm: ["requests.manage", "customers.view"] },
       { to: "/admin/approvals", label: "Approvals", perm: ["customers.extend", "payments.approve"] },
       { to: "/admin/customers/import", label: "Import customers", perm: "customers.import" },
     ],
@@ -126,10 +127,10 @@ export const ADMIN_NAV: NavSection[] = [
     label: "Settings",
     icon: Settings,
     items: [
-      { to: "/admin/settings", label: "Business settings", perm: "settings.manage" },
+      { to: "/admin/settings", label: "Business settings", perm: SETTINGS_PARTS },
       { to: "/admin/assistant", label: "AI assistant & WhatsApp", perm: "assistant.manage" },
       { to: "/admin/developers", label: "Developers (API)", perm: "developers.manage" },
-      { to: "/admin/data", label: "Data & recovery", perm: ["settings.manage", "customers.edit", "plans.manage", "vouchers.manage", "campaigns.manage"] },
+      { to: "/admin/data", label: "Data & recovery", perm: ["settings.rules", "customers.edit", "plans.manage", "vouchers.manage", "campaigns.manage"] },
     ],
   },
 ];

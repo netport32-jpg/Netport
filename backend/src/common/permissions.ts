@@ -8,6 +8,8 @@ export const PERMISSION_CODES = [
   'customers.import',
   'customers.extend',
   'customers.location',
+  'customers.bulk',
+  'requests.manage',
   'credentials.reveal',
   'plans.view',
   'plans.manage',
@@ -46,7 +48,11 @@ export const PERMISSION_CODES = [
   'broadcasts.send',
   'templates.manage',
   'analytics.view',
-  'settings.manage',
+  'settings.brand',
+  'settings.payments',
+  'settings.app',
+  'settings.messages',
+  'settings.rules',
   'staff.view',
   'staff.manage',
   'roles.manage',
@@ -92,6 +98,7 @@ export const PRESET_ROLES: { slug: PresetRoleSlug; name: string; description: st
       'customers.view',
       'customers.extend',
       'customers.location',
+      'requests.manage',
       'plans.view',
       'tickets.view',
       'tickets.respond',
@@ -196,9 +203,20 @@ export const IMPLIED_PERMISSIONS: Readonly<Partial<Record<PermissionCode, readon
   'messages.resend': ['messages.view'],
 };
 
+/** The five parts "Change business settings" was split into, one per tab of Business settings. */
+export const SETTINGS_PARTS = ['settings.brand', 'settings.payments', 'settings.app', 'settings.messages', 'settings.rules'] as const;
+export type SettingsPart = (typeof SETTINGS_PARTS)[number];
+
+/** Not offered any more, but a role that still has it keeps everything it allowed until somebody edits the role. */
+export const LEGACY_PERMISSIONS: Readonly<Record<string, readonly PermissionCode[]>> = { 'settings.manage': SETTINGS_PARTS };
+
+export function withoutLegacy(codes: Iterable<string>): string[] {
+  return [...new Set([...codes].flatMap((c) => LEGACY_PERMISSIONS[c] ?? [c]))];
+}
+
 /** The held codes plus everything they imply. */
 export function withImpliedPermissions(codes: Iterable<string>): Set<string> {
-  const out = new Set(codes);
+  const out = new Set(withoutLegacy(codes));
   for (const c of [...out]) for (const extra of IMPLIED_PERMISSIONS[c as PermissionCode] ?? []) out.add(extra);
   return out;
 }
@@ -218,7 +236,9 @@ export const MFA_REQUIRED_PERMISSIONS: readonly PermissionCode[] = [
   'credentials.reveal',
   'network.manage',
   'network.updates',
-  'settings.manage',
+  ...SETTINGS_PARTS,
+  'customers.import',
+  'customers.bulk',
   'billing.manage',
   'messages.wallet',
   'messages.gateways',

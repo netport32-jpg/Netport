@@ -174,6 +174,8 @@ export const inboxApi = {
 
 export interface AssistantSettings {
   enabled: boolean;
+  /** NetPort has stopped AI for every ISP. */
+  pausedByNetport?: boolean;
   answerWhatsapp: boolean;
   answerApp: boolean;
   tier: "standard" | "advanced";
@@ -347,7 +349,11 @@ export interface PlatformAssistantRow {
   monthConversations: number;
 }
 
+export interface AiSwitch { off: boolean; reason: string | null; changedBy: string | null; changedAt: string | null }
+
 export const platformAssistantApi = {
+  aiSwitch: () => api.get<AiSwitch>("/platform/assistant/switch"),
+  setAi: (on: boolean, reason: string) => api.post<AiSwitch>(`/platform/assistant/switch/${on ? "on" : "off"}`, { reason }),
   usage: () => api.get<PlatformAssistantRow[]>("/platform/assistant/usage"),
   credit: (tenantId: UUID, credits: number, note?: string) => api.post<{ balanceCredits: number }>(`/platform/assistant/tenants/${tenantId}/credit`, { credits, note }),
 };

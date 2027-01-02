@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { AlertsService } from '../alerts/alerts.service';
+import { notDemo } from './demo';
 import { DatabaseService } from '../database/database.service';
 import { PlatformSmsService } from '../messaging/gateways/platform-sms.service';
 import { WALLETS } from './platform-insights.service';
@@ -32,7 +33,7 @@ export class SmsStockService {
       tx.execute<{ cents: string; sms: string }>(sql`
         select coalesce(sum(greatest(b.cents, 0)), 0)::text as cents,
           coalesce(sum(case when b.price > 0 then floor(greatest(b.cents, 0) / b.price) else 0 end), 0)::text as sms
-        from ${WALLETS} b join tenants t on t.id = b.tenant_id where t.deleted_at is null`),
+        from ${WALLETS} b join tenants t on t.id = b.tenant_id where t.deleted_at is null and ${notDemo()}`),
     );
     const known = providers.filter((p) => p.enabled && p.stockSms !== null);
     const stockSms = known.length ? Math.floor(known.reduce((n, p) => n + p.stockSms!, 0)) : null;

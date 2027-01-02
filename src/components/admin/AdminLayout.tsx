@@ -1,3 +1,4 @@
+import { DemoBanner } from "@/components/shared/DemoBadge";
 import { Outlet, useLocation, Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
@@ -43,7 +44,7 @@ export function AdminLayout() {
   const navHit = activeLink(location.pathname, ALL_NAV_LINKS);
   const title =
     titles[location.pathname] ??
-    (location.pathname.startsWith("/admin/customers/") && location.pathname !== "/admin/customers/import" ? "Customer detail" : navHit?.label ?? "Admin");
+    (location.pathname.startsWith("/admin/customers/") && !/^\/admin\/customers\/(import|changes)/.test(location.pathname) ? "Customer detail" : navHit?.label ?? "Admin");
 
   const sec = session?.security;
   /** Required but not set up: the date the grace ends, or true if no date is known. */
@@ -110,7 +111,7 @@ export function AdminLayout() {
             </div>
           )}
 
-          {permissionsReady && !session?.support && <SupportActiveBanner canManage={can("settings.manage")} />}
+          {permissionsReady && !session?.support && <SupportActiveBanner canManage={can("settings.rules")} />}
 
           {mfaDue && location.pathname !== "/admin/security" && (
             <div className="flex items-start gap-2 border-b border-warning/30 bg-warning-soft px-4 py-2 text-sm text-warning">
@@ -140,6 +141,7 @@ export function AdminLayout() {
           {permissionsReady && can("billing.manage") && !saasLocked && !onBilling && <LimitBanner />}
           {!session?.support && location.pathname !== "/admin/whats-new" && <WhatsNewBanner to="/admin/whats-new" />}
 
+          <DemoBanner />
           <main className="flex-1">
             <div className="mx-auto w-full max-w-7xl px-4 py-6 md:px-8 md:py-8">
               {!permissionsReady ? (

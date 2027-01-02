@@ -17,6 +17,7 @@ import { agreedToMarketing } from '../marketing-consent';
 import { MessagingCreditsService, type DeliveryLogInput } from '../messaging-credits.service';
 import { SmsSender } from '../senders';
 import { countSmsSegments } from '../sms-segments';
+import { demoNumbers } from '../../platform/demo';
 import { resolveSmsSender } from '../sms-resolve';
 import { SmsGatewayClient } from './gateway.client';
 import type { HttpSmsSpec } from './gateway-spec';
@@ -48,7 +49,7 @@ export interface SmsResult {
   via: string | null;
   providerMessageId?: string;
   /** `no_answer`: a provider went silent, so it may have arrived; it is not tried again by itself. */
-  reason?: 'insufficient_credits' | 'delivery_failed' | 'duplicate' | 'no_consent' | 'no_answer';
+  reason?: 'insufficient_credits' | 'delivery_failed' | 'duplicate' | 'no_consent' | 'no_answer' | 'demo';
   /** True when the message key was already sent earlier (nothing sent now). */
   duplicate?: boolean;
 }
@@ -158,6 +159,11 @@ export class SmsRouter {
       text: keep ? msg.message : null,
       textHidden: !keep,
     };
+    const allowed = msg.tenantId ? await demoNumbers(this.db, msg.tenantId) : null;
+    if (allowed && !allowed.includes(msg.to)) {
+      await this.credits.logDelivery({ ...base, status: 'skipped_demo' });
+      return { sent: false, segments, via: null, reason: 'demo' };
+    }
     let attempt = 0;
     for (const gw of candidates) {
       attempt++;

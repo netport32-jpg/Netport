@@ -198,7 +198,8 @@ export class SaasInvoicingService {
     for (const t of billable) {
       const period = billingPeriods(t, now).completed;
       let out: InvoiceRow | string;
-      if (!period) out = `First bill on ${longDate(billingPeriods(t, now).current.end)}`;
+      if (t.demoSince) out = 'Demo ISP: never billed';
+      else if (!period) out = `First bill on ${longDate(billingPeriods(t, now).current.end)}`;
       else if (opts.automatic && t.billedThrough && t.billedThrough >= period.end) out = `Already counted for ${period.name}`;
       else {
         try {
@@ -231,8 +232,9 @@ export class SaasInvoicingService {
   ): Promise<InvoiceRow | string> {
     // Two workers (or a click during the automatic run) must not invoice the same ISP twice.
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`saas-invoice:${t.id}`}))`);
-    const [fresh] = await tx.select({ billedThrough: tenants.billedThrough }).from(tenants).where(eq(tenants.id, t.id));
+    const [fresh] = await tx.select({ billedThrough: tenants.billedThrough, demoSince: tenants.demoSince, demoUntil: tenants.demoUntil }).from(tenants).where(eq(tenants.id, t.id));
     if (o.automatic && fresh?.billedThrough && fresh.billedThrough >= period.end) return `Already counted for ${period.name}`;
+    if (fresh?.demoSince) return 'Demo ISP: never billed';
     await tx.update(tenants).set({ billedThrough: sql`greatest(${tenants.billedThrough}, ${period.end})` }).where(eq(tenants.id, t.id));
     const others = await tx
       .select()
@@ -251,7 +253,7 @@ export class SaasInvoicingService {
     const [plan] = await tx.select().from(platformPlans).where(eq(platformPlans.id, t.planTier));
     const billing = resolveTenantBilling(t, plan);
     // Trial time is free, and time an earlier monthly bill covered (before the ISP's date moved) isn't charged twice.
-    const from = new Date(Math.max(period.start.getTime(), t.createdAt.getTime(), t.trialEndsAt?.getTime() ?? 0, ...monthly.filter((i) => i.status !== 'void').map((i) => i.periodEnd!.getTime())));
+    const from = new Date(Math.max(period.start.getTime(), t.createdAt.getTime(), t.trialEndsAt?.getTime() ?? 0, fresh?.demoUntil?.getTime() ?? 0, ...monthly.filter((i) => i.status !== 'void').map((i) => i.periodEnd!.getTime())));
     if (from >= period.end) return `Already billed for ${period.name}`;
     const b = await this.basis(tx, t.id, from, period.end);
     if (billing.model !== 'flat_monthly' && b.activeSubscribers === 0 && b.collectionsKes === 0) return 'No active customers and no sales';

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bot, Loader2 } from "lucide-react";
+import { AiSwitchCard } from "@/components/platform/AiSwitchCard";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -41,6 +42,8 @@ export default function PlatformAssistantPage() {
         <h1 className="font-display text-2xl font-bold tracking-tight md:text-3xl">Assistant credit</h1>
         <p className="text-sm text-muted-foreground">Prepaid AI credit for each ISP's support assistant. When it runs out, chats go to the ISP's own team.</p>
       </header>
+
+      <AiSwitchCard />
 
       <article className="rounded-2xl border border-border/60 bg-card p-5">
         <div className="mb-4 flex items-center gap-2">

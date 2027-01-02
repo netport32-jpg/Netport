@@ -6,7 +6,7 @@ import { DatabaseService, type Tx } from '../database/database.service';
 import { auditLogs, mfaFactors, permissions, staffRoleAssignments, staffRolePermissions, staffRoles, staffUsers, tenants } from '../database/schema';
 import { badRequest, conflict, forbidden, notFound } from '../common/errors';
 import type { StaffPrincipal } from '../common/principal';
-import { PERMISSION_CODES, type RoleLimits } from '../common/permissions';
+import { withoutLegacy, PERMISSION_CODES, type RoleLimits } from '../common/permissions';
 import { offsetOf, paged } from '../common/pagination';
 import { AuthService } from '../auth/auth.service';
 import { SessionService } from '../auth/session.service';
@@ -51,7 +51,7 @@ export function toRoleDto(r: RoleRow, perms: string[]) {
     description: r.description,
     isPreset: r.isPreset,
     parentPresetSlug: r.parentPresetSlug,
-    permissions: perms,
+    permissions: withoutLegacy(perms),
     limits: r.limits,
     createdAt: r.createdAt.toISOString(),
     updatedAt: r.updatedAt.toISOString(),
@@ -310,8 +310,9 @@ export class StaffService {
       const [dupe] = await tx.select({ id: staffRoles.id }).from(staffRoles).where(sql`lower(${staffRoles.name}) = ${name.toLowerCase()}`);
       if (dupe) throw conflict('ROLE_NAME_TAKEN', `A role named "${name}" already exists`);
       const perms = (await tx.select().from(staffRolePermissions).where(eq(staffRolePermissions.roleId, src.id))).map((p) => p.permissionCode);
+      const copied = withoutLegacy(perms);
       if (!actor.isOwner) {
-        const beyond = perms.filter((c) => !actor.permissions.has(c));
+        const beyond = copied.filter((c) => !actor.permissions.has(c));
         if (beyond.length) throw forbidden(`You can't grant permissions you don't have: ${beyond.join(', ')}`, 'PRIVILEGE_ESCALATION');
       }
       const slug = `${src.parentPresetSlug ?? src.slug}_${Math.random().toString(36).slice(2, 7)}`;
@@ -319,7 +320,7 @@ export class StaffService {
         .insert(staffRoles)
         .values({ tenantId: actor.tenantId, name, slug, description: description || `Custom — based on ${src.name}`, isPreset: false, parentPresetSlug: src.parentPresetSlug ?? src.slug })
         .returning();
-      if (perms.length) await tx.insert(staffRolePermissions).values(perms.map((permissionCode) => ({ tenantId: actor.tenantId, roleId: r.id, permissionCode })));
+      if (copied.length) await tx.insert(staffRolePermissions).values(copied.map((permissionCode) => ({ tenantId: actor.tenantId, roleId: r.id, permissionCode })));
       return toRoleDto(r, perms);
     });
   }
@@ -357,7 +358,7 @@ export class StaffService {
       if (r.isPreset && r.slug === 'super_admin') throw forbidden('Super Admin always has every permission', 'ROLE_PROTECTED');
       if (!actor.isOwner) {
         const held = (await tx.select({ code: staffRolePermissions.permissionCode }).from(staffRolePermissions).where(eq(staffRolePermissions.roleId, roleId))).map((p) => p.code);
-        const beyond = [...new Set([...codes, ...held])].filter((c) => !actor.permissions.has(c));
+        const beyond = withoutLegacy([...codes, ...held]).filter((c) => !actor.permissions.has(c));
         if (beyond.length) throw forbidden(`You can't grant permissions you don't have: ${beyond.join(', ')}`, 'PRIVILEGE_ESCALATION');
       }
       await tx.delete(staffRolePermissions).where(eq(staffRolePermissions.roleId, roleId));

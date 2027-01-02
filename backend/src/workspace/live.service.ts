@@ -6,7 +6,7 @@ import type { StaffPrincipal } from '../common/principal';
 import { SessionService } from '../auth/session.service';
 import { env } from '../config/env';
 import { DatabaseService } from '../database/database.service';
-import { approvalRequests, assistantConversations, connectionRequests, incidents, jobs, payments, tickets } from '../database/schema';
+import { approvalRequests, assistantConversations, bulkChanges, connectionRequests, houseMoves, incidents, jobs, payments, tickets } from '../database/schema';
 import { getRedis } from '../infra/redis';
 
 const NAV_CACHE_S = 20;
@@ -19,7 +19,7 @@ const CHECK_MS = 60_000;
 /** Streams end after this long; the console reconnects. */
 const STREAM_MAX_MS = 30 * 60_000;
 
-type TenantCounts = { tickets: number; inbox: number; approvals: number; creditApprovals?: number; payments: number; incidents: number; requests?: number; visitTimes?: number };
+type TenantCounts = { tickets: number; inbox: number; approvals: number; creditApprovals?: number; payments: number; incidents: number; requests?: number; bulk?: number; visitTimes?: number };
 
 /**
  * Menu counts and the live stream. Counts are a handful of indexed COUNTs per ISP, cached in
@@ -68,7 +68,7 @@ export class LiveService implements OnModuleDestroy {
     const cached = await r?.get(navCountsKey(tenantId)).catch(() => null);
     if (cached) return JSON.parse(cached) as TenantCounts;
     const out = await this.db.tx(async (tx) => {
-      const [[t], [i], [a], [p], [inc], [req], [ca], [vt]] = await Promise.all([
+      const [[t], [i], [a], [p], [inc], [req], [ca], [vt], [bc], [hm]] = await Promise.all([
         tx.select({ n: count() }).from(tickets).where(and(isNotNull(tickets.needsStaffAt), inArray(tickets.status, ['open', 'in_progress']))),
         tx.select({ n: count() }).from(assistantConversations).where(eq(assistantConversations.status, 'waiting')),
         tx.select({ n: count() }).from(approvalRequests).where(and(eq(approvalRequests.status, 'requested'), eq(approvalRequests.kind, 'extend'), gt(approvalRequests.expiresAt, sql`now()`))),
@@ -77,8 +77,11 @@ export class LiveService implements OnModuleDestroy {
         tx.select({ n: count() }).from(connectionRequests).where(eq(connectionRequests.status, 'new')),
         tx.select({ n: count() }).from(approvalRequests).where(and(eq(approvalRequests.status, 'requested'), eq(approvalRequests.kind, 'credit'), gt(approvalRequests.expiresAt, sql`now()`))),
         tx.select({ n: count() }).from(jobs).where(and(eq(jobs.askedStatus, 'waiting'), inArray(jobs.status, ['open', 'scheduled']))),
+        tx.select({ n: count() }).from(bulkChanges).where(and(eq(bulkChanges.status, 'requested'), gt(bulkChanges.expiresAt, sql`now()`))),
+        // Waiting for the ISP: an answer, or a visit to book.
+        tx.select({ n: count() }).from(houseMoves).where(inArray(houseMoves.status, ['new', 'accepted'])),
       ]);
-      return { tickets: t.n, inbox: i.n, approvals: a.n, payments: p.n, incidents: inc.n, requests: req.n, creditApprovals: ca.n, visitTimes: vt.n };
+      return { tickets: t.n, inbox: i.n, approvals: a.n, payments: p.n, incidents: inc.n, requests: req.n + hm.n, creditApprovals: ca.n, visitTimes: vt.n, bulk: bc.n };
     });
     await r?.set(navCountsKey(tenantId), JSON.stringify(out), 'EX', NAV_CACHE_S).catch(() => undefined);
     return out;
@@ -91,10 +94,11 @@ export class LiveService implements OnModuleDestroy {
     const out: Record<string, number> = {};
     if (has('tickets.view')) out['/admin/tickets'] = c.tickets;
     if (has('inbox.view')) out['/admin/inbox'] = c.inbox;
-    if (has('customers.view')) out['/admin/requests'] = c.requests ?? 0;
+    if (has('customers.view', 'requests.manage')) out['/admin/requests'] = c.requests ?? 0;
     if (has('customers.extend', 'payments.approve')) {
       out['/admin/approvals'] = (has('customers.extend') ? c.approvals : 0) + (has('payments.approve') ? (c.creditApprovals ?? 0) : 0);
     }
+    if (has('customers.bulk')) out['/admin/customers/changes'] = c.bulk ?? 0;
     if (has('payments.approve')) out['/admin/payments'] = c.payments;
     if (has('network.view', 'network.incidents', 'tickets.view')) out['/admin/incidents'] = c.incidents;
     if (has('jobs.work', 'jobs.view', 'jobs.manage')) {

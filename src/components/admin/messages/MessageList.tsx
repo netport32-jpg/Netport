@@ -24,6 +24,7 @@ const RESULT: Record<MessageResult, { label: string; tone: "success" | "info" | 
   delivered: { label: "Delivered", tone: "success" },
   not_delivered: { label: "Not delivered", tone: "danger" },
   no_balance: { label: "Not sent (no balance)", tone: "danger" },
+  demo: { label: "Not sent (demo ISP)", tone: "neutral" },
   unsure: { label: "Not sure", tone: "warning" },
 };
 const TYPE: Record<MessageType, string> = { code: "Sign-in codes", notice: "Notices and receipts", broadcast: "Messages you sent", offer: "Offers", team: "To your team", other: "Other" };

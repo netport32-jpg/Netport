@@ -18,6 +18,7 @@ import { PortalService } from '../hotspot/portal.service';
 import { AccessVouchersService } from '../resale/access-vouchers.service';
 import { BillingCycleProcessor } from '../billing/billing-cycle.processor';
 import { MessagingService } from '../messaging/messaging.service';
+import { BulkChangesService } from '../customers/bulk/bulk.service';
 import { CompensationService } from '../compensation/compensation.service';
 import { RouterOsReleasesService } from '../network/updates/releases.service';
 import { RouterUpdatesService } from '../network/updates/router-updates.service';
@@ -33,6 +34,7 @@ import { WalletWarningsService } from '../messaging/wallet-warnings.service';
 import { WhatsNewService } from '../whats-new/whats-new.service';
 import { WebhookSender } from '../developer/webhook-sender.service';
 import { ConnectionPaymentsService } from '../connections/connection-payments.service';
+import { MovesService } from '../connections/moves.service';
 import { ConnectionsService } from '../connections/connections.service';
 import { ReferralRewardsService } from '../marketing/referral-rewards.service';
 import { PushService } from '../notifications/push.service';
@@ -61,6 +63,7 @@ export const SCHEDULES: { queue: QueueName; name: string; everyMs: number }[] = 
   { queue: QUEUES.assistant, name: 'close-idle', everyMs: 60 * 60_000 },
   { queue: QUEUES.assistant, name: 'purge-transcripts', everyMs: 24 * 60 * 60_000 },
   { queue: QUEUES.billing, name: 'tick', everyMs: 15 * 60_000 },
+  { queue: QUEUES.billing, name: 'bulk-sweep', everyMs: 60_000 },
   { queue: QUEUES.billing, name: 'referral-rewards', everyMs: 60 * 60_000 },
   { queue: QUEUES.billing, name: 'saas-ops', everyMs: 60 * 60_000 },
   { queue: QUEUES.billing, name: 'retention', everyMs: 24 * 60 * 60_000 },
@@ -101,6 +104,7 @@ export class WorkerHost implements OnApplicationShutdown {
     private readonly mfa: MfaService,
     private readonly correlator: CorrelatorService,
     private readonly compensation: CompensationService,
+    private readonly bulk: BulkChangesService,
     private readonly routerUpdates: RouterUpdatesService,
     private readonly releases: RouterOsReleasesService,
     private readonly usage: UsageService,
@@ -115,6 +119,7 @@ export class WorkerHost implements OnApplicationShutdown {
     private readonly alerts: AlertsService,
     private readonly connections: ConnectionsService,
     private readonly connectionPayments: ConnectionPaymentsService,
+    private readonly moves: MovesService,
     private readonly smsResults: DeliveryResultsService,
     private readonly walletWarnings: WalletWarningsService,
     private readonly smsStock: SmsStockService,
@@ -126,7 +131,7 @@ export class WorkerHost implements OnApplicationShutdown {
       [QUEUES.payments]: (job) => {
         const d = job.data as Record<string, unknown>;
         if (job.name === 'platform-recheck') return this.platformPayments.recheckUnanswered();
-        if (job.name === 'connections-sweep') return this.connectionPayments.sweep().then(async (r) => ({ ...r, reminded: await this.connections.remind() }));
+        if (job.name === 'connections-sweep') return this.connectionPayments.sweep().then(async (r) => ({ ...r, reminded: await this.connections.remind(), moves: await this.moves.catchUp() }));
         if (job.name === 'connection-installed' || job.name === 'connection-connected') return this.connectionPayments.handle(job.name, d);
         return this.payments.handle(job.name, d);
       },
@@ -172,6 +177,11 @@ export class WorkerHost implements OnApplicationShutdown {
           const d = job.data as { tenantId: string; runId: string };
           return this.compensation.processApply(d.tenantId, d.runId);
         }
+        if (job.name === 'bulk-change') {
+          const d = job.data as { tenantId: string; bulkId: string };
+          return this.bulk.process(d.tenantId, d.bulkId);
+        }
+        if (job.name === 'bulk-sweep') return this.bulk.sweep();
         if (job.name === 'retention') return Promise.all([this.retention.run(), this.recycle.eraseExpired()]).then(([r, erasedCustomers]) => ({ ...r, erasedCustomers }));
         if (job.name === 'referral-rewards') return this.referralRewards.run();
         if (job.name === 'saas-ops') return this.saasOps.runHourly();

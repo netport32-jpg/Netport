@@ -107,7 +107,7 @@ export default function AdminBillingPage() {
           <StatusBadge status="lead" label={STATUS_LABEL[tenant.status] ?? tenant.status} tone={tone} />
           <p className="mt-1 text-xs text-muted-foreground">
             {trialLeft ? `Free until ${formatDate(trialLeft)}. ` : ""}
-            {!locked && `${trialLeft ? "First" : "Next"} bill ${formatDate(tenant.nextBillAt)}`}
+            {tenant.demo ? "Demo ISP: no bill" : !locked && `${trialLeft ? "First" : "Next"} bill ${formatDate(tenant.nextBillAt)}`}
           </p>
         </Tile>
         <Tile label={trialLeft ? "Your use so far (free)" : `Since ${formatDate(tenant.periodStart)}`}>

@@ -442,6 +442,41 @@
       "when": 1798872000000,
       "tag": "0062_record_keeping",
       "breakpoints": true
+    },
+    {
+      "idx": 63,
+      "version": "7",
+      "when": 1798876800000,
+      "tag": "0063_platform_switches",
+      "breakpoints": true
+    },
+    {
+      "idx": 64,
+      "version": "7",
+      "when": 1798880400000,
+      "tag": "0064_demo_isps",
+      "breakpoints": true
+    },
+    {
+      "idx": 65,
+      "version": "7",
+      "when": 1798884000000,
+      "tag": "0065_settings_parts_and_requests",
+      "breakpoints": true
+    },
+    {
+      "idx": 66,
+      "version": "7",
+      "when": 1798887600000,
+      "tag": "0066_bulk_changes",
+      "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "7",
+      "when": 1798891200000,
+      "tag": "0067_house_moves",
+      "breakpoints": true
     }
   ]
 }

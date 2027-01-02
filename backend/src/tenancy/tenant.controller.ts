@@ -19,12 +19,13 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
-import { Audit, CurrentPrincipal, CurrentStaff, Principals, Public, RequirePermissions, RequireStepUp } from '../common/decorators';
+import { Audit, CurrentPrincipal, CurrentStaff, Principals, Public, RequireAnyPermission, RequirePermissions, RequireStepUp } from '../common/decorators';
 import { assertStepUp } from '../common/step-up';
 import type { Principal, StaffPrincipal } from '../common/principal';
 import { listOf } from '../common/pagination';
 import { zBody, zPatch } from '../common/zod.pipe';
 import { badRequest, forbidden, notFound } from '../common/errors';
+import { SETTINGS_PARTS, type SettingsPart } from '../common/permissions';
 import { CustomDomainsService } from './custom-domains.service';
 import { TenantResolver } from './tenant-resolver.service';
 import { TenantSettingsService } from './tenant-settings.service';
@@ -117,6 +118,17 @@ const configSchema = z
   })
   .strict();
 
+type ConfigField = keyof z.infer<typeof configSchema>;
+/** Which part of the settings each field belongs to: the same parts as the tabs in the console. */
+const FIELD_PART: Record<ConfigField, SettingsPart> = Object.fromEntries(
+  Object.keys(configSchema.shape).map((k) => [k, k === 'featureFlags' || k === 'auth' ? 'settings.app' : k === 'notificationPrefs' || k === 'sms' ? 'settings.messages' : k === 'providers' ? 'settings.payments' : 'settings.brand']),
+) as Record<ConfigField, SettingsPart>;
+
+function assertSettingsParts(s: StaffPrincipal, body: z.infer<typeof configSchema>) {
+  const need = new Set(Object.entries(body).flatMap(([k, v]) => (v === undefined ? [] : [FIELD_PART[k as ConfigField]])));
+  if ([...need].some((p) => !s.permissions.has(p))) throw forbidden("Your role can't change this part of the settings.", 'MISSING_PERMISSION');
+}
+
 const secret = z.string().trim().min(4).max(512).nullable().optional();
 const collectionSchema = z
   .object({
@@ -195,13 +207,13 @@ export class TenantController {
     return { ispName: t.name, ...(await this.legal.get(t.id)) };
   }
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('settings.app')
   @Get('tenant/legal')
   legalDocs(@CurrentStaff() s: StaffPrincipal) {
     return this.legal.get(s.tenantId);
   }
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('settings.app')
   @Audit('settings.legal_update', 'tenant_legal')
   @Put('tenant/legal')
   setLegal(@CurrentStaff() s: StaffPrincipal, @Body(zBody(legalSchema)) b: z.infer<typeof legalSchema>) {
@@ -303,7 +315,7 @@ export class TenantController {
   }
 
   /** Logo file upload (PNG/JPEG/WebP, up to 2 MB and 4000 x 4000). Redrawn at 512 pixels with square app icons. */
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('settings.brand')
   @Audit('branding.logo_upload', 'tenant_branding')
   @Post('tenant/logo')
   @UseInterceptors(
@@ -321,13 +333,13 @@ export class TenantController {
 
   // ---------- Custom domains (white-label) ----------
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('settings.app')
   @Get('tenant/domains')
   async listDomains(@CurrentStaff() s: StaffPrincipal) {
     return listOf(await this.domains.list(s.tenantId));
   }
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('settings.app')
   @Audit('domain.create', 'custom_domain')
   @Post('tenant/domains')
   async addDomain(@CurrentStaff() s: StaffPrincipal, @Body(zBody(domainSchema)) body: z.infer<typeof domainSchema>) {
@@ -335,30 +347,31 @@ export class TenantController {
     return this.domains.add(s.tenantId, body.hostname);
   }
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('settings.app')
   @Audit('domain.verify', 'custom_domain')
   @Post('tenant/domains/:id/verify')
   verifyDomain(@CurrentStaff() s: StaffPrincipal, @Param('id', ParseUUIDPipe) id: string) {
     return this.domains.verify(s.tenantId, id);
   }
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('settings.app')
   @Audit('domain.delete', 'custom_domain')
   @Delete('tenant/domains/:id')
   deleteDomain(@CurrentStaff() s: StaffPrincipal, @Param('id', ParseUUIDPipe) id: string) {
     return this.domains.remove(s.tenantId, id);
   }
 
-  @RequirePermissions('settings.manage')
+  @RequireAnyPermission(...SETTINGS_PARTS)
   @Get('tenant/config')
   config(@CurrentStaff() s: StaffPrincipal) {
     return this.settings.adminConfig(s.tenantId);
   }
 
-  @RequirePermissions('settings.manage')
+  @RequireAnyPermission(...SETTINGS_PARTS)
   @Audit('settings.update', 'tenant_settings')
   @Patch('tenant/config')
   async updateConfig(@CurrentStaff() s: StaffPrincipal, @Body(zBody(configSchema)) body: z.infer<typeof configSchema>) {
+    assertSettingsParts(s, body);
     if (body.auth?.staffMfa !== undefined) assertStepUp(s);
     const primaryColor = body.primaryColor ? (body.primaryColor.startsWith('#') ? body.primaryColor : `#${body.primaryColor}`) : undefined;
     const out = await this.settings.updateAdminConfig(s.tenantId, { ...body, primaryColor });
@@ -369,13 +382,13 @@ export class TenantController {
 
   // ---------- M-Pesa collection accounts ----------
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('settings.payments')
   @Get('tenant/collection-accounts')
   async listCollection(@CurrentStaff() s: StaffPrincipal) {
     return listOf(await this.settings.listCollectionAccounts(s.tenantId));
   }
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('settings.payments')
   @RequireStepUp()
   @Audit('collection_account.create', 'collection_account')
   @Post('tenant/collection-accounts')
@@ -383,7 +396,7 @@ export class TenantController {
     return this.settings.createCollectionAccount(s.tenantId, body);
   }
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('settings.payments')
   @RequireStepUp()
   @Audit('collection_account.update', 'collection_account')
   @Patch('tenant/collection-accounts/:id')
@@ -396,7 +409,7 @@ export class TenantController {
   }
 
   /** Calls Daraja C2B Register URL with this tenant's callback URLs. */
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('settings.payments')
   @Audit('collection_account.register_c2b', 'collection_account')
   @Post('tenant/collection-accounts/:id/register-c2b')
   registerC2b(@CurrentStaff() s: StaffPrincipal, @Param('id', ParseUUIDPipe) id: string) {
@@ -404,7 +417,7 @@ export class TenantController {
   }
 
   /** Verifies the Daraja consumer key/secret by requesting an OAuth token. */
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('settings.payments')
   @Post('tenant/collection-accounts/:id/test')
   testCollection(@CurrentStaff() s: StaffPrincipal, @Param('id', ParseUUIDPipe) id: string) {
     return this.daraja.testAccount(s.tenantId, id);
@@ -412,27 +425,27 @@ export class TenantController {
 
   // ---------- Bank accounts ----------
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('settings.payments')
   @Get('tenant/bank-accounts')
   async listBanks(@CurrentStaff() s: StaffPrincipal) {
     return listOf(await this.settings.listBankAccounts(s.tenantId));
   }
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('settings.payments')
   @Audit('bank_account.create', 'bank_account')
   @Post('tenant/bank-accounts')
   async createBank(@CurrentStaff() s: StaffPrincipal, @Body(zBody(bankSchema)) body: z.infer<typeof bankSchema>) {
     return listOf(await this.settings.upsertBankAccount(s.tenantId, null, body));
   }
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('settings.payments')
   @Audit('bank_account.update', 'bank_account')
   @Put('tenant/bank-accounts/:id')
   async updateBank(@CurrentStaff() s: StaffPrincipal, @Param('id', ParseUUIDPipe) id: string, @Body(zBody(bankSchema)) body: z.infer<typeof bankSchema>) {
     return listOf(await this.settings.upsertBankAccount(s.tenantId, id, body));
   }
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('settings.payments')
   @Audit('bank_account.delete', 'bank_account')
   @Delete('tenant/bank-accounts/:id')
   deleteBank(@CurrentStaff() s: StaffPrincipal, @Param('id', ParseUUIDPipe) id: string) {

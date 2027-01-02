@@ -6,6 +6,7 @@ import { platformPlans, tenants } from '../database/schema';
 import { LIMIT_KEYS, LIMITS, limitState, resolveEntitlements } from '../entitlements/entitlements';
 import { planEntitlements } from '../entitlements/entitlements.service';
 import { incomeAmount, isIncome } from '../payments/income';
+import { notDemo, REAL_ISPS } from './demo';
 import { AGE_KEYS, ageKey, daysLate, falling, lastCompleteMonth, monthOf, movements, TRIAL_STEPS, trialProgress, type AgeKey } from './business-rules';
 
 type Row = Record<string, string | number | boolean | Date | null>;
@@ -33,7 +34,7 @@ export class BusinessDashboardService {
       const q = async (query: ReturnType<typeof sql>) => (await tx.execute(query)).rows as Row[];
       const bills = await q(sql`
         select i.tenant_id, ${MONTH} as month, sum(${FULL})::bigint as kes
-        from platform_invoices i where i.status <> 'void' and ${MONTHLY} group by 1, 2`);
+        from platform_invoices i where i.status <> 'void' and ${MONTHLY} and i.tenant_id in ${REAL_ISPS} group by 1, 2`);
       const monthly = bills.map((r) => ({ tenantId: String(r.tenant_id), month: String(r.month), kes: num(r.kes) }));
       return {
         generatedAt: now.toISOString(),
@@ -58,7 +59,7 @@ export class BusinessDashboardService {
         coalesce(sum(i.amount_kes) filter (where not coalesce(${MONTHLY}, false) and i.billing_basis->>'kind' is distinct from 'advance'), 0)::bigint as other,
         coalesce(sum(i.amount_kes) filter (where i.status = 'draft'), 0)::bigint as draft,
         coalesce(sum(i.amount_kes), 0)::bigint as total
-      from platform_invoices i where i.status <> 'void'`);
+      from platform_invoices i where i.status <> 'void' and i.tenant_id in ${REAL_ISPS}`);
     return { monthlyKes: num(r.monthly), paidAheadUsedKes: num(r.credit), paidAheadKes: num(r.advance), otherKes: num(r.other), draftKes: num(r.draft), totalKes: num(r.total) };
   }
 
@@ -72,7 +73,7 @@ export class BusinessDashboardService {
         exists (select 1 from customers c where c.tenant_id = t.id) as customer,
         exists (select 1 from payments p where p.tenant_id = t.id and ${isIncome()} and ${incomeAmount()} > 0) as payment,
         exists (select 1 from platform_payments x where x.tenant_id = t.id and x.status = 'success' and x.kind in ('saas_invoice', 'plan_start', 'prepay')) as paid
-      from tenants t where t.created_at >= ${since} order by t.created_at desc`);
+      from tenants t where t.created_at >= ${since} and ${notDemo()} order by t.created_at desc`);
     // An erased ISP has no records left to tell how far it got.
     const known = rows.filter((r) => !r.erased);
     const reached = TRIAL_STEPS.map(() => 0);
@@ -122,7 +123,7 @@ export class BusinessDashboardService {
       select t.id, t.name, last.period, last.bill, charged.cents, sent.cost, sent.unknown, sent.n as sms, ai.credits, ai.micro, wa.n as whatsapp
       from last join tenants t on t.id = last.tenant_id
       left join charged on charged.tenant_id = t.id left join sent on sent.tenant_id = t.id left join ai on ai.tenant_id = t.id left join wa on wa.tenant_id = t.id
-      where t.erased_at is null`);
+      where t.erased_at is null and ${notDemo()}`);
     const isps = rows
       .map((r) => {
         const income = { billKes: num(r.bill), smsKes: num(r.cents) / 100, aiKes: num(r.credits) / 100 };
@@ -148,7 +149,7 @@ export class BusinessDashboardService {
       .select({ t: tenants, p: platformPlans })
       .from(tenants)
       .leftJoin(platformPlans, sql`${platformPlans.id} = ${tenants.planTier}`)
-      .where(sql`${tenants.deletedAt} is null and ${tenants.status} in ('trial', 'active', 'past_due', 'suspended')`);
+      .where(sql`${tenants.deletedAt} is null and ${tenants.demoSince} is null and ${tenants.status} in ('trial', 'active', 'past_due', 'suspended')`);
     const today = sql`(${now}::timestamptz at time zone 'Africa/Nairobi')::date`;
     const latest = new Map((await q(sql`select distinct on (tenant_id) tenant_id, active_subscribers as customers, routers, staff, sites from tenant_usage_daily where day > ${today} - 3 order by tenant_id, day desc`)).map((r) => [String(r.tenant_id), r]));
     const before = new Map((await q(sql`select distinct on (tenant_id) tenant_id, active_subscribers as n from tenant_usage_daily where day <= ${today} - 30 and day > ${today} - 38 order by tenant_id, day desc`)).map((r) => [String(r.tenant_id), num(r.n)]));
@@ -184,7 +185,7 @@ export class BusinessDashboardService {
   private async unpaid(q: Query, now: Date) {
     const rows = await q(sql`
       select i.tenant_id, t.name, i.amount_kes, i.due_at from platform_invoices i join tenants t on t.id = i.tenant_id
-      where i.status in ('open', 'overdue')`);
+      where i.status in ('open', 'overdue') and ${notDemo()}`);
     const ages = Object.fromEntries(AGE_KEYS.map((k) => [k, { kes: 0, bills: 0 }])) as Record<AgeKey, { kes: number; bills: number }>;
     const late = new Map<string, { tenantId: string; name: string; kes: number; days: number }>();
     for (const r of rows) {
@@ -208,7 +209,7 @@ export class BusinessDashboardService {
   private async leaving(q: Query) {
     const rows = await q(sql`
       select nullif(trim(suspended_reason), '') as reason, count(*)::int as n from tenants
-      where deleted_at is not null or erased_at is not null or status in ('cancelled', 'purge_scheduled') group by 1 order by 2 desc, 1`);
+      where demo_since is null and (deleted_at is not null or erased_at is not null or status in ('cancelled', 'purge_scheduled')) group by 1 order by 2 desc, 1`);
     const known = rows.filter((r) => r.reason !== null);
     return {
       left: rows.reduce((s, r) => s + num(r.n), 0),
@@ -219,7 +220,7 @@ export class BusinessDashboardService {
 
   /** All monthly income so far, by the month the ISP joined. */
   private async cohorts(q: Query, monthly: { tenantId: string; month: string; kes: number }[], now: Date) {
-    const joined = new Map((await q(sql`select id, created_at from tenants`)).map((r) => [String(r.id), monthOf(new Date(r.created_at as string))]));
+    const joined = new Map((await q(sql`select id, created_at from tenants where demo_since is null`)).map((r) => [String(r.id), monthOf(new Date(r.created_at as string))]));
     const last = lastCompleteMonth(now);
     const out = new Map<string, { month: string; isps: number; kes: number; lastMonthKes: number; stillPaying: number }>();
     const of = (month: string) => {

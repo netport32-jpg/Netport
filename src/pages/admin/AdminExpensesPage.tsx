@@ -18,7 +18,7 @@ import { EXPENSE_CATEGORIES, PERIODS, downloadCsv, financeApi, isoDay as iso, ke
 export default function AdminExpensesPage() {
   const { can } = useAdminPermissions();
   const canEdit = can("expenses.manage");
-  const canTax = can("settings.manage");
+  const canTax = can("settings.payments");
   const qc = useQueryClient();
   const [rk, setRk] = useState<RangeKey>("this_month");
   const [custom, setCustom] = useState(rangeDates("this_month"));

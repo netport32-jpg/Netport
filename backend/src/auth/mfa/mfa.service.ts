@@ -24,7 +24,7 @@ import {
 } from '../../database/schema';
 import { decryptSecret, encryptSecret, hashToken, randomToken } from '../../common/crypto';
 import { badRequest, conflict, notFound, tooMany, unauthorized } from '../../common/errors';
-import { MFA_REQUIRED_PERMISSIONS } from '../../common/permissions';
+import { LEGACY_PERMISSIONS, MFA_REQUIRED_PERMISSIONS } from '../../common/permissions';
 import { base32Encode, generateTotpSecret, totpUri, verifyTotp } from './totp';
 import { relyingPartyFor } from './relying-party';
 import { randomBytes } from 'node:crypto';
@@ -132,7 +132,7 @@ export class MfaService {
         .select({ code: staffRolePermissions.permissionCode })
         .from(staffRoleAssignments)
         .innerJoin(staffRolePermissions, eq(staffRolePermissions.roleId, staffRoleAssignments.roleId))
-        .where(and(eq(staffRoleAssignments.staffId, who.id), inArray(staffRolePermissions.permissionCode, [...MFA_REQUIRED_PERMISSIONS])))
+        .where(and(eq(staffRoleAssignments.staffId, who.id), inArray(staffRolePermissions.permissionCode, [...MFA_REQUIRED_PERMISSIONS, ...Object.keys(LEGACY_PERMISSIONS)])))
         .limit(1);
       return !!held;
     });

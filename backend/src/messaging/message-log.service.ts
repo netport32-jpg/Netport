@@ -17,7 +17,7 @@ import { kes } from './wallet-rules';
 
 const log = messageDeliveryLogs;
 
-export const MESSAGE_RESULTS = ['waiting', 'sent', 'delivered', 'not_delivered', 'no_balance', 'unsure'] as const;
+export const MESSAGE_RESULTS = ['waiting', 'sent', 'delivered', 'not_delivered', 'no_balance', 'demo', 'unsure'] as const;
 export type MessageResult = (typeof MESSAGE_RESULTS)[number];
 
 /** What the Messages page calls each kind, and the classes behind it. */
@@ -28,6 +28,7 @@ export type MessageType = keyof typeof MESSAGE_TYPES;
 const resultOf = sql<MessageResult>`case
   when ${log.status} in ('queued', 'waiting') then 'waiting'
   when ${log.status} = 'skipped_unpaid' then 'no_balance'
+  when ${log.status} = 'skipped_demo' then 'demo'
   when ${log.status} = 'unknown' then 'unsure'
   when ${log.status} <> 'sent' or ${log.dlrStatus} = 'failed' then 'not_delivered'
   when ${log.dlrStatus} = 'delivered' then 'delivered'
@@ -58,6 +59,7 @@ const typeOf = (c: DeliveryMessageClass): MessageType =>
 /** Why it did not arrive, for somebody who has never seen a provider's error. */
 export function plainReason(result: MessageResult, error: string | null, channel: DeliveryChannel): string | null {
   if (result === 'no_balance') return 'The message balance was too low. Top up, then send it again.';
+  if (result === 'demo') return 'This is a demo ISP: SMS only go to the numbers NetPort approved.';
   if (result === 'unsure') return 'The SMS company did not answer, so it may have arrived. Sending it again can deliver it twice.';
   if (result !== 'not_delivered') return null;
   const e = (error ?? '').toLowerCase();

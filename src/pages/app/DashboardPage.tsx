@@ -14,6 +14,7 @@ import { ConnectionCheckCard } from "@/components/customer/ConnectionCheckCard";
 import { MyVouchersCard } from "@/components/customer/MyVouchersCard";
 import { CampaignBanner } from "@/components/customer/CampaignBanner";
 import { FeedbackPrompt } from "@/components/customer/FeedbackPrompt";
+import { MoveCard } from "@/components/customer/MoveCard";
 import { ShareLocationCard } from "@/components/customer/ShareLocationCard";
 import { expiryLabel, formatAppDate, leftToShow } from "@/components/customer/helpers";
 import { useAuth } from "@/stores/auth";
@@ -181,6 +182,7 @@ export default function DashboardPage() {
 
       <ConnectionCheckCard />
       <FeedbackPrompt />
+      <MoveCard />
       <ShareLocationCard />
       <OutageFeed notifications={notifs} />
       <CampaignBanner />

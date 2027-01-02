@@ -88,14 +88,14 @@ export class NetworkController {
     return listOf(await this.network.listNas());
   }
 
-  @RequirePermissions('network.manage', 'settings.manage')
+  @RequirePermissions('network.manage', 'settings.rules')
   @Audit('nas.create', 'nas_device')
   @Post('network/nas')
   createNas(@CurrentStaff() s: StaffPrincipal, @Body(zBody(nasSchema)) b: z.infer<typeof nasSchema>) {
     return this.network.createNas(s.tenantId, b);
   }
 
-  @RequirePermissions('network.manage', 'settings.manage')
+  @RequirePermissions('network.manage', 'settings.rules')
   @Audit('nas.update', 'nas_device')
   @Patch('network/nas/:id')
   updateNas(
@@ -108,7 +108,7 @@ export class NetworkController {
     return this.network.updateNas(id, b);
   }
 
-  @RequirePermissions('network.manage', 'settings.manage')
+  @RequirePermissions('network.manage', 'settings.rules')
   @Audit('nas.delete', 'nas_device')
   @Delete('network/nas/:id')
   deleteNas(@Param('id', ParseUUIDPipe) id: string, @Query(zBody(z.object({ moveTo: z.uuid().optional() }).strict())) q: { moveTo?: string }) {

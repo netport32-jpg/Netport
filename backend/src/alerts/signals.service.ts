@@ -224,7 +224,7 @@ export class SignalsService implements OnApplicationShutdown {
         cross join lateral (
           select p.paid_at from payments p where ${live} and p.paid_at > ${at}::timestamptz - interval '29 days'
           order by p.paid_at desc limit 1) l
-        where t.status in ('trial', 'active', 'past_due') and l.paid_at <= ${at}::timestamptz - interval '30 minutes'`,
+        where t.demo_since is null and t.status in ('trial', 'active', 'past_due') and l.paid_at <= ${at}::timestamptz - interval '30 minutes'`,
     );
     const before = await this.recall<Record<string, { at: number; severity: AlertSeverity }>>('quiet');
     const quiet: typeof before = {};
@@ -323,7 +323,7 @@ export class SignalsService implements OnApplicationShutdown {
         select count(*)::int as total, count(*) filter (where late)::int as late, count(distinct tenant_id) filter (where late)::int as isps from (
           select n.tenant_id, n.last_heartbeat_at < ${at}::timestamptz - make_interval(mins => ${ROUTER_LATE_MIN}) as late
           from nas_devices n join tenants t on t.id = n.tenant_id
-          where n.onboarding = 'adopted' and n.blocked_at is null and t.status in ('trial', 'active', 'past_due')
+          where n.onboarding = 'adopted' and n.blocked_at is null and t.demo_since is null and t.status in ('trial', 'active', 'past_due')
             and n.last_heartbeat_at > ${at}::timestamptz - make_interval(days => ${ROUTER_GONE_DAYS})
         ) r`,
     );

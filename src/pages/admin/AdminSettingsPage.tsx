@@ -95,6 +95,7 @@ import {
 import { applyBranding } from "@/lib/branding";
 import { ThemePreferenceControl } from "@/components/theme/ThemeToggle";
 import { toast } from "@/hooks/use-toast";
+import { useAdminPermissions } from "@/components/admin/useAdminPermissions";
 import { useAuth } from "@/stores/auth";
 import { OnlineGatewaysSection, OtherWaysToPaySection, WhatCustomersSee } from "@/components/settings/PaymentMethodsSections";
 
@@ -103,6 +104,9 @@ const isUploadedLogo = (url: string | null | undefined) => !!url && url.includes
 const LOGO_MAX_BYTES = 2 * 1024 * 1024;
 
 export default function AdminSettingsPage() {
+  const { can } = useAdminPermissions();
+  /** Only the parts this person may change. */
+  const tabs = SETTINGS_TABS.filter((t) => can(`settings.${t.id}`));
   const qc = useQueryClient();
   const { data, isLoading } = useQuery({
     queryKey: ["admin", "settings"],
@@ -111,10 +115,12 @@ export default function AdminSettingsPage() {
   const { data: collections } = useQuery({
     queryKey: ["admin", "collection-accounts"],
     queryFn: adminApi.listCollectionAccounts,
+    enabled: can("settings.payments"),
   });
   const { data: banks } = useQuery({
     queryKey: ["admin", "bank-accounts"],
     queryFn: adminApi.listBankAccounts,
+    enabled: can("settings.payments"),
   });
   const [pending, setPending] = useState<TenantBrandingInput | null>(null);
 
@@ -195,7 +201,8 @@ export default function AdminSettingsPage() {
           speedTestUrl: d.speedTestUrl ? d.speedTestUrl : null,
         },
       };
-      return adminApi.updateSettings(patch);
+      const { featureFlags, ...brand } = patch;
+      return adminApi.updateSettings({ ...(can("settings.brand") ? brand : {}), ...(can("settings.app") ? { featureFlags } : {}) });
     },
     onSuccess: (next) => {
       toast({
@@ -237,7 +244,7 @@ export default function AdminSettingsPage() {
 
   const tenantSlug = useAuth((s) => s.session?.tenant?.slug);
   const [params, setParams] = useSearchParams();
-  const tab: SettingsTab = SETTINGS_TABS.some((t) => t.id === params.get("tab")) ? (params.get("tab") as SettingsTab) : "brand";
+  const tab: SettingsTab = (tabs.find((t) => t.id === params.get("tab")) ?? tabs[0] ?? SETTINGS_TABS[0]).id;
   const setTab = (t: SettingsTab) => setParams((p) => { p.set("tab", t); return p; }, { replace: true });
 
   const uploadLogo = useMutation({
@@ -278,7 +285,7 @@ export default function AdminSettingsPage() {
         </p>
       </header>
 
-      <SettingsTabs value={tab} onChange={setTab} />
+      <SettingsTabs value={tab} onChange={setTab} tabs={tabs} />
 
       <div role="tabpanel" id={`settings-panel-${tab}`} aria-labelledby={`settings-tab-${tab}`} className="space-y-6">
       <form

@@ -6,6 +6,7 @@ import type { StaffPrincipal } from '../common/principal';
 import { listOf, zPageQuery } from '../common/pagination';
 import { zBody, zEmail, zPhone, zPatch } from '../common/zod.pipe';
 import { CreditService } from './control/credit.service';
+import { customerFilters } from './bulk/bulk.controller';
 import { CustomersService } from './customers.service';
 import { eq } from 'drizzle-orm';
 import { notFound } from '../common/errors';
@@ -35,10 +36,7 @@ const customerSchema = z
 const customerPatchSchema = zPatch(customerSchema.omit({ planId: true }));
 
 const listSchema = zPageQuery
-  .extend({
-    search: z.string().trim().max(80).optional(),
-    status: z.enum(['pending', 'active', 'suspended', 'expired']).optional(),
-  })
+  .extend(customerFilters)
   .strict();
 
 /** `suspensionReason` is needed to suspend: only 'non_payment' is lifted by paying. `reason` is a free note. */
@@ -65,6 +63,13 @@ export class CustomersController {
     private readonly db: DatabaseService,
     private readonly credits: CreditService,
   ) {}
+
+  /** The areas in use, with how many customers each has: for the filter, and to write one the same way twice. */
+  @RequirePermissions('customers.view')
+  @Get('areas')
+  async areas() {
+    return { data: await this.customers.areas() };
+  }
 
   /** Promotional-message consent and its history (proof for the regulator, §7.4). */
   @RequirePermissions('customers.search')

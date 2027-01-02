@@ -1,3 +1,4 @@
+import { DemoBanner } from "@/components/shared/DemoBadge";
 import { lazy } from "react";
 import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import { OutageBanner } from "./OutageBanner";
@@ -105,6 +106,7 @@ export function CustomerLayout() {
       </header>
 
       <main className="md:pl-60">
+        <DemoBanner />
         <div className="mx-auto max-w-3xl px-4 pb-28 pt-4 md:max-w-4xl md:px-8 md:pb-12 md:pt-8">
           <OutageBanner />
           <PushPrompt />

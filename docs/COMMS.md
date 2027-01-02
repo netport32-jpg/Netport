@@ -95,6 +95,7 @@ NetPort buys SMS in bulk and sells them to ISPs. Each ISP has a balance **in mon
 | | Anything the ISP's own gateway carries |
 
 - **Price.** One SMS part is up to 160 characters (70 with emoji or other special letters; longer texts are 153 / 67 a part). Parts × the ISP's price (default KES 0.60, set per ISP on the platform) is taken **before** the send and kept on the row.
+- **Demo ISPs** send SMS only to the numbers NetPort listed for them; every other message is kept as "Not sent (demo ISP)" and costs nothing.
 - **Top-up.** From KES 50. Extra money: 3% from KES 1,000, 6% from 5,000, 10% from 10,000. Added in the same transaction that confirms the payment, once (`platform_payments.credit_cents`).
 - **Too little money.** The message is not sent (`skipped_unpaid`, "Not sent (no balance)"); a broadcast is refused as a whole (`INSUFFICIENT_SMS_CREDITS`). Codes and password resets may take the balance to **-KES 20** (`AUTH_OVERDRAFT_CENTS`); the next top-up repays it.
 - **Refund.** When every provider refuses, the exact charge comes back once (a unique index guards it). Accepted but not delivered is not refunded: the provider charges for it.

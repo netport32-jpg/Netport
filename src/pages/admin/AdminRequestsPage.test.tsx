@@ -30,7 +30,7 @@ const REQ: ConnectionRequest = {
   createdAt: new Date(Date.now() - 5 * 3_600_000).toISOString(), contactedAt: null, bookedAt: null, installedAt: null, connectedAt: null,
   closeReason: null, waitingTooLong: true,
 };
-const STAFF: PermissionCode[] = ["customers.view", "customers.edit", "jobs.manage", "plans.view", "staff.view"];
+const STAFF: PermissionCode[] = ["customers.view", "customers.edit", "requests.manage", "jobs.manage", "plans.view", "staff.view"];
 
 function show(permissions: PermissionCode[], rows: ConnectionRequest[] = [REQ], url = "/admin/requests", failure?: ApiError) {
   useAuth.setState({ status: "authenticated", session: { role: "staff", accessToken: "t", user: { id: "s1", fullName: "Asha" }, permissions, staffRoles: [] } as unknown as Session });
@@ -87,7 +87,7 @@ describe("New requests", () => {
   });
 
   it("keeps booking for people who may plan field jobs", async () => {
-    show(["customers.view", "customers.edit"], [REQ], "/admin/requests?id=r1");
+    show(["customers.view", "customers.edit", "requests.manage"], [REQ], "/admin/requests?id=r1");
     expect(await screen.findByRole("button", { name: "Book visit" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "I called them" })).toBeEnabled();
   });

@@ -54,6 +54,10 @@ export interface CustomerListQuery {
   limit?: number;
   search?: string;
   status?: AccountStatus;
+  planId?: UUID;
+  area?: string;
+  /** When the paid time ends: over, within 7 days, or after that. */
+  expiry?: "ended" | "week" | "later";
 }
 
 export interface CustomerInput {
@@ -641,6 +645,8 @@ export interface SaasBillingSummary {
     trialEndsAt: string | null;
     /** The day the next bill comes, for the month used by then. */
     nextBillAt: string;
+    /** NetPort's own demo ISP: never billed. */
+    demo?: boolean;
     /** Start of what "so far" counts: this billing month, or joining while on the trial. */
     periodStart: string;
     suspendedAt: string | null;

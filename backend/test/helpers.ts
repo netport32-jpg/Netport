@@ -218,7 +218,7 @@ const lastSteps = new Map<string, number>();
 export function nextTotp(secret: string): string {
   const current = totpStep();
   // The oldest accepted step stops being accepted when the clock ticks over: skip it when that is close.
-  const oldest = 30_000 - (Date.now() % 30_000) > 5_000 ? current - 1 : current;
+  const oldest = 30_000 - (Date.now() % 30_000) > 10_000 ? current - 1 : current;
   const step = Math.max(oldest, (lastSteps.get(secret) ?? -Infinity) + 1);
   if (step > current + 1) {
     // Synchronous wait keeps call sites simple; it only happens in tight sign-in loops.

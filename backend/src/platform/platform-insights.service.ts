@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { and, asc, eq, ne, sql } from 'drizzle-orm';
+import { notDemo, REAL_ISPS } from './demo';
 import { DatabaseService } from '../database/database.service';
 import { platformUsers, type PlatformRole } from '../database/schema';
 import { conflict, notFound } from '../common/errors';
@@ -85,26 +86,26 @@ export class PlatformInsightsService {
       const [liab] = rowsOf(
         await tx.execute(sql`
           select
-            coalesce((select sum(greatest(b.cents, 0)) / 100.0 from ${WALLETS} b join tenants t on t.id = b.tenant_id where t.deleted_at is null), 0) as sms_kes,
-            coalesce((select sum(case when b.price > 0 then floor(greatest(b.cents, 0) / b.price) else 0 end) from ${WALLETS} b join tenants t on t.id = b.tenant_id where t.deleted_at is null), 0) as sms_segments,
-            coalesce((select sum(a.balance_credits) from assistant_balances a join tenants t on t.id = a.tenant_id where t.deleted_at is null), 0) as ai_credits,
+            coalesce((select sum(greatest(b.cents, 0)) / 100.0 from ${WALLETS} b join tenants t on t.id = b.tenant_id where t.deleted_at is null and ${notDemo()}), 0) as sms_kes,
+            coalesce((select sum(case when b.price > 0 then floor(greatest(b.cents, 0) / b.price) else 0 end) from ${WALLETS} b join tenants t on t.id = b.tenant_id where t.deleted_at is null and ${notDemo()}), 0) as sms_segments,
+            coalesce((select sum(a.balance_credits) from assistant_balances a join tenants t on t.id = a.tenant_id where t.deleted_at is null and ${notDemo()}), 0) as ai_credits,
             coalesce((
               select sum(credit) from (
                 select greatest(0,
                   coalesce(sum(coalesce((billing_basis->>'creditKes')::int, amount_kes)) filter (where status = 'paid' and billing_basis->>'kind' = 'advance'), 0)
                   - coalesce(sum((billing_basis->>'creditAppliedKes')::int) filter (where status <> 'void' and billing_basis ? 'creditAppliedKes'), 0)) as credit
-                from platform_invoices where tenant_id in (select id from tenants where deleted_at is null) group by tenant_id) c), 0) as advance_kes`),
+                from platform_invoices where tenant_id in (select id from tenants where deleted_at is null and demo_since is null) group by tenant_id) c), 0) as advance_kes`),
       );
       const months = rowsOf(
         await tx.execute(sql`
           select to_char(date_trunc('month', paid_at at time zone 'Africa/Nairobi'), 'YYYY-MM') as month, kind, sum(amount_kes)::bigint as kes
-          from platform_payments where status = 'success' and paid_at >= now() - interval '12 months'
+          from platform_payments where status = 'success' and paid_at >= now() - interval '12 months' and tenant_id in ${REAL_ISPS}
           group by 1, 2 order by 1`),
       );
       const invoiced = rowsOf(
         await tx.execute(sql`
           select to_char(period_start at time zone 'Africa/Nairobi', 'YYYY-MM') as month, sum(coalesce((billing_basis->>'grossKes')::int, amount_kes))::bigint as kes, count(*)::int as n
-          from platform_invoices where status <> 'void' and billing_basis ? 'periodLabel' and period_start >= now() - interval '13 months'
+          from platform_invoices where status <> 'void' and billing_basis ? 'periodLabel' and period_start >= now() - interval '13 months' and tenant_id in ${REAL_ISPS}
           group by 1 order by 1`),
       );
       const funnel = rowsOf(
@@ -113,7 +114,7 @@ export class PlatformInsightsService {
             count(*)::int as signups,
             count(*) filter (where exists (select 1 from platform_payments p where p.tenant_id = t.id and p.status = 'success'))::int as paid,
             count(*) filter (where t.status in ('cancelled','purge_scheduled') or t.deleted_at is not null)::int as left
-          from tenants t where t.created_at >= now() - interval '12 months'
+          from tenants t where t.created_at >= now() - interval '12 months' and ${notDemo()}
           group by 1 order by 1`),
       );
       const byMonth = new Map<string, Record<string, number>>();

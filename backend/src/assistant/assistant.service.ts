@@ -30,6 +30,7 @@ import {
 import { QUEUES, QueueService } from '../queues/queue.service';
 import { fmtDateTime } from '../usage/documents';
 import { WhatsappService } from '../whatsapp/whatsapp.service';
+import { AiSwitchService } from './ai-switch.service';
 import { AssistantCreditsService } from './credits.service';
 import { buildSystemPrompt } from './prompt';
 import { AgentModelProvider } from './provider';
@@ -78,6 +79,7 @@ export const HANDOFF_LABEL: Record<string, string> = {
   monthly_cap: 'monthly assistant budget reached',
   conversation_cap: 'conversation budget reached',
   assistant_off: 'assistant is off for this channel',
+  ai_paused: 'NetPort paused AI for all ISPs',
   other: 'other',
 };
 
@@ -173,6 +175,7 @@ export class AssistantService {
     private readonly whatsapp: WhatsappService,
     private readonly entitlements: EntitlementsService,
     private readonly compat: OpenAiCompatProvider,
+    private readonly ai: AiSwitchService,
   ) {}
 
   // ---------------------------------------------------------------- settings
@@ -188,6 +191,8 @@ export class AssistantService {
     const bal = await this.credits.balance(tenantId);
     return {
       enabled: s.enabled,
+      /** NetPort's own switch over all ISPs; the ISP's choice above is kept. */
+      pausedByNetport: await this.ai.isOff(),
       answerWhatsapp: s.answerWhatsapp,
       answerApp: s.answerApp,
       tier: s.tier,
@@ -245,6 +250,7 @@ export class AssistantService {
   async testKey(tenantId: string) {
     const s = await this.db.withTenant(tenantId, (tx) => this.settingsRow(tx, tenantId));
     if (!s.byoKeyEnc) throw unprocessable('BYO_KEY_REQUIRED', 'Save an API key first');
+    await this.ai.assertOn();
     try {
       const r = await this.provider.complete({
         model: modelFor(s),
@@ -265,6 +271,7 @@ export class AssistantService {
    * spending limits as the chat assistant; managed AI is paid from assistant credits.
    */
   async oneShot(tenantId: string, system: string, prompt: string): Promise<{ text: string; model: string }> {
+    await this.ai.assertOn();
     const s = await this.db.withTenant(tenantId, (tx) => this.settingsRow(tx, tenantId));
     const byo = s.keyMode === 'byo' && !!s.byoKeyEnc;
     const block = await this.db.withTenant(tenantId, (tx) => this.credits.block(tx, tenantId, s.keyMode, s.monthlyCapCredits));
@@ -315,6 +322,7 @@ export class AssistantService {
   async intake(input: IntakeInput): Promise<{ conversationId: string; seq: number } | null> {
     const text = input.text.trim().slice(0, 4000);
     if (!text) return null;
+    const paused = await this.ai.isOff();
     const res = await this.db.withTenant(input.tenantId, async (tx) => {
       if (input.externalId) {
         const [dup] = await tx.select({ id: assistantMessages.id }).from(assistantMessages).where(eq(assistantMessages.externalId, input.externalId));
@@ -328,7 +336,7 @@ export class AssistantService {
         .returning();
       await tx.insert(assistantMessages).values({ tenantId: input.tenantId, conversationId: conv.id, seq: bumped.lastSeq, author: 'customer', body: text, externalId: input.externalId ?? null });
       const s = await this.settingsRow(tx, input.tenantId);
-      const answers = s.enabled && (input.channel === 'whatsapp' ? s.answerWhatsapp : s.answerApp);
+      const answers = !paused && s.enabled && (input.channel === 'whatsapp' ? s.answerWhatsapp : s.answerApp);
       // The ISP's welcome menu answers greetings and fixed choices on WhatsApp without the AI.
       const menu = input.channel === 'whatsapp' && bumped.status === 'agent' && menuIsLive(s.welcomeMenu) ? s.welcomeMenu : null;
       if (menu) {
@@ -343,7 +351,7 @@ export class AssistantService {
         if (item?.action === 'answer' && item.answer) return { conv: bumped, answers, menu: { kind: 'answer' as const, text: item.answer } };
         if (item?.action === 'agent') return { conv: bumped, answers, menu: { kind: 'agent' as const } };
       }
-      if (bumped.status === 'agent' && !answers) await this.toWaitingIn(tx, bumped, 'assistant_off');
+      if (bumped.status === 'agent' && !answers) await this.toWaitingIn(tx, bumped, paused ? 'ai_paused' : 'assistant_off');
       return { conv: bumped, answers, menu: null };
     });
     if (!res) return null;
@@ -468,9 +476,10 @@ export class AssistantService {
     const markConsumed = () =>
       this.db.withTenant(tenantId, (tx) => tx.update(assistantConversations).set({ answeredSeq: consumed }).where(eq(assistantConversations.id, conversationId)));
 
-    if (!settings.enabled || !(conv.channel === 'whatsapp' ? settings.answerWhatsapp : settings.answerApp)) {
+    const paused = await this.ai.isOff();
+    if (paused || !settings.enabled || !(conv.channel === 'whatsapp' ? settings.answerWhatsapp : settings.answerApp)) {
       await markConsumed();
-      await this.toWaiting(tenantId, conversationId, 'assistant_off');
+      await this.toWaiting(tenantId, conversationId, paused ? 'ai_paused' : 'assistant_off');
       return true;
     }
     const block = await this.db.withTenant(tenantId, (tx) => this.credits.block(tx, tenantId, settings.keyMode, settings.monthlyCapCredits));
@@ -520,8 +529,9 @@ export class AssistantService {
         res = await this.provider.complete({ model, system, tools: TOOL_DEFINITIONS, messages: history, apiKey, endUserId: conversationId, provider: apiKey ? settings.byoProvider : 'anthropic' });
       } catch (err) {
         this.logger.warn({ tenantId, conversationId, err: (err as Error).message }, 'Assistant model call failed');
-        ctx.handoff ??= 'assistant_error';
-        reply = CANNED.error;
+        const off = await this.ai.isOff();
+        ctx.handoff ??= off ? 'ai_paused' : 'assistant_error';
+        reply = off ? CANNED.handoff : CANNED.error;
         break;
       }
       const usage = usageOf(res);
@@ -871,6 +881,7 @@ export class AssistantService {
   // ---------------------------------------------------------------- subscriber chat (§19.4)
 
   async myChat(tenantId: string, customerId: string, afterSeq = 0) {
+    const paused = await this.ai.isOff();
     return this.db.withTenant(tenantId, async (tx) => {
       const s = await this.settingsRow(tx, tenantId);
       const [c] = await tx
@@ -886,7 +897,7 @@ export class AssistantService {
             .orderBy(asc(assistantMessages.seq))
         : [];
       return {
-        assistantOn: s.enabled && s.answerApp,
+        assistantOn: !paused && s.enabled && s.answerApp,
         persona: s.persona || null,
         conversation: c ? { id: c.id, status: c.status, waitingForReply: c.status === 'agent' && c.answeredSeq < c.lastSeq && (await this.lastAuthorIsCustomer(tx, c.id)) } : null,
         // Subscribers see what was said, not which tools ran.

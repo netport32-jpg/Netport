@@ -35,7 +35,7 @@ export class WhatsNewService {
     const seen = await this.seenAt(p);
     const notes = releasesFor(p.type === 'staff' ? 'isp' : 'platform').map((n) => ({ id: n.id, date: n.date, title: n.title, impact: n.impact ?? null, items: n.items, isNew: isNew(n, seen) }));
     const digest =
-      p.type === 'staff' && p.permissions.has('settings.manage')
+      p.type === 'staff' && p.permissions.has('settings.rules')
         ? ((await this.db.withTenant(p.tenantId, (tx) => tx.select({ on: tenantSettings.whatsNewDigest }).from(tenantSettings).where(eq(tenantSettings.tenantId, p.tenantId))))[0]?.on ?? false)
         : null;
     return { notes, unread: notes.filter((n) => n.isNew).length, digest };

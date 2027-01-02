@@ -129,6 +129,13 @@ export interface Tenant {
   lastPaymentAt?: ISODate;
   /** Next platform invoice due date. */
   nextInvoiceAt: ISODate;
+  /** NetPort's own demo ISP: no bill, in no total, SMS only to these numbers. */
+  demoSince?: ISODate | null;
+  demoReason?: string | null;
+  demoByName?: string | null;
+  demoSmsNumbers?: string[];
+  /** Waiting for a second owner. */
+  demoRequest?: { reason: string; smsNumbers: string[]; byId: UUID; byName: string; at: ISODate } | null;
   /** Days past the oldest overdue invoice. */
   daysOverdue?: number;
   trialEndsAt?: ISODate;

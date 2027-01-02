@@ -1,4 +1,5 @@
-import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
+import { AiSwitchService } from './ai-switch.service';
+import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { z } from 'zod';
 import { Audit, CurrentOwner, CurrentStaff, CurrentSubscriber, Principals, RequireAnyPermission, RequirePermissions, RequireStepUp, PlatformRoles } from '../common/decorators';
@@ -237,11 +238,37 @@ export class MyAssistantController {
   }
 }
 
+const switchSchema = z.object({ reason: z.string().trim().min(5, 'Say why in a few words').max(500) }).strict();
+
 /** Platform console: AI spend per ISP and manual top-ups (§9.4). */
 @Principals('platform_owner')
 @Controller('platform/assistant')
 export class PlatformAssistantController {
-  constructor(private readonly credits: AssistantCreditsService) {}
+  constructor(
+    private readonly credits: AssistantCreditsService,
+    private readonly ai: AiSwitchService,
+  ) {}
+
+  @Get('switch')
+  aiSwitch() {
+    return this.ai.get();
+  }
+
+  /** Off needs no second step: in an emergency it must work at once. On again does. */
+  @Audit('assistant.all_off', 'platform')
+  @HttpCode(200)
+  @Post('switch/off')
+  allOff(@CurrentOwner() o: PlatformOwnerPrincipal, @Body(zBody(switchSchema)) b: z.infer<typeof switchSchema>) {
+    return this.ai.set(true, b.reason, o);
+  }
+
+  @RequireStepUp()
+  @Audit('assistant.all_on', 'platform')
+  @HttpCode(200)
+  @Post('switch/on')
+  allOn(@CurrentOwner() o: PlatformOwnerPrincipal, @Body(zBody(switchSchema)) b: z.infer<typeof switchSchema>) {
+    return this.ai.set(false, b.reason, o);
+  }
 
   @Get('usage')
   usage() {

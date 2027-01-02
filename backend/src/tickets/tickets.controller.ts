@@ -102,21 +102,21 @@ export class TicketsController {
     return this.categories.list(!staffSeesAll);
   }
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('settings.rules')
   @Audit('ticket_category.create', 'ticket_category')
   @Post('tickets/categories')
   createCategory(@CurrentStaff() s: StaffPrincipal, @Body(zBody(categoryCreateSchema)) body: z.infer<typeof categoryCreateSchema>) {
     return this.categories.create(s, body);
   }
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('settings.rules')
   @Audit('ticket_category.update', 'ticket_category')
   @Patch('tickets/categories/:id')
   updateCategory(@Param('id', ParseUUIDPipe) id: string, @Body(zBody(categoryPatchSchema)) body: z.infer<typeof categoryPatchSchema>) {
     return this.categories.update(id, body);
   }
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('settings.rules')
   @Audit('ticket_category.deactivate', 'ticket_category')
   @Delete('tickets/categories/:id')
   deactivateCategory(@Param('id', ParseUUIDPipe) id: string) {

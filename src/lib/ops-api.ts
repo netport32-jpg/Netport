@@ -421,7 +421,7 @@ export type TicketCategoryPatch = Partial<TicketCategoryInput>;
 export const opsApi = {
   // --- tickets (staff) ---
   ticketCategories: () => api.list<TicketCategoryDto>("/tickets/categories"),
-  /** Requires settings.manage. Creates category + embedded template. */
+  /** Requires settings.rules. Creates category + embedded template. */
   createTicketCategory: (input: TicketCategoryInput) => api.post<TicketCategoryDto>("/tickets/categories", input),
   updateTicketCategory: (id: UUID, patch: TicketCategoryPatch) => api.patch<TicketCategoryDto>(`/tickets/categories/${id}`, patch),
   deactivateTicketCategory: (id: UUID) => api.del<TicketCategoryDto>(`/tickets/categories/${id}`),

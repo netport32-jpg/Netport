@@ -41,6 +41,13 @@ export default function AdminAssistantPage() {
         <Button variant="outline" asChild><Link to="/admin/inbox">Open inbox</Link></Button>
       </header>
 
+      {settings.data?.pausedByNetport && (
+        <Alert>
+          <AlertTitle>NetPort has paused AI for all ISPs</AlertTitle>
+          <AlertDescription>Chats go to your team until it is back. Your settings and credit stay as they are.</AlertDescription>
+        </Alert>
+      )}
+
       <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4" aria-label="Last 30 days">
         <Stat label="Conversations (30 days)" value={usage.data?.conversations} loading={usage.isLoading} />
         <Stat label="Solved without staff" value={usage.data ? pct(usage.data.resolutionRate) : undefined} loading={usage.isLoading} hint={usage.data ? `${usage.data.resolvedByAssistant} by the assistant, ${usage.data.resolvedByStaff} by staff` : undefined} />

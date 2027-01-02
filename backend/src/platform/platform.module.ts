@@ -1,5 +1,7 @@
 import { Module } from '@nestjs/common';
 import { PlatformController } from './platform.controller';
+import { DemoIspsService } from './demo-isps.service';
+import { ProblemsService } from './problems.service';
 import { PlatformService } from './platform.service';
 import { PublicPricingController } from './public-pricing.controller';
 import { PlatformReceivingService } from './platform-receiving.service';
@@ -23,7 +25,7 @@ import { SmsStockService } from './sms-stock.service';
 
 @Module({
   controllers: [PublicPricingController, PlatformController, SaasBillingController, PlatformPaystackWebhookController, PlatformResaleController, BusinessDashboardController, IspClosingController, PlatformClosingController, PlatformRecordsController, CustomerHoldController],
-  providers: [IspClosingService, RetentionService, RecordKeepingService, SaasInvoicingService, SaasOpsService, PlatformService, PlatformReceivingService, PlatformPaymentsService, PlatformLifecycleService, AssistantCreditsService, PlatformInsightsService, SmsStockService, BusinessDashboardService],
+  providers: [DemoIspsService, ProblemsService, IspClosingService, RetentionService, RecordKeepingService, SaasInvoicingService, SaasOpsService, PlatformService, PlatformReceivingService, PlatformPaymentsService, PlatformLifecycleService, AssistantCreditsService, PlatformInsightsService, SmsStockService, BusinessDashboardService],
   exports: [RetentionService, SaasInvoicingService, SaasOpsService, PlatformService, PlatformReceivingService, PlatformPaymentsService, PlatformLifecycleService, SmsStockService],
 })
 export class PlatformModule {}

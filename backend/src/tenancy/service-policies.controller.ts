@@ -42,7 +42,7 @@ const SAMPLES = [
 export class ServicePoliciesController {
   constructor(private readonly db: DatabaseService) {}
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('settings.rules')
   @Get()
   async get(@CurrentStaff() s: StaffPrincipal) {
     const [row] = await this.db.tx((tx) =>
@@ -51,7 +51,7 @@ export class ServicePoliciesController {
     return row;
   }
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('settings.rules')
   @Audit('settings.service_policies', 'tenant_settings')
   @Put()
   async set(@CurrentStaff() s: StaffPrincipal, @Body(zBody(policiesSchema)) b: z.infer<typeof policiesSchema>) {
@@ -67,7 +67,7 @@ export class ServicePoliciesController {
   }
 
   /** Example usernames/passwords for a draft policy (the next sequence numbers are not consumed). */
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('settings.rules')
   @Post('username-preview')
   async preview(@CurrentStaff() s: StaffPrincipal, @Body(zBody(previewSchema)) b: z.infer<typeof previewSchema>) {
     const [counter] = await this.db.tx((tx) =>

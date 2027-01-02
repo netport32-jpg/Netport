@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { and, asc, desc, eq, ne } from 'drizzle-orm';
+import { and, asc, desc, eq, ne, sql } from 'drizzle-orm';
 import { env } from '../config/env';
 import { SmsRouter } from '../messaging/gateways/sms-router.service';
 import { DatabaseService } from '../database/database.service';
@@ -173,7 +173,7 @@ export class TenantSettingsService {
   async publicProfile(tenantId: string) {
     return this.db.withTenant(tenantId, async (tx) => {
       const [t] = await tx
-        .select({ id: tenants.id, slug: tenants.slug, name: tenants.name, status: tenants.status })
+        .select({ id: tenants.id, slug: tenants.slug, name: tenants.name, status: tenants.status, demo: sql<boolean>`${tenants.demoSince} is not null` })
         .from(tenants)
         .where(eq(tenants.id, tenantId));
       if (!t) throw notFound('ISP workspace', 'TENANT_NOT_FOUND');

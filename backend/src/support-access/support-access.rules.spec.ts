@@ -21,7 +21,7 @@ describe('support access rules', () => {
     for (const p of ['/payments/export.csv', '/compliance/report.pdf', `/network/routers/${id}/removal-script`, '/auth/sessions']) expect(supportMay('fix', 'GET', p)).toBe(false);
     expect(supportMay('view', 'GET', '/auth/me')).toBe(true);
     for (const l of ['view', 'fix'] as const) {
-      for (const p of ['settings.manage', 'staff.manage', 'roles.manage', 'payments.export', 'credentials.reveal']) expect(supportPermissions(l).has(p)).toBe(false);
+      for (const p of ['settings.rules', 'staff.manage', 'roles.manage', 'payments.export', 'credentials.reveal']) expect(supportPermissions(l).has(p)).toBe(false);
     }
   });
 

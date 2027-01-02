@@ -68,7 +68,7 @@ export class RouterUpdatesController {
     return { changelog: await this.releases.changelog(q.channel, q.version) };
   }
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('settings.rules')
   @Put('settings')
   setPrefs(@CurrentStaff() s: StaffPrincipal, @Body(zBody(prefsSchema)) b: z.infer<typeof prefsSchema>) {
     return this.updates.setPrefs(s.tenantId, b);

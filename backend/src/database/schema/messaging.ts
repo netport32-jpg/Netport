@@ -99,7 +99,7 @@ export type DeliveryMessageClass =
  * `skipped_address`: the address is known not to work. `waiting`: held back by the daily email limit, sent later.
  * `unknown`: the provider did not answer, so the SMS may or may not have gone out.
  */
-export type DeliveryStatus = 'queued' | 'sent' | 'failed' | 'unknown' | 'skipped_unpaid' | 'skipped_byo' | 'skipped_address' | 'waiting';
+export type DeliveryStatus = 'queued' | 'sent' | 'failed' | 'unknown' | 'skipped_unpaid' | 'skipped_byo' | 'skipped_address' | 'skipped_demo' | 'waiting';
 
 /** Every outbound SMS/email attempt (success or failure). */
 export const messageDeliveryLogs = pgTable(

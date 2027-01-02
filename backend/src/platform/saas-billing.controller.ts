@@ -73,10 +73,10 @@ export class SaasBillingController {
     const now = new Date();
     const period = billingPeriods(t, now).current;
     const onTrial = t.status === 'trial' && !!t.trialEndsAt && t.trialEndsAt > now;
-    const from = onTrial ? t.createdAt : new Date(Math.max(period.start.getTime(), t.trialEndsAt?.getTime() ?? 0));
+    const from = onTrial ? t.createdAt : new Date(Math.max(period.start.getTime(), t.trialEndsAt?.getTime() ?? 0, t.demoUntil?.getTime() ?? 0));
     const used = await this.db.asSystem((tx) => this.invoicing.basis(tx, s.tenantId, from, now));
     const unused = billing.model !== 'flat_monthly' && used.activeSubscribers === 0 && used.collectionsKes === 0;
-    const estimatedNextKes = unused ? 0 : computePlatformFeeKes({ ...billing, ...used });
+    const estimatedNextKes = unused || t.demoSince ? 0 : computePlatformFeeKes({ ...billing, ...used });
 
     const invoices = await this.db.asSystem((tx) =>
       tx
@@ -106,6 +106,8 @@ export class SaasBillingController {
         name: t.name,
         slug: t.slug,
         status: t.status,
+        /** A NetPort demo ISP gets no bill. */
+        demo: !!t.demoSince,
         planTier: t.planTier,
         pendingPlanTier: t.pendingPlanTier,
         billingPeriodEnd: t.billingPeriodEnd?.toISOString() ?? null,

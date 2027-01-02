@@ -2,7 +2,7 @@ import type { Response } from 'express';
 import { PlatformInsightsService } from './platform-insights.service';
 import { DataExportService } from '../workspace/data-export.service';
 import type { PlatformRole } from '../database/schema';
-import { Body, Controller, Delete, Get, Header, Param, ParseUUIDPipe, Patch, Post, Put, Query, Res } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Header, HttpCode, Param, ParseUUIDPipe, Patch, Post, Put, Query, Res } from '@nestjs/common';
 import { z } from 'zod';
 import { Audit, CurrentOwner, Principals, PlatformRoles, RequireStepUp } from '../common/decorators';
 import type { PlatformOwnerPrincipal } from '../common/principal';
@@ -10,6 +10,8 @@ import { badRequest } from '../common/errors';
 import { listOf } from '../common/pagination';
 import { zBody, zEmail, zKes, zPhone, zSlug } from '../common/zod.pipe';
 import { FEATURE_KEYS, LIMIT_KEYS } from '../entitlements/entitlements';
+import { DemoIspsService } from './demo-isps.service';
+import { ProblemsService } from './problems.service';
 import { PlatformService } from './platform.service';
 import { SaasInvoicingService } from './saas-invoicing.service';
 import { SaasOpsService } from './saas-ops.service';
@@ -126,6 +128,7 @@ const invoiceListSchema = z.object({ tenantId: z.uuid().optional(), status: z.en
 const createInvoiceSchema = z
   .object({ tenantId: z.uuid(), amountKes: zKes.optional(), dueInDays: z.coerce.number().int().min(0).max(90).optional(), notes: z.string().trim().max(500).optional() })
   .strict();
+const demoSchema = z.object({ reason: z.string().trim().min(5, 'Say why in a few words').max(300), smsNumbers: z.array(zPhone).max(20).default([]) }).strict();
 const markPaidSchema = z.object({ method: z.enum(['mpesa', 'bank', 'manual', 'card', 'wire']), reference: z.string().trim().min(2).max(60) }).strict();
 const dunningSchema = z
   .object({
@@ -153,6 +156,8 @@ export class PlatformController {
     private readonly ops: SaasOpsService,
     private readonly insights: PlatformInsightsService,
     private readonly exporter: DataExportService,
+    private readonly demos: DemoIspsService,
+    private readonly problems: ProblemsService,
   ) {}
 
   // ---------- owner insights: money, one ISP's problems, a full export ----------
@@ -160,6 +165,12 @@ export class PlatformController {
   @Get('money')
   money() {
     return this.insights.money();
+  }
+
+  /** What is wrong there right now, worst first. */
+  @Get('tenants/:id/problems')
+  ispProblems(@Param('id', ParseUUIDPipe) id: string) {
+    return this.problems.list(id);
   }
 
   @Get('tenants/:id/diagnostics')
@@ -303,6 +314,51 @@ export class PlatformController {
   @Post('tenants/:id/allow-second-isp')
   allowSecondIsp(@CurrentOwner() o: PlatformOwnerPrincipal, @Param('id', ParseUUIDPipe) id: string) {
     return this.platform.allowSecondIsp(o, id);
+  }
+
+  // ---------- demo ISPs: no bills, in no total, SMS only to chosen numbers (owners only) ----------
+
+  @RequireStepUp()
+  @Audit('tenant.demo_mark', 'tenant')
+  @HttpCode(200)
+  @Post('tenants/:id/demo')
+  async markDemo(@CurrentOwner() o: PlatformOwnerPrincipal, @Param('id', ParseUUIDPipe) id: string, @Body(zBody(demoSchema)) b: z.infer<typeof demoSchema>) {
+    const state = await this.demos.mark(o, id, b);
+    return { state, tenant: await this.platform.getTenant(id) };
+  }
+
+  @RequireStepUp()
+  @Audit('tenant.demo_approve', 'tenant')
+  @HttpCode(200)
+  @Post('tenants/:id/demo/approve')
+  async approveDemo(@CurrentOwner() o: PlatformOwnerPrincipal, @Param('id', ParseUUIDPipe) id: string) {
+    await this.demos.approve(o, id);
+    return this.platform.getTenant(id);
+  }
+
+  @Audit('tenant.demo_refuse', 'tenant')
+  @HttpCode(200)
+  @Post('tenants/:id/demo/refuse')
+  async refuseDemo(@Param('id', ParseUUIDPipe) id: string) {
+    await this.demos.refuse(id);
+    return this.platform.getTenant(id);
+  }
+
+  @RequireStepUp()
+  @Audit('tenant.demo_numbers', 'tenant')
+  @Put('tenants/:id/demo/numbers')
+  async demoNumbers(@Param('id', ParseUUIDPipe) id: string, @Body(zBody(demoSchema.pick({ smsNumbers: true }))) b: { smsNumbers: string[] }) {
+    await this.demos.setNumbers(id, b.smsNumbers);
+    return this.platform.getTenant(id);
+  }
+
+  @RequireStepUp()
+  @Audit('tenant.demo_end', 'tenant')
+  @HttpCode(200)
+  @Post('tenants/:id/demo/end')
+  async endDemo(@Param('id', ParseUUIDPipe) id: string) {
+    await this.demos.end(id);
+    return this.platform.getTenant(id);
   }
 
   @Audit('tenant.update', 'tenant')

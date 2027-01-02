@@ -83,7 +83,7 @@ export class CompensationController {
     return this.db.tx((tx) => this.comp.policy(tx, s.tenantId));
   }
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('settings.rules')
   @Put('policy')
   setPolicy(@CurrentStaff() s: StaffPrincipal, @Body(zBody(policySchema)) b: z.infer<typeof policySchema>) {
     return this.comp.setPolicy(s.tenantId, b);

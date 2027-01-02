@@ -39,8 +39,8 @@ export default function AdminRoutersPage() {
   const qc = useQueryClient();
   const { can } = useAdminPermissions();
   const canManage = can("network.manage");
-  // Script setup creates router credentials, so it also needs settings.manage (as the API does).
-  const canSetup = canManage && can("settings.manage");
+  // Script setup creates router credentials, so it also needs settings.rules (as the API does).
+  const canSetup = canManage && can("settings.rules");
   const [wizard, setWizard] = useState<{ open: boolean; resume: NasDevice | null }>({ open: false, resume: null });
 
   const { data: routersPage, isLoading: loadingRouters } = useQuery({
@@ -155,19 +155,19 @@ export default function AdminRoutersPage() {
       <Tabs defaultValue="nas">
         <TabsList>
           <TabsTrigger value="nas">Sites & routers</TabsTrigger>
-          {can("settings.manage") && <TabsTrigger value="payments">Where payments go</TabsTrigger>}
-          {can("network.manage") && can("settings.manage") && <TabsTrigger value="switch">Switch from another system</TabsTrigger>}
+          {can("settings.payments") && <TabsTrigger value="payments">Where payments go</TabsTrigger>}
+          {can("network.manage") && can("settings.rules") && <TabsTrigger value="switch">Switch from another system</TabsTrigger>}
           <TabsTrigger value="cpe">Customer CPE</TabsTrigger>
           <TabsTrigger value="commands">Command queue</TabsTrigger>
         </TabsList>
 
-        {can("settings.manage") && (
+        {can("settings.payments") && (
           <TabsContent value="payments" className="mt-4">
             <PaymentRoutingPanel />
           </TabsContent>
         )}
 
-        {can("network.manage") && can("settings.manage") && (
+        {can("network.manage") && can("settings.rules") && (
           <TabsContent value="switch" className="mt-4">
             <SwitchSystemPanel />
           </TabsContent>

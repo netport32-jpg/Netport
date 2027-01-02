@@ -22,13 +22,13 @@ const settingsSchema = z
 export class RemindersController {
   constructor(private readonly reminders: RenewalRemindersService) {}
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('settings.messages')
   @Get('settings')
   async settings(@CurrentStaff() s: StaffPrincipal) {
     return (await this.reminders.settings(s.tenantId)).prefs;
   }
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('settings.messages')
   @Audit('reminders.settings', 'tenant')
   @Put('settings')
   setSettings(@CurrentStaff() s: StaffPrincipal, @Body(zBody(settingsSchema)) b: z.infer<typeof settingsSchema>) {
@@ -36,7 +36,7 @@ export class RemindersController {
   }
 
   /** What is likely to go out in the next 24 hours, and its cost. */
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('settings.messages')
   @Get('planned')
   planned(@CurrentStaff() s: StaffPrincipal) {
     return this.reminders.planned(s.tenantId);

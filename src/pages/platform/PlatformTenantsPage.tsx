@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
+import { DemoBadge } from "@/components/shared/DemoBadge";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { Money } from "@/components/ui/money";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -260,7 +261,7 @@ export default function PlatformTenantsPage() {
                     onClick={() => !t.deletedAt && setSelectedId(t.id)}
                   >
                     <TableCell>
-                      <div className="font-medium">{t.name}</div>
+                      <div className="flex flex-wrap items-center gap-2 font-medium">{t.name}{t.demoSince ? <DemoBadge /> : null}</div>
                       <div className="font-mono text-xs text-muted-foreground">{t.slug} · {t.country}</div>
                     </TableCell>
                     <TableCell className="text-sm">

@@ -9,6 +9,7 @@ import { DatabaseService, type Tx } from '../database/database.service';
 import {
   customers,
   feedbackRequests,
+  houseMoves,
   incidents,
   jobEvents,
   jobs,
@@ -1067,6 +1068,9 @@ export class JobsService implements OnModuleInit {
             .from(customers)
             .where(eq(customers.id, j.customerId!))
         : [];
+      // Moving house: the way is to the new home; the customer's own record still says the old one.
+      const [to] = home && j.type === 'relocation' ? await tx.select({ latitude: houseMoves.lat, longitude: houseMoves.lng, accuracyM: houseMoves.accuracyM, at: houseMoves.createdAt }).from(houseMoves).where(eq(houseMoves.jobId, id)) : [];
+      if (home && to && OPEN_JOB_STATUSES.includes(j.status)) Object.assign(home, to);
       const clashes = await this.clashesOf(tx, j);
       // They may have come back since the visit was booked: the technician must know before going.
       const customerBack =

@@ -33,7 +33,7 @@ Security events (`security.*`) are listed at `/platform/security` — see [SECUR
 - **Reset and confirmation links are email-first too.** One link per ISP of that email, each naming its ISP. The answer and its timing are the same whether or not an account exists. A password that is right for one ISP does not count as a failure at the others.
 - **One self-registered ISP per confirmed owner email.** A second sign-up looks normal on the page, but its owner gets an email pointing to the ISP they have, and it stays closed until NetPort presses **Allow second ISP** on its page (`POST /platform/tenants/:id/allow-second-isp`). Closed ISPs count until erased. Unconfirmed emails never count, and staff and customers are not limited. A shared phone is only shown to NetPort. ISPs that NetPort creates itself are not limited.
 - **Factors.** TOTP (RFC 6238, SHA-1/6 digits/30 s, ±1 step, a step is never accepted twice; secret encrypted per tenant) and WebAuthn passkeys (`@simplewebauthn/server`, RP ID = the tenant base domain or the ISP's custom host, origin checked against the CORS allow-list). 10 recovery codes, SHA-256 hashed, single use; signing in with one sends an email.
-- **Who must.** Platform owners always. Staff who are the owner or hold `payments.approve`, `payments.refund`, `settings.manage`, `staff.manage`, `roles.manage`, `payments.export`, `compliance.export`, `credentials.reveal`, `network.manage` or `network.updates` (or everyone, if the ISP sets `auth.staffMfa = 'all'`): 3-day grace (none for an ISP's owner) from the first sign-in that needed it, then enrolment is part of sign-in. The last factor of a required user can't be removed. Adding the first factor needs the password; later ones need step-up.
+- **Who must.** Platform owners always. Staff who are the owner or hold `payments.approve`, `payments.refund`, any `settings.*` part, `staff.manage`, `roles.manage`, `payments.export`, `compliance.export`, `credentials.reveal`, `network.manage` or `network.updates` (or everyone, if the ISP sets `auth.staffMfa = 'all'`): 3-day grace (none for an ISP's owner) from the first sign-in that needed it, then enrolment is part of sign-in. The last factor of a required user can't be removed. Adding the first factor needs the password; later ones need step-up.
 - **Step-up.** `@RequireStepUp()` routes answer `403 STEP_UP_REQUIRED` unless the session's last second factor is under 5 minutes old; the console prompts and retries. Five wrong step-up attempts revoke the session family.
 - **Sessions.** Each sign-in records methods, MFA and step-up times. Users list and end their own sessions; `staff.manage` can sign a teammate out everywhere or reset their two-step (not their own, not the owner's: the owner's goes through NetPort support). New-device sign-ins send an email. Suspending staff revokes their sessions.
 - **Subscriber temporary passwords** (sent by SMS, never shown to staff) set `must_change_password`; until changed, the API only serves `/auth/*` (`403 PASSWORD_CHANGE_REQUIRED`).
@@ -81,11 +81,11 @@ Notes between staff are in their own table, `ticket_notes`. Only the staff view 
 - **Webhook addresses** (replies, delivery reports) carry a 32-byte random token per gateway, stored hashed (looked up by hash) and encrypted for display; unknown tokens get 404. NetPort's shared sender uses `SMS_INBOUND_TOKEN`, compared in constant time. Throttled per IP; only GET/POST.
 - **No double send**: each SMS has one key; a unique index on sent rows stops a retried job or a second worker from sending again.
 - **Consent**: promotions are filtered in the query (opt-in only); every change is an append-only `marketing_consent_events` row with source and actor. Staff changes need `customers.edit` and a note, and are audited.
-- **Incidents**: subscribers and Wi-Fi visitors only ever see the public message (never titles, routers or causes). Seeing outages needs `network.view`, `network.incidents` or `tickets.view`; acting needs `network.incidents`; settings need `settings.manage`.
+- **Incidents**: subscribers and Wi-Fi visitors only ever see the public message (never titles, routers or causes). Seeing outages needs `network.view`, `network.incidents` or `tickets.view`; acting needs `network.incidents`; settings need `settings.rules`.
 
 ### Compensation, field jobs and router updates (S8)
 
-- **Maker-checker**: compensation above the ISP's limit needs `compensation.approve` and is refused for whoever planned or asked for it (`MAKER_CHECKER`). Planners (`compensation.manage`) can't approve; approvers can see but not plan. The list of customers and the total are frozen when it's sent for approval, so what's approved is what's applied. Changing the rules needs `settings.manage`.
+- **Maker-checker**: compensation above the ISP's limit needs `compensation.approve` and is refused for whoever planned or asked for it (`MAKER_CHECKER`). Planners (`compensation.manage`) can't approve; approvers can see but not plan. The list of customers and the total are frozen when it's sent for approval, so what's approved is what's applied. Changing the rules needs `settings.rules`.
 - **Idempotent apply**: one grant per customer per run and per outage (unique indexes); each grant is applied in its own transaction under a row lock with a status guard, so a retried or duplicated job can't give twice.
 - **Job photos** are private: magic-byte checked (JPEG/PNG/WebP only, 5 MB) and redrawn as a JPEG of at most 2,000 pixels, which drops location and any hidden data, stored under `private/<tenant>/…` (signed S3 reads when S3 is on), served only through `/jobs/:id/photos/:n` to staff who can see the job, with `nosniff`. Never on the public uploads route.
 - **Sign-off codes**: 6 digits, stored as a SHA-256 of job id + code, compared in constant time, 30-minute life, 5 tries then locked, one per minute, sent as a sign-in-class SMS. Technicians with only `jobs.work` see only their own jobs.
@@ -93,6 +93,7 @@ Notes between staff are in their own table, `ticket_notes`. Only the staff view 
 
 ### Support assistant, WhatsApp and inbox (S9)
 
+- **Off switch.** NetPort's owner can stop all AI at once (Platform → Assistant credit). It is checked before every call to the model, holds after a restart, and waiting chats go to a person.
 - **The model never decides access.** Tools run on the server for the customer verified in that chat; the model passes no customer ID. Until then, account tools return an error. A WhatsApp number on the account verifies it; otherwise a one-time code goes to the phone on file (max 3 codes per chat).
 - Login details go only by SMS to the phone on the account, never into the chat or to the model. Payment prompts: 3 per chat, limits counted inside a single reply too.
 - When a person takes a chat over, a reply still being written by the assistant is dropped. Failures, refusals, empty answers and crashed workers all end in the Inbox, never in silence.
@@ -112,6 +113,11 @@ Notes between staff are in their own table, `ticket_notes`. Only the staff view 
 ## Permissions
 
 Staff routes use **AND** of `@RequirePermissions(...)`. Privilege escalation (granting codes you lack) and owner-protected staff rows are rejected server-side.
+
+- **Settings in parts** (0065): `settings.brand`, `.payments`, `.app`, `.messages`, `.rules`. The old `settings.manage` was replaced by all five in every role that had it, and the server still reads a leftover `settings.manage` as all five, also for the two-step rule.
+- `test/role-matrix.e2e-spec.ts` signs in as each ready-made role and checks every staff address, every page and the important buttons against what the role may do. A new page or permission must be added there.
+- **Many customers at once** needs `customers.bulk` **and** the permission for the change itself (`customers.edit`, `.extend`, `.suspend`, `broadcasts.send`). Above 50 customers, or when days are given away, somebody else approves; the only person who could may approve it themselves, and the log says so. What is confirmed is the previewed list: if anyone in it changed, it is refused (`BULK_PREVIEW_OLD`).
+- **Moving house**: a customer sees and changes only their own move; the fee they agree to is sent back and must equal the offer. Staff need `requests.manage`, and `jobs.manage` to book.
 
 ## Money
 
@@ -143,7 +149,7 @@ A payment, bill, credit or package also cannot point at a customer or payment of
 
 `RetentionService` runs every day. Three rules are **off** until NetPort's owner switches them on under Policies & records, where each shows how much it would remove: closed tickets after 3 years, the record of sent messages after 2 years, the activity log after 2 years. Money tables are never in a rule (`MONEY_TABLES`, tested).
 
-A **legal hold** (`legal_holds`) stops every erasing job: for one customer (set by the ISP, permission `settings.manage`) or a whole ISP (set by NetPort's owner). Every new job that deletes or empties records must use `notHeld()` from `src/common/legal-hold.ts`. An ISP is never erased while it or one of its customers has an open hold.
+A **legal hold** (`legal_holds`) stops every erasing job: for one customer (set by the ISP, permission `settings.rules`) or a whole ISP (set by NetPort's owner). Every new job that deletes or empties records must use `notHeld()` from `src/common/legal-hold.ts`. An ISP is never erased while it or one of its customers has an open hold.
 
 `TENANT_ERASURE_ENABLED` stays off until the owner decides otherwise.
 

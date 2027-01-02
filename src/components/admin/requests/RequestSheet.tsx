@@ -211,7 +211,7 @@ function Actions({ r, onOpen }: { r: ConnectionRequest; onOpen: (o: Open) => voi
     onError: (e) => toast.error(errorMessage(e)),
   });
   if (r.status === "connected") return null;
-  if (!can("customers.edit")) return <p className="border-t border-border p-4 text-sm text-muted-foreground">Your role can see requests but not change them.</p>;
+  if (!can("requests.manage")) return <p className="border-t border-border p-4 text-sm text-muted-foreground">Your role can see requests but not change them.</p>;
 
   const canPlan = can("jobs.manage");
   const bookable = r.status === "new" || r.status === "contacted";

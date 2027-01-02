@@ -24,21 +24,21 @@ export class CustomFieldsController {
     return this.fields.list(q.entity, { includeArchived: q.includeArchived === 'true' });
   }
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('settings.rules')
   @Audit('custom_field.create', 'custom_field')
   @Post()
   create(@CurrentStaff() s: StaffPrincipal, @Body(zBody(customFieldInputSchema)) b: z.infer<typeof customFieldInputSchema>) {
     return this.fields.create(s.tenantId, b);
   }
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('settings.rules')
   @Audit('custom_field.update', 'custom_field')
   @Patch(':id')
   update(@Param('id', ParseUUIDPipe) id: string, @Body(zBody(customFieldPatchSchema)) b: z.infer<typeof customFieldPatchSchema>) {
     return this.fields.update(id, b);
   }
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('settings.rules')
   @Audit('custom_field.archive', 'custom_field')
   @Post(':id/archive')
   @HttpCode(200)

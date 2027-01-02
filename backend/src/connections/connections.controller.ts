@@ -1,7 +1,7 @@
 import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import type { z } from 'zod';
-import { Audit, CurrentStaff, RequirePermissions } from '../common/decorators';
+import { Audit, CurrentStaff, RequireAnyPermission, RequirePermissions } from '../common/decorators';
 import type { StaffPrincipal } from '../common/principal';
 import { zBody } from '../common/zod.pipe';
 import { addSchema, bookSchema, cancelSchema, emptySchema, listSchema, noteSchema, patchSchema, promptSchema, settingsSchema } from './connections.dto';
@@ -12,25 +12,25 @@ import { ConnectionsService } from './connections.service';
 export class ConnectionsController {
   constructor(private readonly connections: ConnectionsService) {}
 
-  @RequirePermissions('customers.view')
+  @RequireAnyPermission('requests.manage', 'customers.view')
   @Get()
   list(@CurrentStaff() s: StaffPrincipal, @Query(zBody(listSchema)) q: z.infer<typeof listSchema>) {
     return this.connections.list(s, q);
   }
 
-  @RequirePermissions('customers.view')
+  @RequireAnyPermission('requests.manage', 'customers.view')
   @Get('summary')
   summary(@CurrentStaff() s: StaffPrincipal) {
     return this.connections.summary(s);
   }
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('settings.rules')
   @Get('settings')
   settings(@CurrentStaff() s: StaffPrincipal) {
     return this.connections.settings(s);
   }
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('settings.rules')
   @Audit('connection_request.settings', 'tenant')
   @Put('settings')
   setSettings(@CurrentStaff() s: StaffPrincipal, @Body(zBody(settingsSchema)) b: z.infer<typeof settingsSchema>) {
@@ -38,26 +38,26 @@ export class ConnectionsController {
   }
 
   /** Someone who called or walked in. */
-  @RequirePermissions('customers.edit')
+  @RequirePermissions('requests.manage')
   @Post()
   add(@CurrentStaff() s: StaffPrincipal, @Body(zBody(addSchema)) b: z.infer<typeof addSchema>) {
     return this.connections.add(s, b);
   }
 
-  @RequirePermissions('customers.view')
+  @RequireAnyPermission('requests.manage', 'customers.view')
   @Get(':id')
   get(@CurrentStaff() s: StaffPrincipal, @Param('id', ParseUUIDPipe) id: string) {
     return this.connections.get(s, id);
   }
 
-  @RequirePermissions('customers.edit')
+  @RequirePermissions('requests.manage')
   @Audit('connection_request.updated', 'connection_request')
   @Patch(':id')
   update(@CurrentStaff() s: StaffPrincipal, @Param('id', ParseUUIDPipe) id: string, @Body(zBody(patchSchema)) b: z.infer<typeof patchSchema>) {
     return this.connections.update(s, id, b);
   }
 
-  @RequirePermissions('customers.edit')
+  @RequirePermissions('requests.manage')
   @Audit('connection_request.contacted', 'connection_request')
   @HttpCode(200)
   @Post(':id/contacted')
@@ -65,7 +65,7 @@ export class ConnectionsController {
     return this.connections.contacted(s, id);
   }
 
-  @RequirePermissions('customers.edit')
+  @RequirePermissions('requests.manage')
   @Audit('connection_request.no_coverage', 'connection_request')
   @HttpCode(200)
   @Post(':id/no-coverage')
@@ -73,7 +73,7 @@ export class ConnectionsController {
     return this.connections.noCoverage(s, id, b.note);
   }
 
-  @RequirePermissions('customers.edit')
+  @RequirePermissions('requests.manage')
   @Audit('connection_request.reopened', 'connection_request')
   @HttpCode(200)
   @Post(':id/reopen')
@@ -81,7 +81,7 @@ export class ConnectionsController {
     return this.connections.reopen(s, id);
   }
 
-  @RequirePermissions('customers.edit')
+  @RequirePermissions('requests.manage')
   @Audit('connection_request.cancelled', 'connection_request')
   @HttpCode(200)
   @Post(':id/cancel')
@@ -89,14 +89,14 @@ export class ConnectionsController {
     return this.connections.cancel(s, id, b.reason);
   }
 
-  @RequirePermissions('customers.edit', 'jobs.manage')
+  @RequirePermissions('requests.manage', 'jobs.manage')
   @HttpCode(200)
   @Post(':id/book')
   book(@CurrentStaff() s: StaffPrincipal, @Param('id', ParseUUIDPipe) id: string, @Body(zBody(bookSchema)) b: z.infer<typeof bookSchema>) {
     return this.connections.book(s, id, b);
   }
 
-  @RequirePermissions('customers.edit')
+  @RequirePermissions('requests.manage')
   @Audit('connection_request.prompt_sent', 'connection_request')
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @HttpCode(200)

@@ -2,7 +2,7 @@ import { sql } from 'drizzle-orm';
 import { boolean, check, index, integer, jsonb, pgTable, text, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { createdAt, pk, ts, updatedAt } from './_common';
 import { tenants } from './platform';
-import { customers, subscriptions } from './billing';
+import { customers, subscriptions, type CustomerStatus, type SuspensionReason } from './billing';
 import { nasDevices, sites } from './network';
 import { incidents } from './incidents';
 import { tickets } from './support';
@@ -339,5 +339,113 @@ export const routerUpdateItems = pgTable(
     index('router_update_items_run_idx').on(t.runId, t.position),
     // A router is in at most one unfinished rollout.
     uniqueIndex('router_update_items_active_nas_uq').on(t.nasId).where(sql`status in ('pending','installing','rebooting','firmware')`),
+  ],
+);
+
+// ---------------------------------------------------------------- changing many customers at once
+
+export type BulkAction = 'plan' | 'area' | 'expiry' | 'suspend' | 'reactivate' | 'message';
+export type BulkStatus = 'requested' | 'approved' | 'applying' | 'done' | 'rejected' | 'cancelled' | 'undoing' | 'undone';
+export type BulkItemStatus = 'pending' | 'done' | 'skipped' | 'failed' | 'undone' | 'kept';
+export type BulkParams =
+  | { action: 'plan'; planId: string; planName?: string; when: 'now' | 'next_renewal' }
+  | { action: 'area'; area: string }
+  | { action: 'expiry'; mode: 'add'; days: number }
+  | { action: 'expiry'; mode: 'until'; until: string }
+  | { action: 'suspend'; why: SuspensionReason }
+  | { action: 'reactivate' }
+  | { action: 'message'; title: string; body: string; inApp: boolean; sms: boolean };
+export interface BulkWho {
+  ids?: string[];
+  filter?: { search?: string; status?: CustomerStatus; planId?: string; area?: string; expiry?: 'ended' | 'week' | 'later' };
+  /** Left out by hand from a filter. */
+  exclude?: string[];
+}
+/** What one customer was, and became: only the parts the action touches. */
+export interface BulkValues {
+  planId?: string | null;
+  plan?: string | null;
+  area?: string | null;
+  expiresAt?: string | null;
+  status?: CustomerStatus;
+  subStatus?: string | null;
+  suspensionReason?: SuspensionReason | null;
+  suspensionNote?: string | null;
+  suspendedAt?: string | null;
+  /** The booked package change or the extension this made, for the undo. */
+  changeId?: string;
+  extensionId?: string;
+}
+
+/** One change to up to 500 customers: previewed, confirmed, approved by a second person when it must, then applied one by one. */
+export const bulkChanges = pgTable(
+  'bulk_changes',
+  {
+    id: pk(),
+    tenantId: tenantRef(),
+    number: integer('number').notNull(),
+    action: text('action').$type<BulkAction>().notNull(),
+    params: jsonb('params').$type<BulkParams>().notNull(),
+    who: jsonb('who').$type<BulkWho>().notNull(),
+    /** Made by the page when the preview opens: pressing Confirm twice finds the first one. */
+    requestKey: text('request_key').notNull(),
+    reason: text('reason').notNull(),
+    status: text('status').$type<BulkStatus>().notNull(),
+    changeCount: integer('change_count').notNull().default(0),
+    /** Shillings' worth of service given away. */
+    moneyKes: integer('money_kes').notNull().default(0),
+    createdById: uuid('created_by_id').references(() => staffUsers.id, { onDelete: 'set null' }),
+    createdByName: text('created_by_name').notNull(),
+    decidedById: uuid('decided_by_id').references(() => staffUsers.id, { onDelete: 'set null' }),
+    decidedByName: text('decided_by_name'),
+    decidedAt: ts('decided_at'),
+    decisionNote: text('decision_note'),
+    /** An approval nobody gave by then lapses. */
+    expiresAt: ts('expires_at').notNull(),
+    /** Moves while it works; a change that stood still is picked up again (server restart). */
+    progressAt: ts('progress_at').notNull().defaultNow(),
+    finishedAt: ts('finished_at'),
+    undoById: uuid('undo_by_id').references(() => staffUsers.id, { onDelete: 'set null' }),
+    undoByName: text('undo_by_name'),
+    undoneAt: ts('undone_at'),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex('bulk_changes_number_uq').on(t.tenantId, t.number),
+    uniqueIndex('bulk_changes_request_key_uq').on(t.tenantId, t.requestKey),
+    index('bulk_changes_created_idx').on(t.tenantId, t.createdAt),
+    index('bulk_changes_working_idx').on(t.progressAt).where(sql`status in ('approved','applying','undoing')`),
+    index('bulk_changes_created_by_id_fk_idx').on(t.createdById),
+    index('bulk_changes_decided_by_id_fk_idx').on(t.decidedById),
+    index('bulk_changes_undo_by_id_fk_idx').on(t.undoById),
+    check('bulk_changes_action_ck', sql`action in ('plan','area','expiry','suspend','reactivate','message')`),
+    check('bulk_changes_status_ck', sql`status in ('requested','approved','applying','done','rejected','cancelled','undoing','undone')`),
+  ],
+);
+
+export const bulkChangeItems = pgTable(
+  'bulk_change_items',
+  {
+    id: pk(),
+    tenantId: tenantRef(),
+    bulkId: uuid('bulk_id')
+      .notNull()
+      .references(() => bulkChanges.id, { onDelete: 'cascade' }),
+    customerId: uuid('customer_id')
+      .notNull()
+      .references(() => customers.id, { onDelete: 'cascade' }),
+    before: jsonb('before').$type<BulkValues>().notNull(),
+    after: jsonb('after').$type<BulkValues>(),
+    moneyKes: integer('money_kes').notNull().default(0),
+    status: text('status').$type<BulkItemStatus>().notNull(),
+    /** Why this customer was left out, failed or kept the change. */
+    note: text('note'),
+    doneAt: ts('done_at'),
+  },
+  (t) => [
+    uniqueIndex('bulk_change_items_customer_uq').on(t.bulkId, t.customerId),
+    index('bulk_change_items_customer_id_fk_idx').on(t.customerId),
+    index('bulk_change_items_tenant_idx').on(t.tenantId, t.bulkId),
+    check('bulk_change_items_status_ck', sql`status in ('pending','done','skipped','failed','undone','kept')`),
   ],
 );

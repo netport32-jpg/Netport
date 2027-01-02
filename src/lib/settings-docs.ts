@@ -20,12 +20,14 @@ interface SettingGuide {
   warn?: string;
   test: string[];
   customers: string[];
-  /** Left out: Change business settings. */
+  /** Left out: the settings permission of the tab in `where`. */
   who?: string;
   fixes: [problem: string, fix: string][];
 }
 
-const SETTINGS = "People whose role includes Change business settings. Of the ready-made roles that is Super Admin only.";
+/** The five settings permissions, by the tab of Business settings they open. */
+const PART: Record<string, string> = { brand: "Business and brand", payments: "Payment accounts", app: "Customer app", messages: "Automatic messages", rules: "Service rules" };
+const whoFor = (to: string) => `People whose role includes the permission ${PART[to.split("tab=")[1]] ?? "Service rules"}. Of the ready-made roles that is Super Admin only.`;
 const tab = (id: string, label: string) => ({ label: `Open ${label}`, to: `/admin/settings?tab=${id}` });
 const BRAND = tab("brand", "Business & brand");
 const APP = tab("app", "Customer app");
@@ -47,7 +49,7 @@ const guide = (g: SettingGuide): DocGuide => ({
     { heading: "Set it up", steps: g.steps, ...(g.tip ? { tip: g.tip } : {}), ...(g.warn ? { warn: g.warn } : {}) },
     { heading: "Check that it works", steps: g.test },
     { heading: "What customers see", points: g.customers },
-    { heading: "Who can change it", intro: g.who ?? SETTINGS },
+    { heading: "Who can change it", intro: g.who ?? whoFor(g.where.to) },
   ],
   fixes: g.fixes.map(([problem, fix]) => ({ problem, fix })),
 });
@@ -334,7 +336,7 @@ export const SETTINGS_DOC_GUIDES: DocGuide[] = [
     warn: "The addresses are secret. If one leaks, remove the gateway and add it again to get new ones.",
     test: ["The test SMS arrives with your sender name.", "Send one real message and look under Messages → Sent messages. It should say Delivered."],
     customers: ["Your own sender name.", "They can answer STOP, START, BAL or HELP, if your company passes replies on."],
-    who: "People whose role includes Change SMS gateway or Change business settings. Of the ready-made roles that is Super Admin only.",
+    who: "People whose role includes Change SMS gateway or Automatic messages. Of the ready-made roles that is Super Admin only.",
     fixes: [
       ["Resting after failures.", "Several messages failed one after the other, so NetPort waits before it tries again. Read the red line on the gateway, correct it and send a test."],
       ["The test says refused.", "Most often the sender ID is not registered or the account has no money. The answer of the company is shown under the test."],

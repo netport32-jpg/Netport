@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { and, asc, desc, eq, ilike, inArray, isNotNull, isNull, lt, or, sql, type SQL } from 'drizzle-orm';
+import { REAL_ISPS } from './demo';
 import { DatabaseService } from '../database/database.service';
 import {
   auditLogs,
@@ -229,9 +230,14 @@ export class PlatformService {
         billingRateKesOverride: t.billingRateKesOverride ?? null,
         billingPercentBpsOverride: t.billingPercentBpsOverride ?? null,
         customerCount: s?.customer_count ?? 0,
-        mrrKes: t.status === 'active' || t.status === 'past_due' ? mrrEstimate : 0,
+        mrrKes: !t.demoSince && (t.status === 'active' || t.status === 'past_due') ? mrrEstimate : 0,
         lastPaymentAt: s?.last_payment_at ? new Date(s.last_payment_at).toISOString() : undefined,
         nextInvoiceAt: new Date(nextInvoiceAt).toISOString(),
+        demoSince: t.demoSince?.toISOString() ?? null,
+        demoReason: t.demoReason,
+        demoByName: t.demoByName,
+        demoSmsNumbers: t.demoSmsNumbers,
+        demoRequest: t.demoRequest ?? null,
         daysOverdue: overdue && overdue > 0 ? overdue : undefined,
         trialEndsAt: t.trialEndsAt?.toISOString(),
         emailVerified: !!t.emailVerifiedAt,
@@ -496,6 +502,7 @@ export class PlatformService {
     return this.db.tx(async (tx) => {
       const [t] = await tx.select().from(tenants).where(eq(tenants.id, tenantId));
       if (!t) throw notFound('Tenant', 'TENANT_NOT_FOUND');
+      if (t.demoSince) throw conflict('DEMO_ISP', 'A demo ISP is never billed.');
       const [plan] = await tx.select().from(platformPlans).where(eq(platformPlans.id, t.planTier));
       const billing = resolveTenantBilling(t, plan);
       const now = new Date();
@@ -707,14 +714,14 @@ export class PlatformService {
   }
 
   async metrics() {
-    const live = await this.listTenants({});
+    const live = (await this.listTenants({})).filter((t) => !t.demoSince);
     const [money] = (
       await this.db.tx((tx) =>
         tx.execute(sql`
           select
             coalesce(sum(amount_kes) filter (where status = 'paid' and paid_at >= date_trunc('month', now() at time zone 'Africa/Nairobi') at time zone 'Africa/Nairobi'), 0)::int as collected,
             coalesce(sum(amount_kes) filter (where status in ('open','overdue') and exists (select 1 from tenants t where t.id = tenant_id and t.deleted_at is null)), 0)::int as outstanding
-          from platform_invoices
+          from platform_invoices where tenant_id in ${REAL_ISPS}
         `),
       )
     ).rows as { collected: number; outstanding: number }[];
@@ -724,7 +731,7 @@ export class PlatformService {
     const mrrKes = live.reduce((s, t) => s + t.mrrKes, 0);
     const [churned] = (
       await this.db.tx((tx) =>
-        tx.execute(sql`select count(*)::int as n from tenants where status = 'cancelled' and updated_at >= ${monthStart} and created_at < ${monthStart}`),
+        tx.execute(sql`select count(*)::int as n from tenants where status = 'cancelled' and demo_since is null and updated_at >= ${monthStart} and created_at < ${monthStart}`),
       )
     ).rows as { n: number }[];
     return {

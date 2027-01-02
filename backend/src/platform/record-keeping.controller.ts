@@ -69,7 +69,7 @@ export class PlatformRecordsController {
 
 /** An ISP keeps one customer's records during a dispute. Ending it can lead to erasing, so both need Manage settings. */
 @Principals('staff')
-@RequirePermissions('settings.manage')
+@RequirePermissions('settings.rules')
 @Controller('customers/:id/legal-hold')
 export class CustomerHoldController {
   constructor(private readonly records: RecordKeepingService) {}

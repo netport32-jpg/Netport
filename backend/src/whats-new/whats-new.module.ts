@@ -22,7 +22,7 @@ export class WhatsNewController {
     return this.news.markSeen(p);
   }
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('settings.rules')
   @Audit('whats_new.digest', 'tenant_settings')
   @Put('digest')
   digest(@CurrentStaff() s: StaffPrincipal, @Body(zBody(z.object({ enabled: z.boolean() }).strict())) b: { enabled: boolean }) {

@@ -12,7 +12,7 @@ import { NewRequestsSection } from "./NewRequestsSection";
 
 it("saves when customers pay, keeps the reminder between 1 and 48 hours, and shares the link", async () => {
   const link = "https://kasi.netport.test/connect";
-  vi.mocked(requests.settings).mockResolvedValue({ payWhen: "after_install", remindAfterHours: 2, websiteForm: true, link });
+  vi.mocked(requests.settings).mockResolvedValue({ payWhen: "after_install", remindAfterHours: 2, websiteForm: true, moveRefundPercent: 100, link });
   vi.mocked(requests.setSettings).mockImplementation(async (s) => ({ ...s, link }));
   render(<QueryClientProvider client={new QueryClient()}><MemoryRouter><NewRequestsSection /></MemoryRouter></QueryClientProvider>);
 
@@ -27,5 +27,5 @@ it("saves when customers pay, keeps the reminder between 1 and 48 hours, and sha
   expect(save).toBeDisabled();
   fireEvent.change(screen.getByLabelText(/Remind us/), { target: { value: "4" } });
   fireEvent.click(save);
-  await waitFor(() => expect(requests.setSettings).toHaveBeenCalledWith({ payWhen: "before_visit", remindAfterHours: 4, websiteForm: true }));
+  await waitFor(() => expect(requests.setSettings).toHaveBeenCalledWith({ payWhen: "before_visit", remindAfterHours: 4, websiteForm: true, moveRefundPercent: 100 }));
 });

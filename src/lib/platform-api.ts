@@ -39,6 +39,19 @@ const enc = encodeURIComponent;
 
 export type TenantWallet = SmsWallet & { tenantId: string };
 
+/** One fault at one ISP, still going on. */
+export interface IspProblem {
+  key: string;
+  area: "payments" | "sms" | "email" | "routers" | "jobs" | "sign_in";
+  level: "urgent" | "warning";
+  title: string;
+  since: string | null;
+  times: number | null;
+  customers: number | null;
+  next: string;
+  everyone?: boolean;
+}
+
 export const platformApi = {
   // ---------- catalogue & metrics ----------
   listPlans: () => rows<TenantPlan>("/platform/plans"),
@@ -62,6 +75,9 @@ export const platformApi = {
   deleteTenant: (id: string) => api.del(`/platform/tenants/${enc(id)}`),
   /** Undo a delete within 30 days, before the data is erased. */
   allowSecondIsp: (id: string) => api.post<Tenant>(`/platform/tenants/${enc(id)}/allow-second-isp`),
+  markDemo: (id: string, input: { reason: string; smsNumbers: string[] }) => api.post<{ state: "marked" | "waiting"; tenant: Tenant }>(`/platform/tenants/${enc(id)}/demo`, input),
+  demoStep: (id: string, step: "approve" | "refuse" | "end") => api.post<Tenant>(`/platform/tenants/${enc(id)}/demo/${step}`),
+  setDemoNumbers: (id: string, smsNumbers: string[]) => api.put<Tenant>(`/platform/tenants/${enc(id)}/demo/numbers`, { smsNumbers }),
   restoreTenant: (id: string) => api.post<Tenant>(`/platform/tenants/${enc(id)}/restore`),
   listTenantUsers: (id: string) => rows<TenantUser>(`/platform/tenants/${enc(id)}/users`),
 
@@ -91,6 +107,7 @@ export const platformApi = {
 
   // ---------- owner insights ----------
   money: () => api.get<PlatformMoney>("/platform/money"),
+  tenantProblems: (id: string) => api.get<{ problems: IspProblem[]; checkedAt: string; notChecked: string[] }>(`/platform/tenants/${enc(id)}/problems`),
   tenantDiagnostics: (id: string, days = 7) => api.get<TenantDiagnostics>(`/platform/tenants/${enc(id)}/diagnostics`, { days }),
   exportTenantZip: (id: string) => api.blob(`/platform/tenants/${enc(id)}/export.zip`),
 

@@ -37,7 +37,7 @@ Unauthenticated calls (OTP, public branding) send `X-Tenant-Slug` and/or `X-Tena
 | Method | Path | Notes |
 | --- | --- | --- |
 | GET | `/public/tenant-branding` | Branding by host / slug (alias: `/public/tenant`) |
-| GET/POST/DELETE | `/tenant/domains` | ISP custom domains (`settings.manage`) |
+| GET/POST/DELETE | `/tenant/domains` | ISP custom domains (`settings.app`) |
 | POST | `/tenant/domains/:id/verify` | DNS CNAME check → `active` |
 
 ## Auth

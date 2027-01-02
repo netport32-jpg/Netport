@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { AlertTriangle, ChevronLeft, ChevronRight, MapPinOff, Plus, Search, Settings2, UserPlus } from "lucide-react";
@@ -10,6 +10,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AddRequestDialog } from "@/components/admin/requests/RequestDialogs";
+import { MoveSheet } from "@/components/admin/requests/MoveSheet";
+import { MovesList } from "@/components/admin/requests/MovesList";
 import { ContactLinks, RequestSheet, StageBadge } from "@/components/admin/requests/RequestSheet";
 import { useAdminPermissions } from "@/components/admin/useAdminPermissions";
 import { useIsMobile } from "@/hooks/use-mobile";
@@ -25,6 +27,7 @@ import {
   type RequestStage,
   type RequestSummary,
 } from "@/lib/connection-requests-api";
+import { MOVES_KEY, movesApi } from "@/lib/moves-api";
 import { formatDate, urlEnum } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -50,6 +53,12 @@ export default function AdminRequestsPage() {
   const isMobile = useIsMobile();
   const [params, setParams] = useSearchParams();
   const raw = urlEnum<RequestStage>(params.get("stage"), "open");
+  const moving = params.get("stage") === "moves";
+  const strip = useRef<HTMLDivElement>(null);
+  // The last tab is off screen on a phone: bring it into view when someone arrives by link.
+  useEffect(() => {
+    if (moving && strip.current) strip.current.scrollLeft = strip.current.scrollWidth;
+  }, [moving]);
   const stage = STAGES.some((s) => s.id === raw) ? raw : "open";
   const [q, setQ] = useState("");
   const [search, setSearch] = useState("");
@@ -66,7 +75,7 @@ export default function AdminRequestsPage() {
     return () => clearTimeout(t);
   }, [q, search]);
 
-  const setParam = (k: "stage" | "id", v: string | null) =>
+  const setParam = (k: "stage" | "id" | "move", v: string | null) =>
     setParams(
       (p) => {
         if (v) p.set(k, v);
@@ -86,7 +95,10 @@ export default function AdminRequestsPage() {
     queryFn: () => connectionRequestsApi.page({ status: stage, search: search || undefined, page, limit: PAGE_SIZE }),
     placeholderData: keepPreviousData,
     refetchInterval: 30_000,
+    enabled: !moving,
   });
+  const moves = useQuery({ queryKey: [...MOVES_KEY, "open-count"], queryFn: () => movesApi.page({ status: "open", limit: 1 }), refetchInterval: 30_000 });
+  const openMoves = moves.data?.meta?.total ?? 0;
   const rows = list.data?.data ?? [];
   const meta = list.data?.meta;
   // The last person on the last page moved on: go back to where people are.
@@ -103,17 +115,17 @@ export default function AdminRequestsPage() {
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">New requests</h1>
-          <p className="text-sm text-muted-foreground">People who want to be connected. Call them, check coverage, then book the visit.</p>
+          <p className="text-sm text-muted-foreground">People who want to be connected, and customers who are moving house. Check coverage, then book the visit.</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          {can("settings.manage") && (
+          {can("settings.rules") && (
             <Button asChild variant="outline">
               <Link to="/admin/settings?tab=rules">
                 <Settings2 aria-hidden /> Form link and settings
               </Link>
             </Button>
           )}
-          {can("customers.edit") && (
+          {can("requests.manage") && (
             <Button onClick={() => setAdding(true)}>
               <Plus aria-hidden /> Add request
             </Button>
@@ -129,8 +141,8 @@ export default function AdminRequestsPage() {
       )}
 
       <div className="space-y-3">
-        <div className="-mx-1 overflow-x-auto px-1 pb-1">
-          <Tabs value={stage} onValueChange={(v) => goTo(v as RequestStage)}>
+        <div ref={strip} className="-mx-1 overflow-x-auto px-1 pb-1">
+          <Tabs value={moving ? "moves" : stage} onValueChange={(v) => (v === "moves" ? (setParam("stage", v), setPage(1)) : goTo(v as RequestStage))}>
             <TabsList aria-label="Stage">
               {STAGES.map((s) => {
                 const n = summary.data && s.count ? s.count(summary.data) : 0;
@@ -141,16 +153,22 @@ export default function AdminRequestsPage() {
                   </TabsTrigger>
                 );
               })}
+              <TabsTrigger value="moves">
+                Moving house
+                {openMoves > 0 && <span className="num text-xs text-muted-foreground">{openMoves}</span>}
+              </TabsTrigger>
             </TabsList>
           </Tabs>
         </div>
         <div className="relative max-w-md">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
-          <Input type="search" aria-label="Search requests" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Name, phone, area or REQ number" className="pl-9" />
+          <Input type="search" aria-label="Search requests" value={q} onChange={(e) => setQ(e.target.value)} placeholder={moving ? "Name, phone, new area or MOVE number" : "Name, phone, area or REQ number"} className="pl-9" />
         </div>
       </div>
 
-      {list.isLoading ? (
+      {moving ? (
+        <MovesList search={search} page={page} onPage={setPage} onOpen={(m) => setParam("move", m.id)} />
+      ) : list.isLoading ? (
         <div className="space-y-2" aria-busy="true" aria-label="Loading requests">
           {Array.from({ length: 6 }, (_, i) => (
             <Skeleton key={i} className="h-14 rounded-lg" />
@@ -247,7 +265,7 @@ export default function AdminRequestsPage() {
         </div>
       )}
 
-      {meta && meta.total > 0 && (
+      {!moving && meta && meta.total > 0 && (
         <div className="flex items-center justify-between text-xs text-muted-foreground">
           <span className="num">
             {(meta.page - 1) * meta.limit + 1} to {Math.min(meta.page * meta.limit, meta.total)} of {meta.total}
@@ -265,7 +283,7 @@ export default function AdminRequestsPage() {
         </div>
       )}
 
-      {!!summary.data?.noCoverageAreas.length && (
+      {!moving && !!summary.data?.noCoverageAreas.length && (
         <section aria-labelledby="no-coverage-title" className="rounded-xl border border-border bg-card p-5 shadow-xs">
           <h2 id="no-coverage-title" className="flex items-center gap-2 text-base font-semibold">
             <MapPinOff className="h-4 w-4 text-muted-foreground" aria-hidden /> Areas without coverage
@@ -292,6 +310,7 @@ export default function AdminRequestsPage() {
         </section>
       )}
 
+      <MoveSheet id={params.get("move")} onClose={() => setParam("move", null)} />
       <RequestSheet id={params.get("id")} onClose={() => setParam("id", null)} />
       {adding && (
         <AddRequestDialog

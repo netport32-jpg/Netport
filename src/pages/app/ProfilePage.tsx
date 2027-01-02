@@ -2,7 +2,7 @@ import { LEGAL_DOC_LIST } from "@/lib/isp-policy-drafts";
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { LogOut, Bell, Wifi, Gift, Receipt, Loader2, Activity } from "lucide-react";
+import { LogOut, Bell, Truck, Wifi, Gift, Receipt, Loader2, Activity } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
@@ -160,6 +160,16 @@ export default function ProfilePage() {
         <div className="mt-3">
           <ThemePreferenceControl />
         </div>
+      </section>
+
+      <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card p-5 shadow-xs">
+        <div>
+          <h2 className="text-lg font-semibold">Moving house?</h2>
+          <p className="text-sm text-muted-foreground">Take your internet with you. Your paid days stay yours.</p>
+        </div>
+        <Button variant="outline" size="lg" asChild>
+          <Link to="/app/moving"><Truck aria-hidden /> I'm moving</Link>
+        </Button>
       </section>
 
       {/* Phones: the bottom bar has four tabs, so everything else lives here. Desktop has the sidebar. */}

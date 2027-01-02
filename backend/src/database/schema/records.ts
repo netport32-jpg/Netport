@@ -60,3 +60,16 @@ export const policyNotices = pgTable(
   },
   (t) => [uniqueIndex('policy_notices_once_uq').on(t.document, t.appliesOn), check('policy_notices_document_ck', sql`document in ('terms','privacy','refunds','processing')`)],
 );
+
+/** NetPort's emergency switches over all ISPs. No row = running normally. */
+export const platformSwitches = pgTable(
+  'platform_switches',
+  {
+    key: text('key').$type<'ai'>().primaryKey(),
+    off: boolean('off').notNull().default(false),
+    reason: text('reason').notNull(),
+    changedByName: text('changed_by_name').notNull(),
+    changedAt: ts('changed_at').notNull().defaultNow(),
+  },
+  () => [check('platform_switches_key_ck', sql`key in ('ai')`)],
+);

@@ -92,6 +92,8 @@ export interface RequestSettings {
   /** Working hours, 1 to 48. */
   remindAfterHours: number;
   websiteForm: boolean;
+  /** Moving house: percent of a paid fee that comes back when the customer cancels before the visit. */
+  moveRefundPercent: number;
   /** The ISP's public "Get connected" page. */
   link: string;
 }

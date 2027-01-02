@@ -27,7 +27,7 @@ const importSchema = z
 export class DiscoveryController {
   constructor(private readonly discovery: DiscoveryService) {}
 
-  @RequirePermissions('network.manage', 'settings.manage')
+  @RequirePermissions('network.manage', 'settings.rules')
   @Audit('router.discovery_create', 'router_discovery')
   @Post('network/discoveries')
   create(@CurrentStaff() s: StaffPrincipal, @Body(zBody(createSchema)) b: z.infer<typeof createSchema>) {

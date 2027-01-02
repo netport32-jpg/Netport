@@ -11,10 +11,12 @@ import { PaymentStepsController } from './payment-steps.controller';
 import { PaymentStepsService } from './payment-steps.service';
 import { CustomerLocationController } from './customer-location.controller';
 import { CustomerLocationService } from './customer-location.service';
+import { BulkChangesController } from './bulk/bulk.controller';
+import { BulkChangesService } from './bulk/bulk.service';
 
 @Module({
-  controllers: [CustomersController, MeController, CustomerControlController, CustomerLocationController, CustomerKycController, PauseController, PaymentStepsController],
-  providers: [CustomersService, CustomerControlService, CreditService, PaymentStepsService, CustomerLocationService],
-  exports: [CustomersService, CustomerControlService, CustomerLocationService],
+  controllers: [CustomersController, BulkChangesController, MeController, CustomerControlController, CustomerLocationController, CustomerKycController, PauseController, PaymentStepsController],
+  providers: [CustomersService, CustomerControlService, CreditService, PaymentStepsService, CustomerLocationService, BulkChangesService],
+  exports: [CustomersService, BulkChangesService, CustomerControlService, CustomerLocationService],
 })
 export class CustomersModule {}

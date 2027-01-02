@@ -3,7 +3,7 @@
  * Same detail body as the tenants list Sheet (`TenantDetailPanel`).
  */
 import { useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -14,6 +14,8 @@ import {
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { TenantDetailPanel } from "@/components/platform/TenantDetailPanel";
+import { ProblemsList, useProblems } from "@/components/platform/ProblemsList";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { TenantOps } from "@/components/platform/TenantOps";
 import { platformApi } from "@/lib/platform-api";
 import type { Tenant } from "@/lib/platform-types";
@@ -24,6 +26,9 @@ export default function PlatformTenantDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const qc = useQueryClient();
+  const [params, setParams] = useSearchParams();
+  const tab = params.get("tab") === "problems" ? "problems" : "overview";
+  const count = useProblems(id ?? "").data?.problems.length;
   const [confirm, setConfirm] = useState<{ kind: "suspend" | "reactivate"; tenant: Tenant; reason?: string } | null>(null);
 
   const invalidate = () => {
@@ -63,13 +68,23 @@ export default function PlatformTenantDetailPage() {
         <ArrowLeft className="mr-1 h-4 w-4" /> All tenants
       </Button>
 
-      <TenantDetailPanel
-        tenantId={id}
-        onSuspend={(t) => setConfirm({ kind: "suspend", tenant: t })}
-        onReactivate={(t) => setConfirm({ kind: "reactivate", tenant: t })}
-      />
-
-      <TenantOps tenantId={id} />
+      <Tabs value={tab} onValueChange={(v) => setParams(v === "problems" ? { tab: v } : {}, { replace: true })}>
+        <TabsList>
+          <TabsTrigger value="overview">Overview</TabsTrigger>
+          <TabsTrigger value="problems">Problems{count ? ` (${count})` : ""}</TabsTrigger>
+        </TabsList>
+        <TabsContent value="overview" className="space-y-4">
+          <TenantDetailPanel
+            tenantId={id}
+            onSuspend={(t) => setConfirm({ kind: "suspend", tenant: t })}
+            onReactivate={(t) => setConfirm({ kind: "reactivate", tenant: t })}
+          />
+          <TenantOps tenantId={id} />
+        </TabsContent>
+        <TabsContent value="problems">
+          <ProblemsList tenantId={id} />
+        </TabsContent>
+      </Tabs>
 
       <AlertDialog open={!!confirm} onOpenChange={(o) => !o && setConfirm(null)}>
         <AlertDialogContent>

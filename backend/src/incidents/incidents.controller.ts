@@ -77,7 +77,7 @@ export class IncidentsController {
     return this.db.tx((tx) => this.incidents.prefs(tx, s.tenantId));
   }
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('settings.rules')
   @Audit('incidents.settings', 'tenant')
   @Put('settings')
   setPrefs(@CurrentStaff() s: StaffPrincipal, @Body(zBody(prefsSchema)) b: z.infer<typeof prefsSchema>) {

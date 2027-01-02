@@ -114,6 +114,7 @@ Email is used for: staff invite / verify / password reset; subscriber password r
 | What | Where | Notes |
 | --- | --- | --- |
 | `ANTHROPIC_API_KEY` | API **and** worker | For NetPort-paid tiers. ISPs with their own key don't need it. Set `ASSISTANT_KES_PER_USD` and `ASSISTANT_MARKUP` to your rates. |
+| AI off switch | *Platform → Assistant credit* | Stops all AI for every ISP at once, without a release or a restart. |
 | `META_APP_ID`, `META_APP_SECRET`, `META_ES_CONFIG_ID`, `META_WEBHOOK_VERIFY_TOKEN` | API **and** worker | All four or none. Needs a Meta app approved as a Tech Provider with Embedded Signup. |
 | Meta webhook | Meta app dashboard | URL `{API_PUBLIC_URL}/webhooks/whatsapp`, the same verify token, field `messages`. |
 | Paystack (NetPort's own invoices) | Paystack dashboard → Settings → API Keys & Webhooks | Live webhook URL `{API_PUBLIC_URL}/webhooks/paystack-platform`; the secret key goes in *Platform → Receiving*, not in env. |

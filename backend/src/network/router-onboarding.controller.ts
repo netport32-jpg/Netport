@@ -131,7 +131,7 @@ export class RouterOnboardingController {
     return this.onboarding.checkConfig(b.role, b.networkConfig, b.expectedSubscribers);
   }
 
-  @RequirePermissions('network.manage', 'settings.manage')
+  @RequirePermissions('network.manage', 'settings.rules')
   @Audit('router.create', 'nas_device')
   @Post('network/routers')
   async createRouter(@CurrentStaff() s: StaffPrincipal, @Body(zBody(routerSchema)) b: z.infer<typeof routerSchema>) {
@@ -139,7 +139,7 @@ export class RouterOnboardingController {
     return { router: toNasDto(r.nas), command: r.command, expiresAt: r.expiresAt, warnings: r.warnings };
   }
 
-  @RequirePermissions('network.manage', 'settings.manage')
+  @RequirePermissions('network.manage', 'settings.rules')
   @Audit('router.onboarding_token', 'nas_device')
   @Post('network/routers/:id/onboarding-token')
   reissue(@CurrentStaff() s: StaffPrincipal, @Param('id', ParseUUIDPipe) id: string) {
@@ -147,7 +147,7 @@ export class RouterOnboardingController {
   }
 
   /** New keys for a working router: the old ones stay in use until the router connected with the new ones. */
-  @RequirePermissions('network.manage', 'settings.manage')
+  @RequirePermissions('network.manage', 'settings.rules')
   @RequireStepUp()
   @Audit('router.keys_change', 'nas_device')
   @Post('network/routers/:id/new-keys')

@@ -2,6 +2,8 @@ import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Ban, Mail, Phone, PlayCircle, Receipt, Users } from "lucide-react";
+import { DemoBadge } from "@/components/shared/DemoBadge";
+import { DemoIspCard } from "@/components/platform/DemoIspCard";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -152,6 +154,7 @@ export function TenantDetailPanel({ tenantId, onSuspend, onReactivate, onIssueIn
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="text-xl font-semibold tracking-tight">{tenant.name}</h2>
           <StatusBadge status={tenant.status} />
+          {tenant.demoSince ? <DemoBadge /> : null}
           {tenant.daysOverdue ? (
             <StatusBadge status="past_due" label={`${tenant.daysOverdue}d overdue`} tone="danger" />
           ) : null}
@@ -201,6 +204,8 @@ export function TenantDetailPanel({ tenantId, onSuspend, onReactivate, onIssueIn
           </p>
         ) : null}
       </header>
+
+      <DemoIspCard key={tenant.demoSince ?? "real"} tenant={tenant} />
 
       <dl className="grid gap-3 sm:grid-cols-2">
         <Field label="Plan">

@@ -72,13 +72,13 @@ export class GatewaysController {
 
   // ---------- ISP settings ----------
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('settings.payments')
   @Get('tenant/payment-gateways')
   async list(@CurrentStaff() s: StaffPrincipal) {
     return { catalog: this.gateways.catalog(), gateways: await this.gateways.list(s.tenantId) };
   }
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('settings.payments')
   @RequireStepUp()
   @Audit('payment_gateway.save', 'payment_gateway')
   @Throttle({ default: { limit: 20, ttl: 60_000 } })
@@ -87,7 +87,7 @@ export class GatewaysController {
     return this.gateways.save(s.tenantId, zProvider.parse(provider), body);
   }
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('settings.payments')
   @Audit('payment_gateway.toggle', 'payment_gateway')
   @Patch('tenant/payment-gateways/:provider')
   toggle(@CurrentStaff() s: StaffPrincipal, @Param('provider') provider: string, @Body(zBody(z.object({ enabled: z.boolean() }).strict())) b: { enabled: boolean }) {
@@ -95,7 +95,7 @@ export class GatewaysController {
   }
 
   /** M-Pesa prompts with the same Paystack key, so it is typed in once. */
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('settings.payments')
   @RequireStepUp()
   @Audit('payment_gateway.paystack_prompt', 'payment_gateway')
   @Patch('tenant/payment-gateways/paystack/prompt')
@@ -103,7 +103,7 @@ export class GatewaysController {
     return this.gateways.setPaystackPrompt(s.tenantId, b.enabled);
   }
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('settings.payments')
   @RequireStepUp()
   @Audit('payment_gateway.remove', 'payment_gateway')
   @Delete('tenant/payment-gateways/:provider')
@@ -111,7 +111,7 @@ export class GatewaysController {
     return this.gateways.remove(s.tenantId, zProvider.parse(provider));
   }
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('settings.payments')
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @Post('tenant/payment-gateways/:provider/test')
   test(@CurrentStaff() s: StaffPrincipal, @Param('provider') provider: string) {
@@ -119,7 +119,7 @@ export class GatewaysController {
   }
 
   /** What customers see, and why anything is hidden. */
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('settings.payments')
   @Get('tenant/pay-methods/shown')
   async shown(@CurrentStaff() s: StaffPrincipal) {
     return { methods: await this.payMethods.shownToCustomers(s.tenantId) };
@@ -127,27 +127,27 @@ export class GatewaysController {
 
   // ---------- Pay outside the app ----------
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('settings.payments')
   @Get('tenant/pay-methods')
   async listOffline(@CurrentStaff() s: StaffPrincipal) {
     return { catalog: this.gateways.offlineCatalog(), methods: await this.gateways.listOffline(s.tenantId) };
   }
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('settings.payments')
   @Audit('pay_method.create', 'pay_method')
   @Post('tenant/pay-methods')
   createOffline(@CurrentStaff() s: StaffPrincipal, @Body(zBody(offlineSchema)) b: z.infer<typeof offlineSchema>) {
     return this.gateways.saveOffline(s.tenantId, null, b);
   }
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('settings.payments')
   @Audit('pay_method.update', 'pay_method')
   @Put('tenant/pay-methods/:id')
   updateOffline(@CurrentStaff() s: StaffPrincipal, @Param('id', new ParseUUIDPipe()) id: string, @Body(zBody(offlineSchema)) b: z.infer<typeof offlineSchema>) {
     return this.gateways.saveOffline(s.tenantId, id, b);
   }
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('settings.payments')
   @Audit('pay_method.remove', 'pay_method')
   @Delete('tenant/pay-methods/:id')
   removeOffline(@CurrentStaff() s: StaffPrincipal, @Param('id', new ParseUUIDPipe()) id: string) {

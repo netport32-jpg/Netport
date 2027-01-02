@@ -162,7 +162,7 @@ export default function AccountSecurityPage() {
         )}
       </section>
 
-      {session?.role === "staff" && session.permissions.includes("settings.manage") && <SupportAccessCard />}
+      {session?.role === "staff" && session.permissions.includes("settings.rules") && <SupportAccessCard />}
 
       {session?.role === "staff" && <GoogleAccountCard />}
 

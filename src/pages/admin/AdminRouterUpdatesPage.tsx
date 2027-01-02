@@ -101,7 +101,7 @@ function UpdateOverview() {
           </p>
         </div>
         <div className="flex gap-2">
-          {can("settings.manage") && (
+          {can("settings.rules") && (
             <Button variant="outline" onClick={() => setSettings(true)}>
               <Settings2 className="mr-1 h-4 w-4" /> Channel & window
             </Button>

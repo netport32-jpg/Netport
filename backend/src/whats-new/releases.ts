@@ -15,6 +15,29 @@ export interface ReleaseNote {
 
 export const RELEASES: ReleaseNote[] = [
   {
+    id: '2027-01-daily-work',
+    date: '2027-01-03T18:00:00+03:00',
+    title: 'Change many customers at once, moving house, and finer permissions',
+    audience: 'isp',
+    items: [
+      { text: 'Change up to 500 customers in one go: package, area, expiry date, suspend, reactivate or a message. You see every change first and can undo it for 24 hours.', link: '/admin/customers/changes' },
+      { text: 'Customers can ask in the app to move their internet to a new home. You say if you cover it and for what fee, then book the visit.', link: '/admin/requests?stage=moves' },
+      { text: 'If a customer cancels a move, the fee goes back to their credit. You choose how much: all of it at the start.', link: '/admin/settings?tab=rules' },
+      { text: 'Settings are now five permissions, so someone can change your logo without reaching your payment accounts. Your roles keep what they had.', link: '/admin/roles' },
+    ],
+  },
+  {
+    id: '2027-01-daily-work-netport',
+    date: '2027-01-03T18:00:00+03:00',
+    title: 'Demo ISPs, problems and the AI switch',
+    audience: 'platform',
+    items: [
+      { text: 'Mark an ISP as a demo: it sends no real messages, gets no bills and stays out of your numbers.', link: '/platform/tenants' },
+      { text: 'The Problems tab on an ISP shows what is wrong there now and what to do.', link: '/platform/tenants' },
+      { text: 'One switch stops all AI for every ISP. Waiting chats go to a person.', link: '/platform/assistant' },
+    ],
+  },
+  {
     id: '2027-01-guides-and-policies',
     date: '2027-01-03T09:00:00+03:00',
     title: 'A guide beside every setting, and ready policies',

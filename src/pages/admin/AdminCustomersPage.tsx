@@ -24,6 +24,9 @@ import { errorMessage } from "@/lib/api";
 import { formatDate } from "@/lib/format";
 import { toast } from "@/hooks/use-toast";
 import { useAdminPermissions } from "@/components/admin/useAdminPermissions";
+import { Checkbox } from "@/components/ui/checkbox";
+import { CustomerFilterFields } from "@/components/admin/customers/CustomerFilterFields";
+import { BULK_MAX, type CustomerFilters } from "@/lib/bulk-api";
 import { CustomFieldInputs } from "@/components/admin/customers/CustomFields";
 import { missingRequiredCustom, useCustomerFields, valuesFrom, type CustomDraft } from "@/components/admin/customers/custom-field-values";
 import { formatCustomValue } from "@/lib/import-api";
@@ -33,7 +36,7 @@ const PAGE_SIZE = 25;
 const NO_PLAN = "none";
 
 export default function AdminCustomersPage() {
-  const qc = useQueryClient();
+  const navigate = useNavigate();
   const { can } = useAdminPermissions();
   const canEdit = can("customers.edit");
   const canImport = can("customers.import");
@@ -41,7 +44,13 @@ export default function AdminCustomersPage() {
   const [params] = useSearchParams();
   const [q, setQ] = useState(params.get("q") ?? "");
   const [search, setSearch] = useState(params.get("q") ?? "");
-  const [status, setStatus] = useState<AccountStatus | "all">(urlEnum(params.get("status"), "all"));
+  const [filter, setFilter] = useState<CustomerFilters>(() => {
+    const status = urlEnum<AccountStatus | "all">(params.get("status"), "all");
+    return status === "all" ? {} : { status };
+  });
+  const canBulk = can("customers.bulk");
+  // Kept while turning pages, so people on different pages can be chosen together.
+  const [ticked, setTicked] = useState<Set<string>>(new Set());
   const [page, setPage] = useState(1);
   const [open, setOpen] = useState(false);
 
@@ -51,15 +60,24 @@ export default function AdminCustomersPage() {
   }, [q]);
 
   const { data, isLoading, error } = useQuery({
-    queryKey: ["admin", "customers", { search, status, page }],
-    queryFn: () => adminApi.pageCustomers({ search: search || undefined, status: status === "all" ? undefined : status, page, limit: PAGE_SIZE }),
+    queryKey: ["admin", "customers", { search, ...filter, page }],
+    queryFn: () => adminApi.pageCustomers({ search: search || undefined, ...filter, page, limit: PAGE_SIZE }),
     placeholderData: keepPreviousData,
   });
   const rows = data?.data;
   const meta = data?.meta;
   const { data: fields = [] } = useCustomerFields();
   const listFields = fields.filter((f) => f.showInList).slice(0, 3);
-  const cols = 6 + listFields.length;
+  const cols = 6 + listFields.length + (canBulk ? 1 : 0);
+  const filtered = !!search || Object.values(filter).some(Boolean);
+  const pageTicked = !!rows?.length && rows.every((c) => ticked.has(c.id));
+  const tick = (ids: string[], on: boolean) =>
+    setTicked((was) => {
+      const next = new Set(was);
+      for (const id of ids) if (on) next.add(id);
+        else next.delete(id);
+      return next;
+    });
 
   return (
     <div className="space-y-5">
@@ -94,22 +112,35 @@ export default function AdminCustomersPage() {
             className="h-11 pl-10"
           />
         </div>
-        <Select value={status} onValueChange={(v) => { setStatus(v as typeof status); setPage(1); }}>
-          <SelectTrigger className="h-11 w-full md:w-44"><SelectValue placeholder="Status" /></SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All statuses</SelectItem>
-            <SelectItem value="active">Active</SelectItem>
-            <SelectItem value="pending">Pending</SelectItem>
-            <SelectItem value="suspended">Suspended</SelectItem>
-            <SelectItem value="expired">Expired</SelectItem>
-          </SelectContent>
-        </Select>
       </div>
+      <CustomerFilterFields value={filter} onChange={(v) => { setFilter(v); setPage(1); }} />
+
+      {canBulk && (ticked.size > 0 || (filtered && !!meta?.total)) && (
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border bg-card p-3 text-sm" role="region" aria-label="Change many customers">
+          {ticked.size > 0 ? (
+            <>
+              <span className="mr-auto">{ticked.size.toLocaleString()} ticked{ticked.size > BULK_MAX ? `. At most ${BULK_MAX} at once.` : ""}</span>
+              <Button size="sm" variant="ghost" onClick={() => setTicked(new Set())}>Clear</Button>
+              <Button size="sm" disabled={ticked.size > BULK_MAX} onClick={() => navigate("/admin/customers/changes/new", { state: { ids: [...ticked] } })}>Change them</Button>
+            </>
+          ) : (
+            <>
+              <span className="mr-auto">{meta!.total.toLocaleString()} found{meta!.total > BULK_MAX ? `. Narrow it to ${BULK_MAX} or fewer to change them together.` : ""}</span>
+              <Button size="sm" variant="outline" disabled={meta!.total > BULK_MAX} onClick={() => navigate("/admin/customers/changes/new", { state: { filter: { ...filter, ...(search ? { search } : {}) } } })}>Change all of them</Button>
+            </>
+          )}
+        </div>
+      )}
 
       <div className="overflow-hidden rounded-2xl border border-border/60 bg-card">
         <Table>
           <TableHeader>
             <TableRow className="bg-muted/40 hover:bg-muted/40">
+              {canBulk && (
+                <TableHead className="w-10">
+                  <Checkbox checked={pageTicked} disabled={!rows?.length} onCheckedChange={(v) => tick((rows ?? []).map((c) => c.id), v === true)} aria-label="Tick everyone on this page" />
+                </TableHead>
+              )}
               <TableHead>Customer</TableHead>
               <TableHead className="hidden md:table-cell">Account</TableHead>
               <TableHead className="hidden lg:table-cell">Phone</TableHead>
@@ -134,14 +165,14 @@ export default function AdminCustomersPage() {
               <TableRow>
                 <TableCell colSpan={cols} className="p-0">
                   <EmptyState
-                    title={search || status !== "all" ? "No customers match these filters" : "No customers yet"}
+                    title={filtered ? "No customers match these filters" : "No customers yet"}
                     description={
-                      search || status !== "all"
-                        ? "Clear search or status to see everyone."
+                      filtered
+                        ? "Clear the search or the filters to see everyone."
                         : "Add a subscriber, import your list from a spreadsheet, or import from your MikroTik after NAS onboarding."
                     }
                     action={
-                      canEdit && !(search || status !== "all") ? (
+                      canEdit && !filtered ? (
                         <div className="flex flex-wrap justify-center gap-2">
                           <Button onClick={() => setOpen(true)}>
                             <Plus className="mr-1 h-4 w-4" /> Add customer
@@ -160,6 +191,11 @@ export default function AdminCustomersPage() {
             ) : (
               rows?.map((c) => (
                 <TableRow key={c.id} className="hover:bg-muted/30">
+                  {canBulk && (
+                    <TableCell>
+                      <Checkbox checked={ticked.has(c.id)} onCheckedChange={(v) => tick([c.id], v === true)} aria-label={`Tick ${c.fullName}`} />
+                    </TableCell>
+                  )}
                   <TableCell>
                     <div className="flex items-center gap-3">
                       <div className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-primary/10 text-primary text-sm font-bold">

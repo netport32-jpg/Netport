@@ -26,14 +26,16 @@ export function NewRequestsSection() {
   const { data, error, refetch } = useQuery({ queryKey: requestSettingsKey, queryFn: connectionRequestsApi.settings });
   const [draft, setDraft] = useState<RequestSettings | null>(null);
   const [hours, setHours] = useState("");
+  const [back, setBack] = useState("");
   useEffect(() => {
     if (!data) return;
     setDraft(data);
     setHours(String(data.remindAfterHours));
+    setBack(String(data.moveRefundPercent));
   }, [data]);
 
   const save = useMutation({
-    mutationFn: (s: RequestSettings) => connectionRequestsApi.setSettings({ payWhen: s.payWhen, remindAfterHours: Number(hours), websiteForm: s.websiteForm }),
+    mutationFn: (s: RequestSettings) => connectionRequestsApi.setSettings({ payWhen: s.payWhen, remindAfterHours: Number(hours), websiteForm: s.websiteForm, moveRefundPercent: Number(back) }),
     onSuccess: (saved) => {
       qc.setQueryData(requestSettingsKey, saved);
       toast.success("New request settings saved");
@@ -52,7 +54,8 @@ export function NewRequestsSection() {
 
   const n = Number(hours);
   const hoursOk = /^\d+$/.test(hours) && n >= 1 && n <= 48;
-  const dirty = draft.payWhen !== data.payWhen || draft.websiteForm !== data.websiteForm || hours !== String(data.remindAfterHours);
+  const backOk = /^\d+$/.test(back) && Number(back) <= 100;
+  const dirty = back !== String(data.moveRefundPercent) || draft.payWhen !== data.payWhen || draft.websiteForm !== data.websiteForm || hours !== String(data.remindAfterHours);
 
   return (
     <article id="new-requests" className="scroll-mt-24 space-y-6 rounded-xl border border-border bg-card p-6 shadow-xs">
@@ -111,9 +114,20 @@ export function NewRequestsSection() {
         </div>
       </div>
 
+      <div className="space-y-1.5">
+        <Label htmlFor="move-refund">Moving house: fee given back when a customer cancels before the visit</Label>
+        <div className="flex items-center gap-2 text-sm">
+          <Input id="move-refund" type="number" inputMode="numeric" min={0} max={100} value={back} onChange={(e) => setBack(e.target.value)} className="w-20" aria-invalid={!backOk} aria-describedby="move-refund-hint" />
+          percent
+        </div>
+        <p id="move-refund-hint" className={cn("text-xs", backOk ? "text-muted-foreground" : "text-danger")}>
+          {backOk ? "Customers see this before they agree to a fee. It goes back to their account, and when you cancel the move they always get all of it. Keep it the same as your refund policy." : "Enter a whole number from 0 to 100."}
+        </p>
+      </div>
+
       {save.isError && <p role="alert" className="text-sm text-danger">{errorMessage(save.error)}</p>}
       <div className="flex justify-end">
-        <Button onClick={() => save.mutate(draft)} disabled={!dirty || !hoursOk || save.isPending}>{save.isPending ? "Saving…" : "Save"}</Button>
+        <Button onClick={() => save.mutate(draft)} disabled={!dirty || !hoursOk || !backOk || save.isPending}>{save.isPending ? "Saving…" : "Save"}</Button>
       </div>
     </article>
   );

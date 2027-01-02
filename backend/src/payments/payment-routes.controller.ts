@@ -36,7 +36,7 @@ export class PaymentRoutesController {
   constructor(private readonly db: DatabaseService) {}
 
   /** The whole routing table in one read: accounts, sites, routers and how many customers override. */
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('settings.payments')
   @Get('routes')
   routes() {
     return this.db.tx(async (tx) => {
@@ -67,7 +67,7 @@ export class PaymentRoutesController {
     });
   }
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('settings.payments')
   @Audit('payment_route.set', 'payment_route')
   @Put('routes')
   setRoute(@Body(zBody(routeSchema)) b: z.infer<typeof routeSchema>) {

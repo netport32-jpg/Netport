@@ -21,7 +21,7 @@ export interface SmsWalletDetail extends SmsWallet {
   minTopUpKes: number;
 }
 
-export type MessageResult = "waiting" | "sent" | "delivered" | "not_delivered" | "no_balance" | "unsure";
+export type MessageResult = "waiting" | "sent" | "delivered" | "not_delivered" | "no_balance" | "demo" | "unsure";
 export type MessageType = "code" | "notice" | "broadcast" | "offer" | "team" | "other";
 
 export interface SentMessage {

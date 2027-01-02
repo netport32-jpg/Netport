@@ -12,13 +12,13 @@ const setSchema = z.object({ enabled: z.boolean(), nominatedNumber: zPhone.optio
 export class MissedPaymentsController {
   constructor(private readonly missed: MissedPaymentsService) {}
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('settings.payments')
   @Get()
   list() {
     return this.missed.list();
   }
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('settings.payments')
   @RequireStepUp()
   @Audit('collection_account.missed_payments', 'collection_account')
   @Put(':id')
@@ -26,7 +26,7 @@ export class MissedPaymentsController {
     return this.missed.set(s.tenantId, id, b);
   }
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('settings.payments')
   @Post(':id/check')
   @HttpCode(200)
   check(@CurrentStaff() s: StaffPrincipal, @Param('id', ParseUUIDPipe) id: string) {

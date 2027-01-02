@@ -16,6 +16,8 @@ export type PermissionCode =
   | "customers.import"
   | "customers.extend"
   | "customers.location"
+  | "customers.bulk"
+  | "requests.manage"
   | "credentials.reveal"
   | "plans.view"
   | "plans.manage"
@@ -54,7 +56,11 @@ export type PermissionCode =
   | "broadcasts.send"
   | "templates.manage"
   | "analytics.view"
-  | "settings.manage"
+  | "settings.brand"
+  | "settings.payments"
+  | "settings.app"
+  | "settings.messages"
+  | "settings.rules"
   | "staff.view"
   | "staff.manage"
   | "roles.manage"
@@ -104,6 +110,8 @@ export const PERMISSIONS: PermissionDef[] = [
   { code: "customers.location",   module: "customers", label: "See home locations",    description: "See where customers live on the map and on their page, with directions. Without it, staff still see a home while they're assigned a job or ticket for that customer." },
   { code: "customers.extend",     module: "customers", label: "Give extra time",       description: "Extend a customer's service up to the role's limit; more needs a second person's approval." },
   { code: "customers.import",     module: "customers", label: "Import customers",      description: "Bulk-import customers and history from another system, and undo an import." },
+  { code: "customers.bulk", module: "customers", label: "Change many customers at once", description: "Change the package, area or expiry date of up to 500 customers, suspend or reactivate them, or send them a message, after a preview." },
+  { code: "requests.manage", module: "customers", label: "Manage new requests and moves", description: "Work on people who want internet and on customers who move: add, call, mark covered or not, book the visit and close." },
   // Finance
   { code: "payments.view",        module: "finance",   label: "See payments",          description: "Browse the payment ledger and the Finance page." },
   { code: "payments.approve",     module: "finance",   label: "Approve manual payments", description: "Mark manual / bank payments as received and match unmatched ones." },
@@ -165,7 +173,11 @@ export const PERMISSIONS: PermissionDef[] = [
   { code: "roles.manage",         module: "team",      label: "Change roles",          description: "Create roles and edit their permissions." },
   { code: "audit.view",           module: "team",      label: "See the activity log",  description: "Inspect who did what." },
   // Settings
-  { code: "settings.manage",      module: "settings",  label: "Change business settings", description: "Branding, payment and SMS providers, ticket and outage rules, integrations." },
+  { code: "settings.brand", module: "settings", label: "Business and brand", description: "Name, logo, colours, fonts and support contacts." },
+  { code: "settings.payments", module: "settings", label: "Payment accounts", description: "M-Pesa, Paystack and bank accounts, where payments go, missed payments and VAT." },
+  { code: "settings.app", module: "settings", label: "Customer app", description: "How customers sign in, what the app offers, website, Android app, domain, status page and policies." },
+  { code: "settings.messages", module: "settings", label: "Automatic messages", description: "Which messages go out, renewal reminders, the sender name and SMS gateways." },
+  { code: "settings.rules", module: "settings", label: "Service rules", description: "New customers, package changes, extra fields, ticket and outage rules, connecting routers, NetPort support visits and legal holds." },
   { code: "billing.manage",       module: "settings",  label: "Pay NetPort",           description: "See and pay your NetPort plan invoices, change plan and top up the message balance." },
   { code: "assistant.manage",     module: "settings",  label: "Set up the assistant",  description: "Turn the support assistant on, choose its quality tier and spending caps, and connect WhatsApp." },
   { code: "developers.manage",    module: "settings",  label: "Manage API keys and webhooks", description: "Create and revoke API keys and webhook endpoints that let other systems read and change your data." },
@@ -177,7 +189,11 @@ export const ALL_PERMISSION_CODES: PermissionCode[] = PERMISSIONS.map((p) => p.c
 export const IMPLIED_PERMISSIONS: Partial<Record<PermissionCode, PermissionCode[]>> = {
   "customers.view": ["customers.search"],
   "equipment.manage": ["equipment.view"],
+  "messages.resend": ["messages.view"],
 };
+
+/** One per tab of Business settings. */
+export const SETTINGS_PARTS: PermissionCode[] = ["settings.brand", "settings.payments", "settings.app", "settings.messages", "settings.rules"];
 
 export type PresetRoleSlug =
   | "super_admin"
@@ -206,7 +222,7 @@ export const PRESET_ROLES: PresetRoleDef[] = [
     description: "Front-line agents answering customers: tickets, chats and short goodwill extensions.",
     permissions: [
       "overview.view",
-      "customers.view", "customers.extend", "customers.location",
+      "customers.view", "customers.extend", "customers.location", "requests.manage",
       "plans.view",
       "tickets.view", "tickets.respond", "tickets.resolve",
       "inbox.view", "inbox.reply", "messages.view", "messages.resend",

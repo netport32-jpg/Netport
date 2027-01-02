@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { and, desc, eq, gte, inArray, isNotNull, isNull, lt, ne, sql } from 'drizzle-orm';
 import { DatabaseService } from '../database/database.service';
-import { auditLogs, campaigns, connectionRequests, customers, messageDeliveryLogs, plans, referrals, subscriptions, vouchers } from '../database/schema';
+import { auditLogs, bulkChangeItems, campaigns, connectionRequests, customers, houseMoves, messageDeliveryLogs, plans, referrals, subscriptions, vouchers } from '../database/schema';
 import { conflict, notFound } from '../common/errors';
 import { notHeld } from '../common/legal-hold';
 
@@ -157,6 +157,8 @@ export class RecycleService {
         const asked = await tx.delete(connectionRequests).where(eq(connectionRequests.customerId, r.id)).returning({ referralId: connectionRequests.referralId });
         const invites = asked.flatMap((a) => a.referralId ?? []);
         if (invites.length) await tx.update(referrals).set({ refereeName: null, refereeEmail: null, refereePhone: null }).where(inArray(referrals.id, invites));
+        await tx.delete(houseMoves).where(eq(houseMoves.customerId, r.id));
+        await tx.update(bulkChangeItems).set({ before: {}, after: {} }).where(eq(bulkChangeItems.customerId, r.id));
         await tx.update(messageDeliveryLogs).set({ bodyEnc: null }).where(and(eq(messageDeliveryLogs.customerId, r.id), isNotNull(messageDeliveryLogs.bodyEnc)));
         // The provider's messages about their payments: amount, code and time stay, name and phone go.
         // Their payments lose them in PaymentDecisionsService.erasePayers.

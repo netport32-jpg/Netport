@@ -1,3 +1,4 @@
+import { AiSwitchService } from './ai-switch.service';
 import { Global, Module } from '@nestjs/common';
 import { env } from '../config/env';
 import { ConnectionCheckModule } from '../connection-check/connection-check.module';
@@ -32,6 +33,7 @@ import { WhatsappWebhookController } from './whatsapp-webhook.controller';
   controllers: [KnowledgeController, AssistantSettingsController, WhatsappController, InboxController, MyAssistantController, PlatformAssistantController, WhatsappWebhookController, WaTemplatesController],
   providers: [
     AssistantService,
+    AiSwitchService,
     AssistantCreditsService,
     AssistantTools,
     WhatsappService,
@@ -41,8 +43,8 @@ import { WhatsappWebhookController } from './whatsapp-webhook.controller';
     KnowledgeService,
     {
       provide: AgentModelProvider,
-      useFactory: (mock: MockAgentProvider, real: AnthropicProvider, compat: OpenAiCompatProvider) => new RoutingProvider(env.ASSISTANT_DRIVER === 'mock' ? mock : real, compat),
-      inject: [MockAgentProvider, AnthropicProvider, OpenAiCompatProvider],
+      useFactory: (mock: MockAgentProvider, real: AnthropicProvider, compat: OpenAiCompatProvider, ai: AiSwitchService) => new RoutingProvider(env.ASSISTANT_DRIVER === 'mock' ? mock : real, compat, () => ai.assertOn()),
+      inject: [MockAgentProvider, AnthropicProvider, OpenAiCompatProvider, AiSwitchService],
     },
   ],
   exports: [AssistantService, AssistantCreditsService, WhatsappService, AgentModelProvider],

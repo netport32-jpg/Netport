@@ -24,14 +24,14 @@ export class RouterIdentityController {
     return this.identity.forTenant(s.tenantId);
   }
 
-  @RequirePermissions('network.manage', 'settings.manage')
+  @RequirePermissions('network.manage', 'settings.rules')
   @Audit('router.keys_change_cancel', 'nas_device')
   @Delete('routers/:id/new-keys')
   cancelChange(@Param('id', ParseUUIDPipe) id: string) {
     return this.keys.cancelChange(id);
   }
 
-  @RequirePermissions('network.manage', 'settings.manage')
+  @RequirePermissions('network.manage', 'settings.rules')
   @RequireStepUp()
   @Audit('router.block', 'nas_device')
   @Post('routers/:id/block')

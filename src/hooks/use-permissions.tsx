@@ -7,14 +7,19 @@
  */
 import { useMemo } from "react";
 import { useAuth } from "@/stores/auth";
-import type { PermissionCode } from "@/lib/rbac";
+import { SETTINGS_PARTS, type PermissionCode } from "@/lib/rbac";
+
+/** During a release the website can be newer than the server, which then still sends the one old settings permission. */
+function withNewNames(codes: readonly string[]): PermissionCode[] {
+  return (codes.includes("settings.manage") ? [...codes, ...SETTINGS_PARTS, "requests.manage"] : codes) as PermissionCode[];
+}
 
 export function usePermissions() {
   const session = useAuth((s) => s.session);
   const isStaff = session?.role === "staff";
 
   const permissions = useMemo<Set<PermissionCode>>(
-    () => new Set(isStaff ? (session!.permissions as PermissionCode[]) : []),
+    () => new Set(isStaff ? withNewNames(session!.permissions) : []),
     [isStaff, session],
   );
 

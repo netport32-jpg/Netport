@@ -1,16 +1,18 @@
 import { WebhookEvents } from '../developer/webhook-events';
 import { EntitlementsService } from '../entitlements/entitlements.service';
 import { Injectable, Logger } from '@nestjs/common';
-import { and, desc, eq, ilike, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { quotePlanChange } from '../billing/plan-change';
 import { approxDays } from '../billing/period';
 import { DatabaseService, type Tx } from '../database/database.service';
 import {
   connectionRequests,
+  houseMoves,
   customerPlanOverrides,
   customers,
   invoices,
   legacyPayments,
+  OPEN_MOVE_STATUSES,
   OPEN_REQUEST_STATUSES,
   payments,
   plans,
@@ -20,7 +22,6 @@ import {
   subscriptions,
   tickets,
   tenants,
-  type CustomerStatus,
   type SuspensionReason,
 } from '../database/schema';
 import { badRequest, conflict, notFound } from '../common/errors';
@@ -35,6 +36,7 @@ import { AccessQueueService } from '../network/access-queue.service';
 import { toPaymentDto, toInvoiceDto } from '../payments/payment.dto';
 import { toRouterDto, toServiceAccountDto } from '../network/network.service';
 import { toCustomerDto, toSubscriptionDto } from './customer.dto';
+import { customerConds, type CustomerFilter } from './customer-filter';
 import { CustomerLocationService } from './customer-location.service';
 import { CustomFieldsService } from '../imports/custom-fields.service';
 
@@ -103,26 +105,10 @@ export class CustomersService {
     }
   }
 
-  async list(q: { page: number; limit: number; search?: string; status?: CustomerStatus }, o: { seeHomes?: boolean } = {}) {
+  async list(q: { page: number; limit: number } & CustomerFilter, o: { seeHomes?: boolean } = {}) {
     return this.db.tx(async (tx) => {
-      const conds: SQL[] = [isNull(customers.deletedAt)];
-      if (q.status) conds.push(eq(customers.status, q.status));
-      if (q.search) {
-        const s = `%${q.search.trim()}%`;
-        conds.push(
-          or(
-            ilike(customers.fullName, s),
-            ilike(customers.accountNumber, s),
-            ilike(customers.phone, s),
-            ilike(customers.email, s),
-            // "Customer 3381 from the old system" (§25.3) and the ISP's own fields (§25.2).
-            ilike(customers.externalRef, s),
-            sql`exists (select 1 from jsonb_each_text(${customers.customFields}) f where f.value ilike ${s})`,
-          )!,
-        );
-      }
-      const where = and(...conds);
-      const [{ total }] = await tx.select({ total: sql<number>`count(*)::int` }).from(customers).where(where);
+      const where = and(...customerConds(q));
+      const [{ total }] = await tx.select({ total: sql<number>`count(*)::int` }).from(customers).leftJoin(subscriptions, eq(subscriptions.customerId, customers.id)).where(where);
       const rows = await tx
         .select({ c: customers, planName: plans.name, subStatus: subscriptions.status, expiresAt: subscriptions.expiresAt })
         .from(customers)
@@ -143,6 +129,20 @@ export class CustomersService {
         total,
         q,
       );
+    });
+  }
+
+  /** The areas this ISP uses, for the filter and for typing one the same way twice. */
+  areas() {
+    return this.db.tx(async (tx) => {
+      const rows = await tx
+        .select({ area: sql<string>`min(btrim(${customers.area}))`, customers: sql<number>`count(*)::int` })
+        .from(customers)
+        .where(sql`${customers.deletedAt} is null and btrim(coalesce(${customers.area}, '')) <> ''`)
+        .groupBy(sql`lower(btrim(${customers.area}))`)
+        .orderBy(sql`count(*) desc`)
+        .limit(300);
+      return rows.sort((a, b) => a.area.localeCompare(b.area));
     });
   }
 
@@ -364,7 +364,7 @@ export class CustomersService {
    * suspending again changes only the reason. Restoring first uses money that waited as credit,
    * then requires a paid, unexpired period.
    */
-  async setStatus(staff: StaffPrincipal, id: string, status: 'active' | 'suspended', reason?: string, why?: SuspensionReason) {
+  async setStatus(staff: Pick<StaffPrincipal, 'id' | 'tenantId'>, id: string, status: 'active' | 'suspended', reason?: string, why?: SuspensionReason) {
     return this.db.tx(async (tx) => {
       const c = await this.load(tx, id);
       const [sub] = await tx.select().from(subscriptions).where(eq(subscriptions.customerId, id)).for('update');
@@ -420,6 +420,12 @@ export class CustomersService {
         .update(connectionRequests)
         .set({ status: 'cancelled', closedAt: new Date(), closeReason: 'The customer was deleted' })
         .where(and(eq(connectionRequests.customerId, id), inArray(connectionRequests.status, [...OPEN_REQUEST_STATUSES])));
+      const moving = await tx
+        .update(houseMoves)
+        .set({ status: 'cancelled', closedAt: new Date(), closedBy: 'system', closeReason: 'The customer was deleted' })
+        .where(and(eq(houseMoves.customerId, id), inArray(houseMoves.status, [...OPEN_MOVE_STATUSES])))
+        .returning({ invoiceId: houseMoves.invoiceId });
+      for (const m of moving) if (m.invoiceId) await this.billing.voidInvoice(tx, m.invoiceId);
       await this.access.queueCustomerAccess(tx, staff.tenantId, id, 'suspend', `delete:${id}`, { type: 'staff', id: staff.id });
       await tx
         .update(sessions)

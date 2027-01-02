@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { Audit, Principals } from '../common/decorators';
 import { zBody, zPhone } from '../common/zod.pipe';
 import { env } from '../config/env';
+import { notDemo, REAL_ISPS } from './demo';
 import { DatabaseService } from '../database/database.service';
 import { PlatformSmsService } from '../messaging/gateways/platform-sms.service';
 import { SmsStockService } from './sms-stock.service';
@@ -101,7 +102,7 @@ export class PlatformResaleController {
         )
         select t.id as tenant_id, t.name, coalesce(l.segments, 0) as segments, coalesce(l.revenue, 0) as revenue, coalesce(l.refunds, 0) as refunds, coalesce(d.cost, 0) as cost
         from tenants t left join l on l.tenant_id = t.id left join d on d.tenant_id = t.id
-        where l.tenant_id is not null or d.tenant_id is not null
+        where (l.tenant_id is not null or d.tenant_id is not null) and ${notDemo()}
         order by coalesce(l.revenue, 0) desc`);
       const byProvider = await tx.execute<{ provider: string; messages: number; segments: number; cost: number }>(sql`
         select coalesce(provider, 'unknown') as provider, count(*)::int as messages, coalesce(sum(segments), 0)::int as segments, coalesce(sum(cost_kes), 0)::float8 as cost
@@ -112,11 +113,11 @@ export class PlatformResaleController {
                coalesce(sum(l.cost_micro_usd) filter (where l.credits <> 0), 0)::text as cost_micro,
                count(distinct l.conversation_id)::int as conversations
         from assistant_ledger l join tenants t on t.id = l.tenant_id
-        where l.reason = 'usage' and l.created_at >= ${since}
+        where l.reason = 'usage' and l.created_at >= ${since} and ${notDemo()}
         group by t.id, t.name having sum(l.credits) <> 0 order by 3 desc`);
       const cash = await tx.execute<{ kind: string; amount: number; payments: number }>(sql`
         select kind, coalesce(sum(amount_kes), 0)::int as amount, count(*)::int as payments
-        from platform_payments where status = 'success' and coalesce(paid_at, created_at) >= ${since} and kind in ('sms_credits', 'ai_credits')
+        from platform_payments where status = 'success' and coalesce(paid_at, created_at) >= ${since} and kind in ('sms_credits', 'ai_credits') and tenant_id in ${REAL_ISPS}
         group by kind`);
 
       const round = (n: number) => Math.round(n * 100) / 100;

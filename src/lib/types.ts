@@ -169,7 +169,7 @@ export interface TenantAuthSettings {
 
 /** GET /public/tenant (by subdomain / X-Tenant-Slug) and GET /tenant/branding. */
 export interface PublicTenant {
-  tenant: { id: UUID; slug: string; name: string; status: SessionTenant["status"] };
+  tenant: { id: UUID; slug: string; name: string; status: SessionTenant["status"]; demo?: boolean };
   branding: Branding;
   features: TenantFeatures;
   auth?: TenantAuthSettings;

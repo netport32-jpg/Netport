@@ -73,7 +73,7 @@ function RunList() {
           <p className="text-sm text-muted-foreground">Extra time or credit after an outage, or as goodwill. Each customer is compensated once per outage.</p>
         </div>
         <div className="flex gap-2">
-          {can("settings.manage") && (
+          {can("settings.rules") && (
             <Button variant="outline" onClick={() => setPolicy(true)}>
               <Settings2 className="mr-1 h-4 w-4" /> Outage credit rules
             </Button>
@@ -138,7 +138,7 @@ function RunList() {
         </div>
       )}
       {can("compensation.manage") && <PlanDialog open={planning} onOpenChange={setPlanning} incidentId={params.get("incidentId")} />}
-      {can("settings.manage") && <PolicyDialog open={policy} onOpenChange={setPolicy} />}
+      {can("settings.rules") && <PolicyDialog open={policy} onOpenChange={setPolicy} />}
     </div>
   );
 }

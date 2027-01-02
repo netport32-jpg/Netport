@@ -295,7 +295,7 @@ describe('Connection requests (e2e)', () => {
     expect((await send(b, form(b)).expect(403)).body.error).toBe('CONNECT_FORM_OFF');
     await ask(b, { code: (await inviteCode(b)).code }); // an invite still works
     const s = await ctx.http().put('/connection-requests/settings').set(auth(b.ownerToken)).send({ payWhen: 'after_install', remindAfterHours: 2, websiteForm: true }).expect(200);
-    expect(s.body).toEqual({ payWhen: 'after_install', remindAfterHours: 2, websiteForm: true, link: expect.stringMatching(/\/connect/) });
+    expect(s.body).toEqual({ payWhen: 'after_install', remindAfterHours: 2, websiteForm: true, moveRefundPercent: 100, link: expect.stringMatching(/\/connect/) });
     await ctx.http().put('/connection-requests/settings').set(auth(b.ownerToken)).send({ payWhen: 'after_install', remindAfterHours: 49, websiteForm: true }).expect(400);
   });
 
@@ -325,7 +325,7 @@ describe('Connection requests (e2e)', () => {
       return inviteStaffWithRoles(ctx, a, [role.body.id as string]);
     };
     const viewer = await roleWith(['customers.view']);
-    const editor = await roleWith(['customers.view', 'customers.edit']);
+    const editor = await roleWith(['customers.view', 'customers.edit', 'requests.manage']);
     const nobody = await roleWith(['jobs.view']);
     await seen(a, r.id, nobody.token).expect(403);
     expect((await seen(a, r.id, viewer.token).expect(200)).body).toMatchObject({ lat: null, lng: null, accuracyM: null });

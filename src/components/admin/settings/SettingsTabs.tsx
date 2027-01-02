@@ -13,19 +13,19 @@ export const SETTINGS_TABS = [
 export type SettingsTab = (typeof SETTINGS_TABS)[number]["id"];
 
 /** Settings sections as tabs (WAI-ARIA tabs pattern: arrow keys move between them). */
-export function SettingsTabs({ value, onChange }: { value: SettingsTab; onChange: (t: SettingsTab) => void }) {
+export function SettingsTabs({ value, onChange, tabs }: { value: SettingsTab; onChange: (t: SettingsTab) => void; tabs: readonly (typeof SETTINGS_TABS)[number][] }) {
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
   const onKey = (e: KeyboardEvent, i: number) => {
-    const n = SETTINGS_TABS.length;
+    const n = tabs.length;
     const next = e.key === "ArrowRight" || e.key === "ArrowDown" ? (i + 1) % n : e.key === "ArrowLeft" || e.key === "ArrowUp" ? (i - 1 + n) % n : e.key === "Home" ? 0 : e.key === "End" ? n - 1 : -1;
     if (next < 0) return;
     e.preventDefault();
-    onChange(SETTINGS_TABS[next].id);
+    onChange(tabs[next].id);
     refs.current[next]?.focus();
   };
   return (
     <div role="tablist" aria-label="Settings sections" className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1 lg:grid lg:grid-cols-5">
-      {SETTINGS_TABS.map((t, i) => {
+      {tabs.map((t, i) => {
         const active = t.id === value;
         const Icon = t.icon;
         return (

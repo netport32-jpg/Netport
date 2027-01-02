@@ -83,16 +83,26 @@ export class PauseService {
     return this.db.withTenant(tenantId, async (tx) => {
       const sub = await this.current(tx, tenantId, customerId);
       if (sub.status !== 'paused') throw badRequest('NOT_PAUSED', 'The plan is not paused');
-      const updated = await this.unfreeze(tx, sub, actor.type === 'system' ? 'auto' : actor.type, now);
-      // Suspended by staff during the pause: the days come back, the internet does not.
-      const [c] = await tx.select({ status: customers.status }).from(customers).where(eq(customers.id, customerId));
-      if (c?.status === 'suspended') {
-        await tx.update(subscriptions).set({ status: 'suspended' }).where(eq(subscriptions.id, sub.id));
-        return { status: 'suspended' as const, expiresAt: updated.expiresAt?.toISOString() ?? null };
-      }
-      await this.access.queueCustomerAccess(tx, tenantId, customerId, 'restore', `resume:${sub.id}:${now.getTime()}`, actor);
-      return { status: updated.status, expiresAt: updated.expiresAt?.toISOString() ?? null };
+      return this.wake(tx, sub, actor, now);
     });
+  }
+
+  /** The same inside a caller's transaction. Does nothing when the plan is not paused any more. */
+  async resumeIn(tx: Tx, tenantId: string, customerId: string, actor: Actor | { type: 'system'; id: null }, now = new Date()) {
+    const sub = await this.current(tx, tenantId, customerId);
+    if (sub.status === 'paused') await this.wake(tx, sub, actor, now);
+  }
+
+  private async wake(tx: Tx, sub: SubRow, actor: Actor | { type: 'system'; id: null }, now: Date) {
+    const updated = await this.unfreeze(tx, sub, actor.type === 'system' ? 'auto' : actor.type, now);
+    // Suspended by staff during the pause: the days come back, the internet does not.
+    const [c] = await tx.select({ status: customers.status }).from(customers).where(eq(customers.id, sub.customerId));
+    if (c?.status === 'suspended') {
+      await tx.update(subscriptions).set({ status: 'suspended' }).where(eq(subscriptions.id, sub.id));
+      return { status: 'suspended' as const, expiresAt: updated.expiresAt?.toISOString() ?? null };
+    }
+    await this.access.queueCustomerAccess(tx, sub.tenantId, sub.customerId, 'restore', `resume:${sub.id}:${now.getTime()}`, actor);
+    return { status: updated.status, expiresAt: updated.expiresAt?.toISOString() ?? null };
   }
 
   /** Pauses whose end date has come: resumed by the billing cycle. */

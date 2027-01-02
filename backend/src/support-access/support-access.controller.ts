@@ -22,13 +22,13 @@ export class SupportAccessController {
     return this.support.active(s.tenantId);
   }
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('settings.rules')
   @Get()
   async list(@CurrentStaff() s: StaffPrincipal) {
     return listOf(await this.support.list(s.tenantId));
   }
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('settings.rules')
   @RequireStepUp()
   @Audit('support_access.grant', 'support_access')
   @Post()
@@ -36,7 +36,7 @@ export class SupportAccessController {
     return this.support.grant(s, b);
   }
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('settings.rules')
   @RequireStepUp()
   @Audit('support_access.approve', 'support_access')
   @Post(':id/approve')
@@ -44,14 +44,14 @@ export class SupportAccessController {
     return this.support.approve(s, id, b);
   }
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('settings.rules')
   @Audit('support_access.decline', 'support_access')
   @Post(':id/decline')
   decline(@CurrentStaff() s: StaffPrincipal, @Param('id', ParseUUIDPipe) id: string) {
     return this.support.decline(s, id);
   }
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('settings.rules')
   @Audit('support_access.end', 'support_access')
   @Post(':id/end')
   end(@CurrentStaff() s: StaffPrincipal, @Param('id', ParseUUIDPipe) id: string) {

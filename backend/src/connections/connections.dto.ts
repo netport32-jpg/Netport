@@ -7,7 +7,7 @@ import { MAX_DAYS_AHEAD, nairobiDay } from './connection-rules';
 
 const zKey = z.string().trim().min(8).max(80);
 const zEmailOrNone = z.union([z.literal(''), zEmail]);
-const zDay = z.iso.date().refine((d) => d >= nairobiDay() && d <= nairobiDay(MAX_DAYS_AHEAD), `Pick a day from today up to ${MAX_DAYS_AHEAD} days ahead`);
+export const zDay = z.iso.date().refine((d) => d >= nairobiDay() && d <= nairobiDay(MAX_DAYS_AHEAD), `Pick a day from today up to ${MAX_DAYS_AHEAD} days ahead`);
 
 const person = {
   fullName: z.string().trim().min(2).max(120),
@@ -49,7 +49,7 @@ export const emptySchema = z.object({}).strict();
 export const listSchema = zPageQuery.extend({ status: z.enum(['open', ...REQUEST_STATUSES]).default('open'), search: z.string().trim().max(80).optional() }).strict();
 export const noteSchema = z.object({ note: z.string().trim().max(300).optional() }).strict();
 export const cancelSchema = z.object({ reason: z.string().trim().min(3, 'Say why, in a few words').max(300) }).strict();
-const zWhen = z.iso
+export const zWhen = z.iso
   .datetime({ offset: true })
   .transform((v) => new Date(v))
   .nullable()
@@ -59,4 +59,4 @@ export const bookSchema = z
   .strict()
   .refine((b) => !b.scheduledEnd || (!!b.scheduledStart && b.scheduledEnd > b.scheduledStart), { path: ['scheduledEnd'], message: 'The visit must end after it starts' });
 export const promptSchema = z.object({ idempotencyKey: zKey }).strict();
-export const settingsSchema = z.object({ payWhen: z.enum(['after_install', 'before_visit']), remindAfterHours: z.number().int().min(1).max(48), websiteForm: z.boolean() }).strict();
+export const settingsSchema = z.object({ payWhen: z.enum(['after_install', 'before_visit']), remindAfterHours: z.number().int().min(1).max(48), websiteForm: z.boolean(), moveRefundPercent: z.number().int().min(0).max(100).default(100) }).strict();

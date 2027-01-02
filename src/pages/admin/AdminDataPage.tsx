@@ -16,7 +16,7 @@ const KIND_LABEL: Record<RecycleKind, string> = { customer: "Customer", plan: "P
 /** Settings → Data & recovery: download everything, and undo a deletion. */
 export default function AdminDataPage() {
   const { can, canAny } = useAdminPermissions();
-  const canExport = can("settings.manage");
+  const canExport = can("settings.rules");
   const canRestore = canAny(["customers.edit", "plans.manage", "vouchers.manage", "campaigns.manage"]);
 
   return (

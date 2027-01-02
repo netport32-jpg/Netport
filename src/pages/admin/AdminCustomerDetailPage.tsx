@@ -559,7 +559,7 @@ export default function AdminCustomerDetailPage() {
         canRequest={canAny(["customers.edit", "tickets.respond", "jobs.manage", "jobs.work", "network.manage"])}
       />
       <CustomerKycCard customerId={customer.id} kyc={customer.kyc} canEdit={canEdit} />
-      {can("settings.manage") && <CustomerHoldCard customerId={customer.id} />}
+      {can("settings.rules") && <CustomerHoldCard customerId={customer.id} />}
       <MarketingConsentCard customerId={customer.id} canEdit={canEdit} />
       <CustomerFieldsCard customerId={customer.id} values={customer.customFields ?? {}} externalRef={customer.externalRef} sourceSystem={customer.sourceSystem} canEdit={canEdit} />
 

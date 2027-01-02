@@ -14,6 +14,14 @@ export type TenantPlanTier = 'starter' | 'growth' | 'scale' | 'enterprise';
 /** How NetPort bills the ISP (SaaS fee). Never skims subscriber M-Pesa. */
 export type PlatformBillingModel = 'active_plus_hotspot' | 'flat_monthly' | 'per_active_subscriber' | 'percent_of_collections';
 
+export interface DemoRequest {
+  reason: string;
+  smsNumbers: string[];
+  byId: string;
+  byName: string;
+  at: string;
+}
+
 export const tenants = pgTable(
   'tenants',
   {
@@ -61,6 +69,15 @@ export const tenants = pgTable(
     deletedAt: ts('deleted_at'),
     /** Everything about this ISP is gone; the row only names it on NetPort's own invoices, kept for tax. */
     erasedAt: ts('erased_at'),
+    /** NetPort's own demo or test ISP since then: no bills, in no total, SMS only to demoSmsNumbers (platform/demo.ts). */
+    demoSince: ts('demo_since'),
+    /** When it last stopped being a demo: nothing before it is ever billed. */
+    demoUntil: ts('demo_until'),
+    demoReason: text('demo_reason'),
+    demoByName: text('demo_by_name'),
+    demoSmsNumbers: text('demo_sms_numbers').array().notNull().default([]),
+    /** Waiting for a second owner, because the ISP took real payments in the last 90 days. */
+    demoRequest: jsonb('demo_request').$type<DemoRequest>(),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },

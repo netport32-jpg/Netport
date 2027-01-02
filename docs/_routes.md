@@ -18,10 +18,12 @@
 | GET | `/analytics/business` | staff: analytics.view |
 | POST | `/analytics/insights` | staff: analytics.view |
 | GET | `/analytics/team` | staff: analytics.view |
-| GET | `/approvals` | staff: customers.extend |
-| POST | `/approvals/:id/approve` | staff: customers.extend |
-| POST | `/approvals/:id/cancel` | staff: customers.extend |
-| POST | `/approvals/:id/reject` | staff: customers.extend |
+| GET | `/approvals` | staff: customers.extend or payments.approve |
+| POST | `/approvals/:id/approve` | staff: customers.extend or payments.approve |
+| POST | `/approvals/:id/cancel` | staff: customers.extend or payments.approve |
+| POST | `/approvals/:id/reject` | staff: customers.extend or payments.approve |
+| GET | `/approvals/credit-limit` | staff: payments.approve |
+| PUT | `/approvals/credit-limit` | staff: payments.approve |
 | GET | `/assistant/credits/ledger` | staff: assistant.manage |
 | GET | `/assistant/knowledge` | staff: assistant.manage |
 | DELETE | `/assistant/knowledge/:id` | staff: assistant.manage |
@@ -36,9 +38,20 @@
 | POST | `/assistant/settings/test-key` | staff: assistant.manage |
 | GET | `/assistant/usage` | staff: assistant.manage or inbox.view |
 | GET | `/audit` | staff: audit.view |
+| GET | `/auth/activity` | staff, platform_owner |
+| POST | `/auth/activity` | staff, platform_owner |
 | GET | `/auth/captcha` | public |
 | POST | `/auth/email/resend` | public |
 | POST | `/auth/email/verify` | public |
+| GET | `/auth/google/account` | staff |
+| GET | `/auth/google/callback` | public |
+| GET | `/auth/google/config` | public |
+| POST | `/auth/google/connect` | staff |
+| POST | `/auth/google/connect/finish` | staff |
+| POST | `/auth/google/disconnect` | staff |
+| POST | `/auth/google/finish` | public |
+| GET | `/auth/google/go` | public |
+| POST | `/auth/google/start` | public |
 | GET | `/auth/invites/:token` | public |
 | POST | `/auth/invites/accept` | public |
 | POST | `/auth/login/enroll/passkey` | public |
@@ -97,27 +110,35 @@
 | POST | `/compensation/:id/request` | staff: compensation.manage |
 | GET | `/compensation/customers/:customerId` | staff: customers.search |
 | GET | `/compensation/policy` | staff: compensation.manage or compensation.approve |
-| PUT | `/compensation/policy` | staff: settings.manage |
+| PUT | `/compensation/policy` | staff: settings.rules |
 | POST | `/compensation/preview` | staff: compensation.manage |
 | GET | `/compliance/export.csv` | staff: compliance.export |
 | GET | `/compliance/report` | staff: compliance.export |
-| GET | `/connection-requests` | staff: customers.view |
-| POST | `/connection-requests` | staff: customers.edit |
-| GET | `/connection-requests/:id` | staff: customers.view |
-| PATCH | `/connection-requests/:id` | staff: customers.edit |
-| POST | `/connection-requests/:id/book` | staff: customers.edit + jobs.manage |
-| POST | `/connection-requests/:id/cancel` | staff: customers.edit |
-| POST | `/connection-requests/:id/contacted` | staff: customers.edit |
-| POST | `/connection-requests/:id/no-coverage` | staff: customers.edit |
-| POST | `/connection-requests/:id/reopen` | staff: customers.edit |
-| POST | `/connection-requests/:id/send-prompt` | staff: customers.edit |
-| GET | `/connection-requests/settings` | staff: settings.manage |
-| PUT | `/connection-requests/settings` | staff: settings.manage |
-| GET | `/connection-requests/summary` | staff: customers.view |
+| GET | `/connection-requests` | staff: requests.manage or customers.view |
+| POST | `/connection-requests` | staff: requests.manage |
+| GET | `/connection-requests/:id` | staff: requests.manage or customers.view |
+| PATCH | `/connection-requests/:id` | staff: requests.manage |
+| POST | `/connection-requests/:id/book` | staff: requests.manage + jobs.manage |
+| POST | `/connection-requests/:id/cancel` | staff: requests.manage |
+| POST | `/connection-requests/:id/contacted` | staff: requests.manage |
+| POST | `/connection-requests/:id/no-coverage` | staff: requests.manage |
+| POST | `/connection-requests/:id/reopen` | staff: requests.manage |
+| POST | `/connection-requests/:id/send-prompt` | staff: requests.manage |
+| GET | `/connection-requests/settings` | staff: settings.rules |
+| PUT | `/connection-requests/settings` | staff: settings.rules |
+| GET | `/connection-requests/summary` | staff: requests.manage or customers.view |
 | GET | `/custom-fields` | staff: customers.search |
-| POST | `/custom-fields` | staff: settings.manage |
-| PATCH | `/custom-fields/:id` | staff: settings.manage |
-| POST | `/custom-fields/:id/archive` | staff: settings.manage |
+| POST | `/custom-fields` | staff: settings.rules |
+| PATCH | `/custom-fields/:id` | staff: settings.rules |
+| POST | `/custom-fields/:id/archive` | staff: settings.rules |
+| GET | `/customer-changes` | staff: customers.bulk |
+| POST | `/customer-changes` | staff: customers.bulk |
+| GET | `/customer-changes/:id` | staff: customers.bulk |
+| POST | `/customer-changes/:id/approve` | staff: customers.bulk |
+| POST | `/customer-changes/:id/cancel` | staff: customers.bulk |
+| POST | `/customer-changes/:id/reject` | staff: customers.bulk |
+| POST | `/customer-changes/:id/undo` | staff: customers.bulk |
+| POST | `/customer-changes/preview` | staff: customers.bulk |
 | GET | `/customers` | staff: customers.view |
 | POST | `/customers` | staff: customers.edit |
 | GET | `/customers/:customerId/catalog` | staff: plans.view + customers.search |
@@ -130,6 +151,7 @@
 | DELETE | `/customers/:id` | staff: customers.edit |
 | GET | `/customers/:id` | staff: customers.search |
 | PATCH | `/customers/:id` | staff: customers.edit |
+| GET | `/customers/:id/connection-check` | staff: customers.search |
 | POST | `/customers/:id/credit` | staff: customers.edit + payments.approve |
 | GET | `/customers/:id/devices` | staff: customers.search |
 | DELETE | `/customers/:id/devices/:deviceId` | staff: customers.edit |
@@ -138,6 +160,9 @@
 | PUT | `/customers/:id/kyc` | staff: customers.edit |
 | GET | `/customers/:id/kyc/number` | staff: customers.edit |
 | POST | `/customers/:id/kyc/verify` | staff: customers.edit |
+| GET | `/customers/:id/legal-hold` | staff: settings.rules |
+| POST | `/customers/:id/legal-hold` | staff: settings.rules |
+| POST | `/customers/:id/legal-hold/release` | staff: settings.rules |
 | DELETE | `/customers/:id/location` | staff: customers.edit or network.manage |
 | PUT | `/customers/:id/location` | staff: customers.edit or network.manage |
 | POST | `/customers/:id/location-request` | staff: customers.edit or tickets.respond or jobs.manage or jobs.work or network.manage |
@@ -160,6 +185,7 @@
 | GET | `/customers/:id/timeline` | staff: customers.search |
 | GET | `/customers/:id/usage` | staff: customers.search |
 | GET | `/customers/:id/usage/sessions` | staff: customers.search |
+| GET | `/customers/areas` | staff: customers.view |
 | GET | `/dashboard/paid-not-online` | staff: customers.view |
 | POST | `/dashboard/renewals/remind` | staff: customers.view + broadcasts.send |
 | GET | `/dashboard/renewals/remind-estimate` | staff: customers.view + broadcasts.send |
@@ -195,9 +221,16 @@
 | PATCH | `/finance/expenses/:id` | staff: expenses.manage |
 | GET | `/finance/payment-duplicates` | staff: finance.view |
 | GET | `/finance/tax` | staff: finance.view |
-| PUT | `/finance/tax` | staff: settings.manage |
+| PUT | `/finance/tax` | staff: settings.payments |
 | GET | `/finance/vat-summary` | staff: finance.view |
 | GET | `/health` | public |
+| GET | `/house-moves` | staff: requests.manage or customers.view |
+| GET | `/house-moves/:id` | staff: requests.manage or customers.view |
+| POST | `/house-moves/:id/book` | staff: requests.manage + jobs.manage |
+| POST | `/house-moves/:id/cancel` | staff: requests.manage |
+| POST | `/house-moves/:id/not-covered` | staff: requests.manage |
+| POST | `/house-moves/:id/offer` | staff: requests.manage |
+| POST | `/house-moves/:id/pause` | staff: requests.manage + customers.suspend |
 | GET | `/imports` | staff: customers.import |
 | POST | `/imports` | staff: customers.import |
 | GET | `/imports/:id` | staff: customers.import |
@@ -226,7 +259,7 @@
 | GET | `/incidents/on-call` | staff: network.view |
 | PUT | `/incidents/on-call/sites/:siteId` | staff: network.incidents |
 | GET | `/incidents/settings` | staff: network.view |
-| PUT | `/incidents/settings` | staff: settings.manage |
+| PUT | `/incidents/settings` | staff: settings.rules |
 | GET | `/ip-pools` | staff: network.view |
 | POST | `/ip-pools` | staff: network.manage |
 | DELETE | `/ip-pools/:id` | staff: network.manage |
@@ -241,10 +274,13 @@
 | POST | `/jobs/:id/complete` | staff: jobs.work or jobs.manage |
 | POST | `/jobs/:id/confirm-code` | staff: jobs.work or jobs.manage |
 | PUT | `/jobs/:id/materials` | staff: jobs.work or jobs.manage |
+| POST | `/jobs/:id/missed` | staff: jobs.work or jobs.manage |
 | POST | `/jobs/:id/notes` | staff: jobs.work or jobs.manage |
 | POST | `/jobs/:id/photos` | staff: jobs.work or jobs.manage |
 | GET | `/jobs/:id/photos/:index` | staff: jobs.view or jobs.work |
 | POST | `/jobs/:id/status` | staff: jobs.work or jobs.manage |
+| POST | `/jobs/:id/time-request` | staff: jobs.manage |
+| GET | `/jobs/calendar` | staff: jobs.view or jobs.work or jobs.manage |
 | GET | `/live/nav-counts` | staff |
 | GET | `/live/stream` | staff |
 | GET | `/me` | subscriber |
@@ -253,6 +289,7 @@
 | POST | `/me/assistant/messages` | subscriber |
 | GET | `/me/campaigns` | subscriber |
 | POST | `/me/campaigns/:id/track` | subscriber |
+| GET | `/me/connection-check` | subscriber |
 | GET | `/me/credit` | subscriber |
 | GET | `/me/devices` | subscriber |
 | DELETE | `/me/devices/:deviceId` | subscriber |
@@ -263,7 +300,12 @@
 | GET | `/me/invoices` | subscriber |
 | GET | `/me/jobs` | subscriber |
 | POST | `/me/jobs/:id/confirm` | subscriber |
+| POST | `/me/jobs/:id/time-request` | subscriber |
 | POST | `/me/location` | subscriber |
+| GET | `/me/move` | subscriber |
+| POST | `/me/move` | subscriber |
+| POST | `/me/move/:id/accept` | subscriber |
+| POST | `/me/move/:id/cancel` | subscriber |
 | GET | `/me/notifications` | subscriber |
 | POST | `/me/notifications/:id/read` | subscriber |
 | DELETE | `/me/notifications/push` | subscriber |
@@ -273,6 +315,7 @@
 | GET | `/me/payment-instructions` | subscriber |
 | GET | `/me/payments` | subscriber |
 | GET | `/me/payments/:id/receipt.pdf` | subscriber |
+| GET | `/me/payments/:id/steps` | subscriber |
 | POST | `/me/payments/claim` | subscriber |
 | POST | `/me/plan-change/cancel` | subscriber |
 | GET | `/me/plan-change/quote` | subscriber |
@@ -305,23 +348,33 @@
 | PATCH | `/message-templates/:id` | staff: templates.manage |
 | GET | `/message-templates/meta` | staff: broadcasts.send or templates.manage |
 | POST | `/message-templates/preview` | staff: templates.manage or campaigns.manage or broadcasts.send |
-| GET | `/messaging/credits` | staff: billing.manage |
+| GET | `/messaging/credits` | staff: messages.wallet or billing.manage |
 | POST | `/messaging/credits/estimate` | staff: broadcasts.send |
-| GET | `/messaging/credits/ledger` | staff: billing.manage |
-| POST | `/messaging/credits/recharge-request` | staff: billing.manage |
-| GET | `/messaging/delivery-logs` | staff: settings.manage |
+| GET | `/messaging/credits/ledger` | staff: messages.wallet or billing.manage |
+| GET | `/messaging/delivery-logs` | staff: messages.view |
+| GET | `/messaging/delivery-logs/export.csv` | staff: messages.view |
+| POST | `/messaging/resend` | staff: messages.resend |
+| POST | `/messaging/resend/preview` | staff: messages.resend |
+| GET | `/messaging/settings` | staff: messages.gateways or settings.messages |
+| PATCH | `/messaging/settings` | staff: messages.gateways or settings.messages |
+| GET | `/messaging/warnings` | staff: messages.wallet |
+| PATCH | `/messaging/warnings` | staff: messages.wallet |
 | GET | `/netport-feedback` | staff |
 | POST | `/netport-feedback` | staff |
 | GET | `/network/commands` | staff: network.view |
 | GET | `/network/commands/:id` | staff: network.view |
 | GET | `/network/discoveries` | staff: network.view |
-| POST | `/network/discoveries` | staff: network.manage + settings.manage |
+| POST | `/network/discoveries` | staff: network.manage + settings.rules |
 | GET | `/network/discoveries/:id` | staff: network.view |
 | POST | `/network/discoveries/:id/import` | staff: network.manage + customers.edit |
 | GET | `/network/equipment` | staff: equipment.view |
 | POST | `/network/equipment` | staff: equipment.manage |
 | DELETE | `/network/equipment/:id` | staff: equipment.manage |
 | PATCH | `/network/equipment/:id` | staff: equipment.manage |
+| GET | `/network/equipment/collections` | staff: equipment.view |
+| POST | `/network/equipment/collections/:id/close` | staff: equipment.manage |
+| GET | `/network/equipment/collections/:id/history` | staff: equipment.view |
+| POST | `/network/equipment/collections/:id/job` | staff: equipment.manage + jobs.manage |
 | GET | `/network/map` | staff: network.view |
 | POST | `/network/map/nodes` | staff: network.manage |
 | DELETE | `/network/map/nodes/:id` | staff: network.manage |
@@ -330,20 +383,20 @@
 | DELETE | `/network/map/routes/:id` | staff: network.manage |
 | PATCH | `/network/map/routes/:id` | staff: network.manage |
 | GET | `/network/nas` | staff: network.view |
-| POST | `/network/nas` | staff: network.manage + settings.manage |
-| DELETE | `/network/nas/:id` | staff: network.manage + settings.manage |
-| PATCH | `/network/nas/:id` | staff: network.manage + settings.manage |
+| POST | `/network/nas` | staff: network.manage + settings.rules |
+| DELETE | `/network/nas/:id` | staff: network.manage + settings.rules |
+| PATCH | `/network/nas/:id` | staff: network.manage + settings.rules |
 | GET | `/network/nas/:id/removal-check` | staff: network.manage |
 | POST | `/network/nas/:id/test` | staff: network.manage |
 | GET | `/network/outage-areas` | staff: network.view |
 | GET | `/network/router-identity` | staff: network.view |
 | GET | `/network/routers` | staff: network.view |
-| POST | `/network/routers` | staff: network.manage + settings.manage |
-| POST | `/network/routers/:id/block` | staff: network.manage + settings.manage |
-| DELETE | `/network/routers/:id/new-keys` | staff: network.manage + settings.manage |
-| POST | `/network/routers/:id/new-keys` | staff: network.manage + settings.manage |
+| POST | `/network/routers` | staff: network.manage + settings.rules |
+| POST | `/network/routers/:id/block` | staff: network.manage + settings.rules |
+| DELETE | `/network/routers/:id/new-keys` | staff: network.manage + settings.rules |
+| POST | `/network/routers/:id/new-keys` | staff: network.manage + settings.rules |
 | GET | `/network/routers/:id/onboarding` | staff: network.view |
-| POST | `/network/routers/:id/onboarding-token` | staff: network.manage + settings.manage |
+| POST | `/network/routers/:id/onboarding-token` | staff: network.manage + settings.rules |
 | GET | `/network/routers/:id/removal-script` | staff: network.manage |
 | POST | `/network/routers/check-config` | staff: network.view |
 | GET | `/network/routers/setup-info` | staff: network.view |
@@ -365,7 +418,7 @@
 | POST | `/network/updates/runs/:id/resume` | staff: network.updates |
 | GET | `/network/updates/safe-versions` | platform_owner |
 | PUT | `/network/updates/safe-versions` | platform_owner |
-| PUT | `/network/updates/settings` | staff: settings.manage |
+| PUT | `/network/updates/settings` | staff: settings.rules |
 | POST | `/onboarding/signup` | public |
 | GET | `/onboarding/slug-availability` | public |
 | GET | `/payments` | staff: payments.view |
@@ -377,19 +430,31 @@
 | GET | `/payments/:id/receipt.pdf` | staff: payments.view |
 | POST | `/payments/:id/reject` | staff: payments.approve |
 | POST | `/payments/:id/reversals` | staff: payments.refund |
+| GET | `/payments/:id/steps` | staff: payments.view |
 | POST | `/payments/checkout` | subscriber |
 | GET | `/payments/collections` | staff: payments.view |
 | GET | `/payments/export.csv` | staff: payments.view + payments.export |
 | GET | `/payments/held` | staff: payments.view |
 | POST | `/payments/initiate` | subscriber, staff |
 | POST | `/payments/manual` | staff: payments.approve |
+| GET | `/payments/missed` | staff: settings.payments |
+| PUT | `/payments/missed/:id` | staff: settings.payments |
+| POST | `/payments/missed/:id/check` | staff: settings.payments |
 | GET | `/payments/reversals` | staff: payments.refund |
 | POST | `/payments/reversals/:id/approve` | staff: payments.refund + payments.approve |
 | POST | `/payments/reversals/:id/complete` | staff: payments.refund |
 | POST | `/payments/reversals/:id/reject` | staff: payments.refund + payments.approve |
-| GET | `/payments/routes` | staff: settings.manage |
-| PUT | `/payments/routes` | staff: settings.manage |
-| POST | `/payments/statements/import` | staff: payments.approve |
+| GET | `/payments/routes` | staff: settings.payments |
+| PUT | `/payments/routes` | staff: settings.payments |
+| GET | `/payments/statements` | staff: payments.import |
+| GET | `/payments/statements/:id` | staff: payments.import |
+| GET | `/payments/statements/:id/differences` | staff: payments.import |
+| GET | `/payments/statements/:id/lines` | staff: payments.import |
+| POST | `/payments/statements/:id/undo` | staff: payments.import + payments.refund |
+| POST | `/payments/statements/:id/undo/approve` | staff: payments.import + payments.refund + payments.approve |
+| POST | `/payments/statements/:id/undo/reject` | staff: payments.import + payments.refund + payments.approve |
+| POST | `/payments/statements/import` | staff: payments.import |
+| POST | `/payments/statements/preview` | staff: payments.import |
 | GET | `/payments/suspense` | staff: payments.view |
 | GET | `/permissions` | staff: roles.manage |
 | GET | `/plans` | staff, subscriber |
@@ -398,6 +463,9 @@
 | PATCH | `/plans/:id` | staff: plans.manage |
 | GET | `/plans/:id/allowlist` | staff: plans.view |
 | PUT | `/plans/:id/allowlist` | staff: plans.manage |
+| GET | `/platform/assistant/switch` | platform_owner |
+| POST | `/platform/assistant/switch/off` | platform_owner |
+| POST | `/platform/assistant/switch/on` | platform_owner |
 | POST | `/platform/assistant/tenants/:id/credit` | platform_owner |
 | GET | `/platform/assistant/usage` | platform_owner |
 | GET | `/platform/audit` | platform_owner |
@@ -406,6 +474,9 @@
 | POST | `/platform/billing/dunning/run` | platform_owner |
 | POST | `/platform/billing/generate-monthly` | platform_owner |
 | POST | `/platform/billing/lifecycle/run` | platform_owner |
+| GET | `/platform/business` | platform_owner |
+| GET | `/platform/closing-requests` | platform_owner |
+| POST | `/platform/closing-requests/:id/reopen` | platform_owner |
 | GET | `/platform/dunning-rules` | platform_owner |
 | PUT | `/platform/dunning-rules` | platform_owner |
 | DELETE | `/platform/dunning-rules/:id` | platform_owner |
@@ -431,12 +502,22 @@
 | PATCH | `/platform/plans/:id` | platform_owner |
 | GET | `/platform/receiving` | platform_owner |
 | PUT | `/platform/receiving` | platform_owner |
+| GET | `/platform/records/holds` | platform_owner |
+| POST | `/platform/records/holds` | platform_owner |
+| POST | `/platform/records/holds/:id/release` | platform_owner |
+| GET | `/platform/records/notices` | platform_owner |
+| POST | `/platform/records/notices` | platform_owner |
+| GET | `/platform/records/rules` | platform_owner |
+| PUT | `/platform/records/rules` | platform_owner |
 | GET | `/platform/resale/profit` | platform_owner |
 | GET | `/platform/resale/sms-providers` | platform_owner |
 | POST | `/platform/resale/sms-providers` | platform_owner |
 | DELETE | `/platform/resale/sms-providers/:id` | platform_owner |
 | PUT | `/platform/resale/sms-providers/:id` | platform_owner |
 | POST | `/platform/resale/sms-providers/:id/test` | platform_owner |
+| GET | `/platform/resale/sms-stock` | platform_owner |
+| PUT | `/platform/resale/sms-stock/:id/level` | platform_owner |
+| POST | `/platform/resale/sms-stock/refresh` | platform_owner |
 | GET | `/platform/router-identity` | platform_owner |
 | PUT | `/platform/router-identity/hubs/:name` | platform_owner |
 | POST | `/platform/router-identity/hubs/:name/confirm-removal` | platform_owner |
@@ -455,8 +536,14 @@
 | DELETE | `/platform/tenants/:id` | platform_owner |
 | GET | `/platform/tenants/:id` | platform_owner |
 | PATCH | `/platform/tenants/:id` | platform_owner |
+| POST | `/platform/tenants/:id/allow-second-isp` | platform_owner |
 | POST | `/platform/tenants/:id/billing-override` | platform_owner |
 | POST | `/platform/tenants/:id/cancel-purge` | platform_owner |
+| POST | `/platform/tenants/:id/demo` | platform_owner |
+| POST | `/platform/tenants/:id/demo/approve` | platform_owner |
+| POST | `/platform/tenants/:id/demo/end` | platform_owner |
+| PUT | `/platform/tenants/:id/demo/numbers` | platform_owner |
+| POST | `/platform/tenants/:id/demo/refuse` | platform_owner |
 | GET | `/platform/tenants/:id/diagnostics` | platform_owner |
 | PUT | `/platform/tenants/:id/entitlements` | platform_owner |
 | GET | `/platform/tenants/:id/export.zip` | platform_owner |
@@ -465,8 +552,8 @@
 | POST | `/platform/tenants/:id/messaging/credit` | platform_owner |
 | POST | `/platform/tenants/:id/messaging/debit` | platform_owner |
 | PATCH | `/platform/tenants/:id/messaging/pricing` | platform_owner |
-| POST | `/platform/tenants/:id/messaging/topup-mpesa` | platform_owner |
 | POST | `/platform/tenants/:id/plan` | platform_owner |
+| GET | `/platform/tenants/:id/problems` | platform_owner |
 | POST | `/platform/tenants/:id/reactivate` | platform_owner |
 | POST | `/platform/tenants/:id/restore` | platform_owner |
 | POST | `/platform/tenants/:id/suspend` | platform_owner |
@@ -526,6 +613,9 @@
 | GET | `/referrals/kpis` | staff: referrals.view |
 | GET | `/referrals/program` | staff, subscriber |
 | PUT | `/referrals/program` | staff: referrals.manage |
+| GET | `/reminders/planned` | staff: settings.messages |
+| GET | `/reminders/settings` | staff: settings.messages |
+| PUT | `/reminders/settings` | staff: settings.messages |
 | GET | `/reseller/batches` | reseller |
 | POST | `/reseller/batches` | reseller |
 | GET | `/reseller/batches/:id/codes` | reseller |
@@ -554,35 +644,39 @@
 | POST | `/saas-billing/ai-credits/claim` | staff: billing.manage |
 | GET | `/saas-billing/ai-credits/quote` | staff: billing.manage |
 | POST | `/saas-billing/ai-credits/stk` | staff: billing.manage |
-| POST | `/saas-billing/checkout/:reference/confirm` | staff: billing.manage |
+| POST | `/saas-billing/checkout/:reference/confirm` | staff: billing.manage or messages.wallet |
+| GET | `/saas-billing/closing` | staff |
+| POST | `/saas-billing/closing` | staff |
+| POST | `/saas-billing/closing/cancel` | staff |
 | POST | `/saas-billing/invoices/:id/checkout` | staff: billing.manage |
 | POST | `/saas-billing/invoices/:id/claim` | staff: billing.manage |
 | POST | `/saas-billing/invoices/:id/stk` | staff: billing.manage |
 | GET | `/saas-billing/notice` | staff: billing.manage |
 | GET | `/saas-billing/payments` | staff: billing.manage |
-| GET | `/saas-billing/payments/:id` | staff: billing.manage |
-| POST | `/saas-billing/payments/:id/claim` | staff: billing.manage |
+| GET | `/saas-billing/payments/:id` | staff: billing.manage or messages.wallet |
+| POST | `/saas-billing/payments/:id/claim` | staff: billing.manage or messages.wallet |
 | POST | `/saas-billing/plan` | staff: billing.manage |
 | POST | `/saas-billing/prepay/checkout` | staff: billing.manage |
 | POST | `/saas-billing/prepay/claim` | staff: billing.manage |
 | POST | `/saas-billing/prepay/stk` | staff: billing.manage |
 | GET | `/saas-billing/receiving` | staff: billing.manage |
-| POST | `/saas-billing/sms-credits/checkout` | staff: billing.manage |
-| POST | `/saas-billing/sms-credits/claim` | staff: billing.manage |
-| POST | `/saas-billing/sms-credits/estimate` | staff: billing.manage |
-| POST | `/saas-billing/sms-credits/stk` | staff: billing.manage |
+| GET | `/saas-billing/sms-credits` | staff: billing.manage or messages.wallet |
+| POST | `/saas-billing/sms-credits/checkout` | staff: billing.manage or messages.wallet |
+| POST | `/saas-billing/sms-credits/claim` | staff: billing.manage or messages.wallet |
+| POST | `/saas-billing/sms-credits/estimate` | staff: billing.manage or messages.wallet |
+| POST | `/saas-billing/sms-credits/stk` | staff: billing.manage or messages.wallet |
 | GET | `/search` | staff: customers.search |
 | POST | `/service-accounts/:id/password` | staff: network.manage |
 | POST | `/service-accounts/:id/reveal` | staff: customers.search + credentials.reveal |
-| GET | `/sms-gateways` | staff: settings.manage |
-| POST | `/sms-gateways` | staff: settings.manage |
-| DELETE | `/sms-gateways/:id` | staff: settings.manage |
-| PATCH | `/sms-gateways/:id` | staff: settings.manage |
-| PUT | `/sms-gateways/:id/connection` | staff: settings.manage |
-| POST | `/sms-gateways/:id/test` | staff: settings.manage |
-| GET | `/sms-gateways/inbound` | staff: settings.manage |
-| GET | `/sms-gateways/presets` | staff: settings.manage |
-| POST | `/sms-gateways/preview` | staff: settings.manage |
+| GET | `/sms-gateways` | staff: messages.gateways or settings.messages |
+| POST | `/sms-gateways` | staff: messages.gateways or settings.messages |
+| DELETE | `/sms-gateways/:id` | staff: messages.gateways or settings.messages |
+| PATCH | `/sms-gateways/:id` | staff: messages.gateways or settings.messages |
+| PUT | `/sms-gateways/:id/connection` | staff: messages.gateways or settings.messages |
+| POST | `/sms-gateways/:id/test` | staff: messages.gateways or settings.messages |
+| GET | `/sms-gateways/inbound` | staff: messages.gateways or settings.messages |
+| GET | `/sms-gateways/presets` | staff: messages.gateways or settings.messages |
+| POST | `/sms-gateways/preview` | staff: messages.gateways or settings.messages |
 | GET | `/staff` | staff: staff.view |
 | PATCH | `/staff/:id` | staff: staff.manage |
 | POST | `/staff/:id/grant-access` | staff: staff.manage |
@@ -592,50 +686,50 @@
 | POST | `/staff/:id/sessions/revoke` | staff: staff.manage |
 | POST | `/staff/:id/status` | staff: staff.manage |
 | POST | `/staff/invite` | staff: staff.manage |
-| GET | `/status-page/settings` | staff: settings.manage |
-| PUT | `/status-page/settings` | staff: settings.manage |
-| GET | `/support-access` | staff: settings.manage |
-| POST | `/support-access` | staff: settings.manage |
-| POST | `/support-access/:id/approve` | staff: settings.manage |
-| POST | `/support-access/:id/decline` | staff: settings.manage |
-| POST | `/support-access/:id/end` | staff: settings.manage |
+| GET | `/status-page/settings` | staff: settings.app |
+| PUT | `/status-page/settings` | staff: settings.app |
+| GET | `/support-access` | staff: settings.rules |
+| POST | `/support-access` | staff: settings.rules |
+| POST | `/support-access/:id/approve` | staff: settings.rules |
+| POST | `/support-access/:id/decline` | staff: settings.rules |
+| POST | `/support-access/:id/end` | staff: settings.rules |
 | GET | `/support-access/active` | staff |
 | POST | `/support-access/session/leave` | staff |
-| GET | `/tenant/android-app` | staff: settings.manage |
-| PUT | `/tenant/android-app` | staff: settings.manage |
-| GET | `/tenant/bank-accounts` | staff: settings.manage |
-| POST | `/tenant/bank-accounts` | staff: settings.manage |
-| DELETE | `/tenant/bank-accounts/:id` | staff: settings.manage |
-| PUT | `/tenant/bank-accounts/:id` | staff: settings.manage |
+| GET | `/tenant/android-app` | staff: settings.app |
+| PUT | `/tenant/android-app` | staff: settings.app |
+| GET | `/tenant/bank-accounts` | staff: settings.payments |
+| POST | `/tenant/bank-accounts` | staff: settings.payments |
+| DELETE | `/tenant/bank-accounts/:id` | staff: settings.payments |
+| PUT | `/tenant/bank-accounts/:id` | staff: settings.payments |
 | GET | `/tenant/branding` | staff, subscriber, reseller |
-| GET | `/tenant/collection-accounts` | staff: settings.manage |
-| POST | `/tenant/collection-accounts` | staff: settings.manage |
-| PATCH | `/tenant/collection-accounts/:id` | staff: settings.manage |
-| POST | `/tenant/collection-accounts/:id/register-c2b` | staff: settings.manage |
-| POST | `/tenant/collection-accounts/:id/test` | staff: settings.manage |
-| GET | `/tenant/config` | staff: settings.manage |
-| PATCH | `/tenant/config` | staff: settings.manage |
-| GET | `/tenant/domains` | staff: settings.manage |
-| POST | `/tenant/domains` | staff: settings.manage |
-| DELETE | `/tenant/domains/:id` | staff: settings.manage |
-| POST | `/tenant/domains/:id/verify` | staff: settings.manage |
-| GET | `/tenant/legal` | staff: settings.manage |
-| PUT | `/tenant/legal` | staff: settings.manage |
-| POST | `/tenant/logo` | staff: settings.manage |
-| GET | `/tenant/pay-methods` | staff: settings.manage |
-| POST | `/tenant/pay-methods` | staff: settings.manage |
-| DELETE | `/tenant/pay-methods/:id` | staff: settings.manage |
-| PUT | `/tenant/pay-methods/:id` | staff: settings.manage |
-| GET | `/tenant/pay-methods/shown` | staff: settings.manage |
-| GET | `/tenant/payment-gateways` | staff: settings.manage |
-| DELETE | `/tenant/payment-gateways/:provider` | staff: settings.manage |
-| PATCH | `/tenant/payment-gateways/:provider` | staff: settings.manage |
-| PUT | `/tenant/payment-gateways/:provider` | staff: settings.manage |
-| POST | `/tenant/payment-gateways/:provider/test` | staff: settings.manage |
-| PATCH | `/tenant/payment-gateways/paystack/prompt` | staff: settings.manage |
-| GET | `/tenant/service-policies` | staff: settings.manage |
-| PUT | `/tenant/service-policies` | staff: settings.manage |
-| POST | `/tenant/service-policies/username-preview` | staff: settings.manage |
+| GET | `/tenant/collection-accounts` | staff: settings.payments |
+| POST | `/tenant/collection-accounts` | staff: settings.payments |
+| PATCH | `/tenant/collection-accounts/:id` | staff: settings.payments |
+| POST | `/tenant/collection-accounts/:id/register-c2b` | staff: settings.payments |
+| POST | `/tenant/collection-accounts/:id/test` | staff: settings.payments |
+| GET | `/tenant/config` | staff: settings.brand or settings.payments or settings.app or settings.messages or settings.rules |
+| PATCH | `/tenant/config` | staff: settings.brand or settings.payments or settings.app or settings.messages or settings.rules |
+| GET | `/tenant/domains` | staff: settings.app |
+| POST | `/tenant/domains` | staff: settings.app |
+| DELETE | `/tenant/domains/:id` | staff: settings.app |
+| POST | `/tenant/domains/:id/verify` | staff: settings.app |
+| GET | `/tenant/legal` | staff: settings.app |
+| PUT | `/tenant/legal` | staff: settings.app |
+| POST | `/tenant/logo` | staff: settings.brand |
+| GET | `/tenant/pay-methods` | staff: settings.payments |
+| POST | `/tenant/pay-methods` | staff: settings.payments |
+| DELETE | `/tenant/pay-methods/:id` | staff: settings.payments |
+| PUT | `/tenant/pay-methods/:id` | staff: settings.payments |
+| GET | `/tenant/pay-methods/shown` | staff: settings.payments |
+| GET | `/tenant/payment-gateways` | staff: settings.payments |
+| DELETE | `/tenant/payment-gateways/:provider` | staff: settings.payments |
+| PATCH | `/tenant/payment-gateways/:provider` | staff: settings.payments |
+| PUT | `/tenant/payment-gateways/:provider` | staff: settings.payments |
+| POST | `/tenant/payment-gateways/:provider/test` | staff: settings.payments |
+| PATCH | `/tenant/payment-gateways/paystack/prompt` | staff: settings.payments |
+| GET | `/tenant/service-policies` | staff: settings.rules |
+| PUT | `/tenant/service-policies` | staff: settings.rules |
+| POST | `/tenant/service-policies/username-preview` | staff: settings.rules |
 | GET | `/tickets` | staff: tickets.view |
 | POST | `/tickets` | staff, subscriber |
 | GET | `/tickets/:id` | staff, subscriber |
@@ -644,9 +738,9 @@
 | POST | `/tickets/:id/comments` | staff, subscriber |
 | POST | `/tickets/bulk-resolve` | staff: tickets.resolve |
 | GET | `/tickets/categories` | staff, subscriber |
-| POST | `/tickets/categories` | staff: settings.manage |
-| DELETE | `/tickets/categories/:id` | staff: settings.manage |
-| PATCH | `/tickets/categories/:id` | staff: settings.manage |
+| POST | `/tickets/categories` | staff: settings.rules |
+| DELETE | `/tickets/categories/:id` | staff: settings.rules |
+| PATCH | `/tickets/categories/:id` | staff: settings.rules |
 | GET | `/tickets/kpis` | staff: tickets.view |
 | GET | `/v1/customers` | public |
 | POST | `/v1/customers` | public |
@@ -680,12 +774,13 @@
 | GET | `/webhooks/sms/:token/inbound` | public |
 | POST | `/webhooks/sms/:token/inbound` | public |
 | POST | `/webhooks/sms/platform/:token` | public |
+| POST | `/webhooks/sms/platform/:token/dlr` | public |
 | GET | `/webhooks/whatsapp` | public |
 | POST | `/webhooks/whatsapp` | public |
 | POST | `/webhooks/whatsapp/d360/:token` | public |
 | POST | `/webhooks/whatsapp/twilio/:token` | public |
 | GET | `/whats-new` | staff, platform_owner |
-| PUT | `/whats-new/digest` | staff: settings.manage |
+| PUT | `/whats-new/digest` | staff: settings.rules |
 | POST | `/whats-new/seen` | staff, platform_owner |
 | DELETE | `/whatsapp` | staff: assistant.manage |
 | GET | `/whatsapp` | staff: assistant.manage or inbox.view |

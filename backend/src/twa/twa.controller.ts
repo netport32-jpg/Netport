@@ -19,13 +19,13 @@ const appSchema = z
 export class TwaController {
   constructor(private readonly twa: TwaService) {}
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('settings.app')
   @Get('tenant/android-app')
   get(@CurrentStaff() s: StaffPrincipal) {
     return this.twa.get(s.tenantId);
   }
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('settings.app')
   @Audit('android_app.update', 'tenant_android_app')
   @Put('tenant/android-app')
   save(@CurrentStaff() s: StaffPrincipal, @Body(zBody(appSchema)) b: z.infer<typeof appSchema>) {

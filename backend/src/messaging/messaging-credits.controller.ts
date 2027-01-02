@@ -21,7 +21,7 @@ const messageFilters = {
   type: z.enum(['code', 'notice', 'broadcast', 'offer', 'team', 'other']).optional(),
   channel: z.enum(['sms', 'email']).optional(),
   result: z.enum([...MESSAGE_RESULTS, 'problem']).optional(),
-  status: z.enum(['queued', 'sent', 'failed', 'unknown', 'skipped_unpaid', 'skipped_byo', 'skipped_address', 'waiting']).optional(),
+  status: z.enum(['queued', 'sent', 'failed', 'unknown', 'skipped_unpaid', 'skipped_byo', 'skipped_address', 'skipped_demo', 'waiting']).optional(),
   from: zDay.optional(),
   to: zDay.optional(),
 };
@@ -109,13 +109,13 @@ export class MessagingCreditsController {
     return this.messages.resend(s, b.ids);
   }
 
-  @RequireAnyPermission('messages.gateways', 'settings.manage')
+  @RequireAnyPermission('messages.gateways', 'settings.messages')
   @Get('settings')
   settings(@CurrentStaff() s: StaffPrincipal) {
     return this.messages.settings(s.tenantId);
   }
 
-  @RequireAnyPermission('messages.gateways', 'settings.manage')
+  @RequireAnyPermission('messages.gateways', 'settings.messages')
   @Audit('messaging.settings', 'tenant')
   @Patch('settings')
   updateSettings(@CurrentStaff() s: StaffPrincipal, @Body(zBody(settingsSchema)) b: z.infer<typeof settingsSchema>) {

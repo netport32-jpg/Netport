@@ -100,7 +100,7 @@ export class FinanceController {
     return this.finance.taxSettings();
   }
 
-  @RequirePermissions('settings.manage')
+  @RequirePermissions('settings.payments')
   @Audit('finance.tax_settings', 'tenant_settings')
   @Put('tax')
   setTax(@CurrentStaff() s: StaffPrincipal, @Body(zBody(taxSchema)) b: z.infer<typeof taxSchema>) {

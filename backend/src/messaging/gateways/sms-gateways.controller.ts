@@ -54,7 +54,7 @@ const testSchema = z.object({ to: zPhone }).strict();
 const previewSchema = z.object({ spec: httpSmsSpecSchema, config: zConfig.default({}) }).strict();
 
 /** Settings → Messaging → SMS gateways (§18). */
-@RequireAnyPermission('messages.gateways', 'settings.manage')
+@RequireAnyPermission('messages.gateways', 'settings.messages')
 @Controller('sms-gateways')
 export class SmsGatewaysController {
   constructor(

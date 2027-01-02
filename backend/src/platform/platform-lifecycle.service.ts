@@ -187,6 +187,7 @@ export class PlatformLifecycleService {
         .returning(),
     );
     for (const t of ended) {
+      if (t.demoSince) continue;
       const firstBill = longDate(billingPeriods(t, now).current.end);
       await this.audit.record({ action: 'saas.trial_ended', targetType: 'tenant', targetId: t.id, tenantId: t.id, scope: 'platform', metadata: { firstBill } });
       await this.messaging

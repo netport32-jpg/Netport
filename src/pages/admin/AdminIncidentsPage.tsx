@@ -45,7 +45,7 @@ export default function AdminIncidentsPage() {
           <p className="text-sm text-muted-foreground">Found automatically when routers stop reporting, uplinks fail or many customers drop at once.</p>
         </div>
         <div className="flex gap-2">
-          {can("settings.manage") && (
+          {can("settings.rules") && (
             <Button variant="outline" onClick={() => setSettings(true)}>
               <Settings2 className="mr-1 h-4 w-4" /> Settings & on-call
             </Button>

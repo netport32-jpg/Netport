@@ -1,3 +1,4 @@
+import { SETTINGS_PARTS } from "@/lib/rbac";
 import { lazy, Suspense } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
@@ -54,6 +55,7 @@ const SubscriptionPage = lazy(() => import("@/pages/app/SubscriptionPage"));
 const PaymentsPage = lazy(() => import("@/pages/app/PaymentsPage"));
 const SupportPage = lazy(() => import("@/pages/app/SupportPage"));
 const ProfilePage = lazy(() => import("@/pages/app/ProfilePage"));
+const MovingPage = lazy(() => import("./pages/app/MovingPage"));
 const NotificationsPage = lazy(() => import("@/pages/app/NotificationsPage"));
 const ReferralsPage = lazy(() => import("@/pages/app/ReferralsPage"));
 const RouterPage = lazy(() => import("@/pages/app/RouterPage"));
@@ -69,6 +71,7 @@ const AccountSecurityPage = lazy(() => import("@/pages/account/AccountSecurityPa
 const SessionTimeout = lazy(() => import("@/components/security/SessionTimeout").then((m) => ({ default: m.SessionTimeout })));
 const GoogleReturnPage = lazy(() => import("@/pages/auth/GoogleReturnPage"));
 const StepUpDialog = lazy(() => import("@/components/security/StepUpDialog").then((m) => ({ default: m.StepUpDialog })));
+const AdminBulkChangesPage = lazy(() => import("@/pages/admin/AdminBulkChangesPage"));
 const AdminCustomersPage = lazy(() => import("@/pages/admin/AdminCustomersPage"));
 const AdminRequestsPage = lazy(() => import("@/pages/admin/AdminRequestsPage"));
 const AdminCustomerDetailPage = lazy(() => import("@/pages/admin/AdminCustomerDetailPage"));
@@ -273,6 +276,7 @@ const App = () => (
                 <Route path="payments" element={<PaymentsPage />} />
                 <Route path="support" element={<SupportPage />} />
                 <Route path="profile" element={<ProfilePage />} />
+                <Route path="moving" element={<MovingPage />} />
                 <Route path="notifications" element={<NotificationsPage />} />
                 <Route path="referrals" element={<ReferralsPage />} />
                 <Route path="router" element={<RouterPage />} />
@@ -300,9 +304,11 @@ const App = () => (
                 <Route path="approvals" element={<PermissionRoute permission={["customers.extend", "payments.approve"]} any><AdminApprovalsPage /></PermissionRoute>} />
                 <Route path="security" element={<AccountSecurityPage />} />
                 <Route path="customers" element={<PermissionRoute permission="customers.view"><AdminCustomersPage /></PermissionRoute>} />
+                <Route path="customers/changes" element={<PermissionRoute permission="customers.bulk"><AdminBulkChangesPage /></PermissionRoute>} />
+                <Route path="customers/changes/:id" element={<PermissionRoute permission="customers.bulk"><AdminBulkChangesPage /></PermissionRoute>} />
                 <Route path="customers/import" element={<PermissionRoute permission="customers.import"><AdminImportPage /></PermissionRoute>} />
                 <Route path="customers/:id" element={<PermissionRoute permission="customers.search"><AdminCustomerDetailPage /></PermissionRoute>} />
-                <Route path="requests" element={<PermissionRoute permission="customers.view"><AdminRequestsPage /></PermissionRoute>} />
+                <Route path="requests" element={<PermissionRoute any permission={["requests.manage", "customers.view"]}><AdminRequestsPage /></PermissionRoute>} />
                 <Route path="plans" element={<PermissionRoute permission="plans.view"><AdminPlansPage /></PermissionRoute>} />
                 <Route path="portal" element={<PermissionRoute permission="portal.manage"><AdminPortalPage /></PermissionRoute>} />
                 <Route path="wifi-vouchers" element={<PermissionRoute permission="access_codes.view"><AdminWifiVouchersPage /></PermissionRoute>} />
@@ -342,9 +348,9 @@ const App = () => (
                 <Route path="staff" element={<PermissionRoute permission="staff.view"><AdminStaffPage /></PermissionRoute>} />
                 <Route path="roles" element={<PermissionRoute permission="roles.manage"><AdminRolesPage /></PermissionRoute>} />
                 <Route path="audit" element={<PermissionRoute permission="audit.view"><AdminAuditPage /></PermissionRoute>} />
-                <Route path="settings" element={<PermissionRoute permission="settings.manage"><AdminSettingsPage /></PermissionRoute>} />
+                <Route path="settings" element={<PermissionRoute any permission={SETTINGS_PARTS}><AdminSettingsPage /></PermissionRoute>} />
                 <Route path="developers" element={<PermissionRoute permission="developers.manage"><AdminDevelopersPage /></PermissionRoute>} />
-                <Route path="data" element={<PermissionRoute any permission={["settings.manage", "customers.edit", "plans.manage", "vouchers.manage", "campaigns.manage"]}><AdminDataPage /></PermissionRoute>} />
+                <Route path="data" element={<PermissionRoute any permission={["settings.rules", "customers.edit", "plans.manage", "vouchers.manage", "campaigns.manage"]}><AdminDataPage /></PermissionRoute>} />
                 <Route path="whats-new" element={<WhatsNewPage />} />
                 <Route path="docs" element={<AdminDocsPage />} />
                 <Route path="ip-addresses" element={<PermissionRoute permission="network.view"><AdminIpAddressesPage /></PermissionRoute>} />

@@ -8,7 +8,7 @@ timestamps are `timestamptz` (displayed in Africa/Nairobi). "RLS" = row-level se
 (policy: `tenant_id >= app_rls_lo() AND tenant_id <= app_rls_hi()`, which Postgres can answer from a
 tenant index; tables where `tenant_id` may be NULL use `app_rls_bypass() OR tenant_id = app_current_tenant()`).
 
-Tables: 156. RLS-protected: 147.
+Tables: 160. RLS-protected: 151.
 
 ## Tables
 
@@ -441,6 +441,69 @@ Tables: 156. RLS-protected: 147.
 
 - FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
 - Index: `INDEX broadcasts_tenant_idx (tenant_id, created_at)`
+
+### `bulk_change_items` (RLS)
+
+| Column | Type | Null | Default |
+| --- | --- | --- | --- |
+| `id` | uuid |  | `gen_random_uuid()` |
+| `tenant_id` | uuid |  |  |
+| `bulk_id` | uuid |  |  |
+| `customer_id` | uuid |  |  |
+| `before` | jsonb |  |  |
+| `after` | jsonb | yes |  |
+| `money_kes` | integer |  | `0` |
+| `status` | text |  |  |
+| `note` | text | yes |  |
+| `done_at` | timestamp with time zone | yes |  |
+
+- FK: `FOREIGN KEY (bulk_id) REFERENCES bulk_changes(id) ON DELETE CASCADE`
+- FK: `FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE CASCADE`
+- FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
+- Index: `INDEX bulk_change_items_customer_id_fk_idx (customer_id)`
+- Index: `UNIQUE INDEX bulk_change_items_customer_uq (bulk_id, customer_id)`
+- Index: `INDEX bulk_change_items_tenant_idx (tenant_id, bulk_id)`
+
+### `bulk_changes` (RLS)
+
+| Column | Type | Null | Default |
+| --- | --- | --- | --- |
+| `id` | uuid |  | `gen_random_uuid()` |
+| `tenant_id` | uuid |  |  |
+| `number` | integer |  |  |
+| `action` | text |  |  |
+| `params` | jsonb |  |  |
+| `who` | jsonb |  |  |
+| `request_key` | text |  |  |
+| `reason` | text |  |  |
+| `status` | text |  |  |
+| `change_count` | integer |  | `0` |
+| `money_kes` | integer |  | `0` |
+| `created_by_id` | uuid | yes |  |
+| `created_by_name` | text |  |  |
+| `decided_by_id` | uuid | yes |  |
+| `decided_by_name` | text | yes |  |
+| `decided_at` | timestamp with time zone | yes |  |
+| `decision_note` | text | yes |  |
+| `expires_at` | timestamp with time zone |  |  |
+| `progress_at` | timestamp with time zone |  | `now()` |
+| `finished_at` | timestamp with time zone | yes |  |
+| `undo_by_id` | uuid | yes |  |
+| `undo_by_name` | text | yes |  |
+| `undone_at` | timestamp with time zone | yes |  |
+| `created_at` | timestamp with time zone |  | `now()` |
+
+- FK: `FOREIGN KEY (created_by_id) REFERENCES staff_users(id) ON DELETE SET NULL`
+- FK: `FOREIGN KEY (decided_by_id) REFERENCES staff_users(id) ON DELETE SET NULL`
+- FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
+- FK: `FOREIGN KEY (undo_by_id) REFERENCES staff_users(id) ON DELETE SET NULL`
+- Index: `INDEX bulk_changes_created_by_id_fk_idx (created_by_id)`
+- Index: `INDEX bulk_changes_created_idx (tenant_id, created_at)`
+- Index: `INDEX bulk_changes_decided_by_id_fk_idx (decided_by_id)`
+- Index: `UNIQUE INDEX bulk_changes_number_uq (tenant_id, number)`
+- Index: `UNIQUE INDEX bulk_changes_request_key_uq (tenant_id, request_key)`
+- Index: `INDEX bulk_changes_undo_by_id_fk_idx (undo_by_id)`
+- Index: `INDEX bulk_changes_working_idx (progress_at) WHERE (status = ANY (ARRAY['approved'::text, 'applying'::text, 'undoing'::text]))`
 
 ### `campaign_events` (RLS)
 
@@ -1048,6 +1111,56 @@ Tables: 156. RLS-protected: 147.
 - Index: `INDEX google_sign_ins_only_workspace_id_fk_idx (only_workspace_id)`
 - Index: `UNIQUE INDEX google_sign_ins_state_uq (state_hash)`
 - Index: `UNIQUE INDEX google_sign_ins_ticket_uq (ticket_hash)`
+
+### `house_moves` (RLS)
+
+| Column | Type | Null | Default |
+| --- | --- | --- | --- |
+| `id` | uuid |  | `gen_random_uuid()` |
+| `tenant_id` | uuid |  |  |
+| `number` | integer |  |  |
+| `customer_id` | uuid |  |  |
+| `status` | text |  | `'new'::text` |
+| `area` | text |  |  |
+| `address` | text | yes |  |
+| `lat` | double precision | yes |  |
+| `lng` | double precision | yes |  |
+| `accuracy_m` | integer | yes |  |
+| `move_date` | date |  |  |
+| `phone` | text |  |  |
+| `notes` | text | yes |  |
+| `old_area` | text | yes |  |
+| `old_address` | text | yes |  |
+| `fee_kes` | integer | yes |  |
+| `refund_percent` | integer |  | `100` |
+| `offer_note` | text | yes |  |
+| `answered_at` | timestamp with time zone | yes |  |
+| `answered_by_id` | uuid | yes |  |
+| `accepted_at` | timestamp with time zone | yes |  |
+| `invoice_id` | uuid | yes |  |
+| `job_id` | uuid | yes |  |
+| `booked_at` | timestamp with time zone | yes |  |
+| `paused_at` | timestamp with time zone | yes |  |
+| `refunded_kes` | integer |  | `0` |
+| `done_at` | timestamp with time zone | yes |  |
+| `closed_at` | timestamp with time zone | yes |  |
+| `closed_by` | text | yes |  |
+| `close_reason` | text | yes |  |
+| `created_at` | timestamp with time zone |  | `now()` |
+| `updated_at` | timestamp with time zone |  | `now()` |
+
+- FK: `FOREIGN KEY (answered_by_id) REFERENCES staff_users(id) ON DELETE SET NULL`
+- FK: `FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE CASCADE`
+- FK: `FOREIGN KEY (invoice_id) REFERENCES invoices(id) ON DELETE SET NULL`
+- FK: `FOREIGN KEY (job_id) REFERENCES jobs(id) ON DELETE SET NULL`
+- FK: `FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE`
+- Index: `INDEX house_moves_answered_by_id_fk_idx (answered_by_id)`
+- Index: `INDEX house_moves_customer_idx (customer_id, created_at)`
+- Index: `INDEX house_moves_invoice_id_fk_idx (invoice_id)`
+- Index: `INDEX house_moves_job_id_fk_idx (job_id)`
+- Index: `UNIQUE INDEX house_moves_number_uq (tenant_id, number)`
+- Index: `UNIQUE INDEX house_moves_one_open_uq (customer_id) WHERE (status = ANY (ARRAY['new'::text, 'offered'::text, 'accepted'::text, 'booked'::text]))`
+- Index: `INDEX house_moves_status_idx (tenant_id, status, created_at)`
 
 ### `import_mappings` (RLS)
 
@@ -2192,6 +2305,16 @@ Tables: 156. RLS-protected: 147.
 | `updated_at` | timestamp with time zone |  | `now()` |
 
 - Index: `INDEX platform_status_posts_time_idx (starts_at)`
+
+### `platform_switches` (RLS)
+
+| Column | Type | Null | Default |
+| --- | --- | --- | --- |
+| `key` | text |  |  |
+| `off` | boolean |  | `false` |
+| `reason` | text |  |  |
+| `changed_by_name` | text |  |  |
+| `changed_at` | timestamp with time zone |  | `now()` |
 
 ### `platform_users` (RLS)
 
@@ -3597,6 +3720,12 @@ Tables: 156. RLS-protected: 147.
 | `erased_at` | timestamp with time zone | yes |  |
 | `closing_at` | timestamp with time zone | yes |  |
 | `closed_at` | timestamp with time zone | yes |  |
+| `demo_since` | timestamp with time zone | yes |  |
+| `demo_until` | timestamp with time zone | yes |  |
+| `demo_reason` | text | yes |  |
+| `demo_by_name` | text | yes |  |
+| `demo_sms_numbers` | text[] |  | `'{}'::text[]` |
+| `demo_request` | jsonb | yes |  |
 
 - Index: `UNIQUE INDEX tenants_slug_uq (slug)`
 - Index: `INDEX tenants_status_idx (status)`
