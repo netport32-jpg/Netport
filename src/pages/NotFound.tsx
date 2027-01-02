@@ -1,8 +1,11 @@
 import { useLocation } from "react-router-dom";
 import { useEffect } from "react";
+import { useDropStaticCopy, useNoIndex } from "@/site/head";
 
 const NotFound = () => {
   const location = useLocation();
+  useNoIndex();
+  useDropStaticCopy();
 
   useEffect(() => {
     console.error("404 Error: User attempted to access non-existent route:", location.pathname);

@@ -68,7 +68,7 @@ The live service has none of these settings, so none of these checks runs there.
    | Build | `npm ci && npm run build` |
    | Folder | `dist` |
    | Settings | `VITE_APP_ENV=staging`, `VITE_API_URL=<staging API>`, `VITE_TENANT_BASE_DOMAIN=<staging domain>` |
-   | Rewrites, in this order | `/hotspot/*` → `/portal.html`, then `/*` → `/index.html` |
+   | Rewrites, in this order | `/hotspot/*` → `/portal.html`, then `/*` → `/shell.html` |
 
 7. **Invented data only.** Create the owner with `npm run bootstrap:owner:prod`, then an ISP by signing up. Never import a real customer list.
 8. **A test hub and router**, if routers are tested: own server, own keys, other tunnel addresses. The laboratory router is never connected to both hubs at the same time.

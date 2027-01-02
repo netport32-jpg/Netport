@@ -4,6 +4,7 @@
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "cleanUrls": true,
+  "trailingSlash": false,
   "rewrites": [
     {
       "source": "/.well-known/assetlinks.json",
@@ -18,8 +19,104 @@
       "destination": "/portal"
     },
     {
+      "source": "/",
+      "has": [
+        {
+          "type": "host",
+          "value": "^netport\\.co\\.ke$"
+        }
+      ],
+      "destination": "/_site/home"
+    },
+    {
+      "source": "/:page(pricing|mpesa-billing|mikrotik-billing|hotspot-billing|guides|about)",
+      "has": [
+        {
+          "type": "host",
+          "value": "^netport\\.co\\.ke$"
+        }
+      ],
+      "destination": "/_site/:page"
+    },
+    {
+      "source": "/guides/:guide(mpesa-paybill|mikrotik-setup|moving-from-another-system)",
+      "has": [
+        {
+          "type": "host",
+          "value": "^netport\\.co\\.ke$"
+        }
+      ],
+      "destination": "/_site/guides/:guide"
+    },
+    {
+      "source": "/legal/:page(privacy|terms|security)",
+      "has": [
+        {
+          "type": "host",
+          "value": "^netport\\.co\\.ke$"
+        }
+      ],
+      "destination": "/_site/legal/:page"
+    },
+    {
+      "source": "/sitemap.xml",
+      "has": [
+        {
+          "type": "host",
+          "value": "^netport\\.co\\.ke$"
+        }
+      ],
+      "destination": "/_site/sitemap.xml"
+    },
+    {
+      "source": "/robots.txt",
+      "has": [
+        {
+          "type": "host",
+          "value": "^netport\\.co\\.ke$"
+        }
+      ],
+      "destination": "/_site/robots.txt"
+    },
+    {
+      "source": "/robots.txt",
+      "missing": [
+        {
+          "type": "host",
+          "value": "^netport\\.co\\.ke$"
+        }
+      ],
+      "destination": "/_isp/robots.txt"
+    },
+    {
+      "source": "/:section(app|admin|platform|auth|reseller|login|signup|install|connect|join|track|status|pay|terms|privacy|refunds|complaints|outage-credit)",
+      "has": [
+        {
+          "type": "host",
+          "value": "^netport\\.co\\.ke$"
+        }
+      ],
+      "destination": "/shell"
+    },
+    {
+      "source": "/:section(app|admin|platform|auth|reseller|login|signup|install|connect|join|track|status|pay|terms|privacy|refunds|complaints|outage-credit|legal)/:rest*",
+      "has": [
+        {
+          "type": "host",
+          "value": "^netport\\.co\\.ke$"
+        }
+      ],
+      "destination": "/shell"
+    },
+    {
       "source": "/((?!assets/|.*\\.[a-z0-9]+$).*)",
-      "destination": "/"
+      "missing": [
+        {
+          "type": "host",
+          "value": "^netport\\.co\\.ke$"
+        }
+      ],
+      "destination": "/shell"
     }
   ],
   "headers": [
@@ -103,13 +200,55 @@
       ]
     },
     {
-      "source": "/index.html",
+      "source": "/:section(app|admin|platform|reseller|track|pay|join|_site|_isp|shell)/:rest*",
       "headers": [
         {
-          "key": "Cache-Control",
-          "value": "no-cache"
+          "key": "X-Robots-Tag",
+          "value": "noindex"
         }
       ]
+    },
+    {
+      "source": "/:section(app|admin|platform|reseller|shell)",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex"
+        }
+      ]
+    },
+    {
+      "source": "/auth/:page(verify|accept-invite|google|reset-password|set-password|verify-email|platform)",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex"
+        }
+      ]
+    }
+  ],
+  "redirects": [
+    {
+      "source": "/:path*",
+      "has": [
+        {
+          "type": "host",
+          "value": "^www\\.netport\\.co\\.ke$"
+        }
+      ],
+      "destination": "https://netport.co.ke/:path*",
+      "permanent": true
+    },
+    {
+      "source": "/:path*",
+      "has": [
+        {
+          "type": "host",
+          "value": "^netport\\.vercel\\.app$"
+        }
+      ],
+      "destination": "https://netport.co.ke/:path*",
+      "permanent": true
     }
   ]
 }

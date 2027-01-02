@@ -90,7 +90,8 @@ export function Hero() {
           <p className="mk-pill">
             <span className="mk-pill-dot" aria-hidden="true" /> {TRIAL.days} days free, every feature
           </p>
-          <h1 id="hero-title" className="mk-h1 mt-6">
+          <p className="mk-eyebrow mt-6">NetPort: ISP billing software for Kenya</p>
+          <h1 id="hero-title" className="mk-h1 mt-3">
             <span className="block lg:whitespace-nowrap">Paid on a Sunday.</span> <span className="block lg:whitespace-nowrap">Back online.</span>{" "}
             <span className="block lg:whitespace-nowrap">Nobody called you.</span>
           </h1>

@@ -1,5 +1,5 @@
 import { SETTINGS_PARTS } from "@/lib/rbac";
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useLayoutEffect, useRef } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { Toaster as Sonner } from "@/components/ui/sonner";
@@ -10,6 +10,8 @@ import { isApiError } from "@/lib/api";
 import { Loader2 } from "lucide-react";
 
 import { SITE } from "@/config/site";
+import { PUBLIC_GUIDES } from "@/site/pages";
+import { dropStaticCopy } from "@/site/head";
 import NotFound from "./pages/NotFound.tsx";
 
 import { RedirectIfSignedIn, RequireRole, SessionGate } from "@/components/auth/guards";
@@ -32,6 +34,13 @@ const RefundsPage = lazy(() => import("@/pages/legal/RefundsPage"));
 const ProcessingPage = lazy(() => import("@/pages/legal/ProcessingPage"));
 const SecurityPage = lazy(() => import("@/pages/legal/SecurityPage"));
 const PlatformRecordsPage = lazy(() => import("@/pages/platform/PlatformRecordsPage"));
+const PricingPage = lazy(() => import("@/site/ProductPages").then((m) => ({ default: m.PricingPage })));
+const MpesaPage = lazy(() => import("@/site/ProductPages").then((m) => ({ default: m.MpesaPage })));
+const MikrotikPage = lazy(() => import("@/site/ProductPages").then((m) => ({ default: m.MikrotikPage })));
+const HotspotPage = lazy(() => import("@/site/ProductPages").then((m) => ({ default: m.HotspotPage })));
+const AboutPage = lazy(() => import("@/site/ProductPages").then((m) => ({ default: m.AboutPage })));
+const GuidesPage = lazy(() => import("@/site/GuidePages").then((m) => ({ default: m.GuidesPage })));
+const GuidePage = lazy(() => import("@/site/GuidePages").then((m) => ({ default: m.GuidePage })));
 const IspLegalPage = lazy(() => import("@/pages/IspLegalPage"));
 const PayReturnPage = lazy(() => import("@/pages/PayReturnPage"));
 const LoginPage = lazy(() => import("@/pages/auth/LoginPage"));
@@ -164,6 +173,19 @@ function RouteFallback() {
   );
 }
 
+/** NetPort's own pages exist on NetPort's address only: an ISP's portal never shows them. */
+const netportOnly = (page: React.ReactNode) => (isTenantSurface() ? <NotFound /> : page);
+
+/** Another page than the one that arrived ready-made: its copy must not stay on top. */
+function StaticCopyGuard() {
+  const { pathname } = useLocation();
+  const first = useRef(pathname);
+  useLayoutEffect(() => {
+    if (pathname !== first.current || isTenantSurface()) dropStaticCopy();
+  }, [pathname]);
+  return null;
+}
+
 /** Keeps the active tenant's branding (colors, app name) in sync with the DOM. */
 function BrandingBoot({ children }: { children: React.ReactNode }) {
   const { tenant, branding } = useBranding();
@@ -186,6 +208,7 @@ const App = () => (
         <Toaster />
         <Sonner />
         <BrowserRouter>
+          <StaticCopyGuard />
           {/* Sensitive actions answer STEP_UP_REQUIRED; this prompt confirms and retries them. */}
           <Suspense fallback={null}>
             <StepUpDialog />
@@ -196,6 +219,17 @@ const App = () => (
               <Suspense fallback={<RouteFallback />}>
               <Routes>
               <Route path="/" element={<Index />} />
+
+              {/* The public website: each path is also in src/site/pages.ts, which the build turns into full pages. */}
+              <Route path="/pricing" element={netportOnly(<PricingPage />)} />
+              <Route path="/mpesa-billing" element={netportOnly(<MpesaPage />)} />
+              <Route path="/mikrotik-billing" element={netportOnly(<MikrotikPage />)} />
+              <Route path="/hotspot-billing" element={netportOnly(<HotspotPage />)} />
+              <Route path="/about" element={netportOnly(<AboutPage />)} />
+              <Route path="/guides" element={netportOnly(<GuidesPage />)} />
+              {PUBLIC_GUIDES.map((slug) => (
+                <Route key={slug} path={`/guides/${slug}`} element={netportOnly(<GuidePage slug={slug} />)} />
+              ))}
               <Route path="/join/:code" element={<ConnectPage />} />
               <Route path="/connect" element={<ConnectPage />} />
               <Route path="/track/:token" element={<TrackPage />} />

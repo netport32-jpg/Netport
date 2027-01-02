@@ -4,17 +4,17 @@ import { Hero } from "@/components/landing/Hero";
 import { useLightPage } from "@/components/landing/useLightPage";
 import { isTenantSurface } from "@/lib/tenant-host";
 import TenantPortalLanding from "@/pages/TenantPortalLanding";
+import { useSiteHead } from "@/site/head";
 
 const HomeSections = lazy(() => import("@/components/landing/HomeSections"));
 const SiteFooter = lazy(() => import("@/components/landing/SiteFooter").then((m) => ({ default: m.SiteFooter })));
-
-const TITLE = "NetPort: billing, M-Pesa, MikroTik and hotspot for ISPs in Kenya";
 
 /** NetPort's own address shows the site for ISP owners. An ISP's address shows that ISP's portal. */
 const Index = () => (isTenantSurface() ? <TenantPortalLanding /> : <MarketingHome />);
 
 function MarketingHome() {
-  useLightPage(TITLE);
+  useSiteHead("/");
+  useLightPage();
   return (
     <div className="mk min-h-screen">
       <SiteHeader />

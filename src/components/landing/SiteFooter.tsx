@@ -4,10 +4,18 @@ import { SITE, companyLine, legalLinks } from "@/config/site";
 import { NAV_LINKS } from "./nav";
 import "./landing.css";
 
+const MORE_LINKS = [
+  { to: "/mpesa-billing", label: "M-Pesa billing" },
+  { to: "/mikrotik-billing", label: "MikroTik billing" },
+  { to: "/hotspot-billing", label: "Hotspot billing" },
+  { to: SITE.routes.security, label: "Security" },
+  { to: "/about", label: "About NetPort" },
+];
+
 export function SiteFooter() {
   return (
     <footer className="mk mk-dark">
-      <div className="mk-wrap grid gap-10 py-14 md:grid-cols-[1.5fr_1fr_1fr_1fr]">
+      <div className="mk-wrap grid gap-10 py-14 sm:grid-cols-2 lg:grid-cols-[1.4fr_1fr_1fr_1fr_1fr]">
         <div>
           <span className="inline-flex items-center gap-2.5 text-lg font-bold">
             <BrandMark inverted /> NetPort
@@ -24,6 +32,18 @@ export function SiteFooter() {
                 <a href={l.href} className="hover:text-white">
                   {l.label}
                 </a>
+              </li>
+            ))}
+          </ul>
+        </nav>
+        <nav aria-label="What NetPort does">
+          <p className="font-bold">What it does</p>
+          <ul className="mk-muted mt-4 grid gap-2.5 text-[15px]">
+            {MORE_LINKS.map((l) => (
+              <li key={l.to}>
+                <Link to={l.to} className="hover:text-white">
+                  {l.label}
+                </Link>
               </li>
             ))}
           </ul>

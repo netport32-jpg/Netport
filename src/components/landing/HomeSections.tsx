@@ -6,6 +6,7 @@ import { TRIAL } from "@/config/pricing";
 import { EMBED_PLATFORMS } from "@/lib/embed-snippets";
 import { FeaturesFilm, Film } from "./Film";
 import { PricingSection } from "./PricingSection";
+import { useDropStaticCopy } from "@/site/head";
 
 const CHORES = [
   ["Checking M‑Pesa messages against a notebook", "Each payment finds its customer by account number or phone. The few that don't match wait in one short list."],
@@ -123,6 +124,11 @@ function Network() {
             <li>An outage creates a job for the technician on call</li>
             <li>Customers get an “on my way” SMS when the technician sets off</li>
           </ul>
+          <p className="mt-6">
+            <Link className="mk-link" to="/mikrotik-billing">
+              How NetPort works with MikroTik
+            </Link>
+          </p>
         </div>
         <div className="self-start">
         <figure className="mk-dark overflow-hidden rounded-xl">
@@ -255,6 +261,11 @@ function MovingOver() {
             <li>Start with one router. Keep the rest where they are until you're happy.</li>
             <li>Leave any month, and take your customers, payments and tickets with you as spreadsheets.</li>
           </ul>
+          <p className="mt-6">
+            <Link className="mk-link" to="/guides/moving-from-another-system">
+              See how customers are moved over
+            </Link>
+          </p>
         </div>
       </div>
     </section>
@@ -400,6 +411,7 @@ function StickyCta() {
 
 /** Everything below the first screen, loaded after it. */
 export default function HomeSections() {
+  useDropStaticCopy();
   return (
     <>
       <Film />

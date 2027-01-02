@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
+import { useDropStaticCopy, useSiteHead } from "@/site/head";
 import { SiteHeader } from "./SiteHeader";
 import { SiteFooter } from "./SiteFooter";
 import { useLightPage } from "./useLightPage";
@@ -44,6 +45,8 @@ function useActiveSection(ids: string[]) {
 /** Shared shell for /legal/* pages: plain words first, the full text after, contents alongside on wide screens. */
 export function LegalLayout({ title, updated, intro, summary, toc, draft, children }: LegalLayoutProps) {
   useLightPage(`${title} · ${SITE.name}`);
+  useSiteHead(useLocation().pathname);
+  useDropStaticCopy();
   useEffect(() => {
     if (!window.location.hash) window.scrollTo(0, 0);
   }, [title]);

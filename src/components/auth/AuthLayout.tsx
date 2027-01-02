@@ -3,6 +3,7 @@ import { TRIAL } from "@/config/pricing";
 import { BrandLogo } from "@/components/shared/BrandLogo";
 import { ThemeToggle } from "@/components/theme/ThemeToggle";
 import { useBranding } from "@/hooks/use-branding";
+import { usePageTitle } from "@/site/head";
 
 /**
  * Shell for every sign-in screen. On an ISP's address it is the ISP's own page, in their colour;
@@ -13,6 +14,7 @@ export function AuthLayout() {
   const appName = onTenantSurface ? branding?.appName || tenant?.name || null : null;
   const year = new Date().getFullYear();
   const { pathname } = useLocation();
+  usePageTitle(onTenantSurface ? null : pathname.endsWith("/signup") ? "Start your free trial | NetPort" : "Log in to NetPort");
 
   return (
     <div className="min-h-screen bg-background lg:grid lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">

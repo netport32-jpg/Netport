@@ -27,6 +27,7 @@ export default defineConfig(({ mode }) => ({
   },
   plugins: [react(), portalDevRoute()],
   build: {
+    manifest: true,
     rollupOptions: {
       // Two pages: the app, and the captive portal (its own tiny bundle, no React, §5.6).
       input: { main: path.resolve(__dirname, "index.html"), portal: path.resolve(__dirname, "portal.html") },
